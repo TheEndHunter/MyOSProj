@@ -1,16 +1,18 @@
 ﻿using System.Diagnostics;
 using System.Text;
 
-using System.Linq;
 using Microsoft.Extensions.Configuration;
 
 namespace QemuRunner
 {
-    public static class Program
+    public static partial class Program
     {
         private static Process? qemu = null;
         private static Process? lldb = null;
-        private static readonly System.Text.RegularExpressions.Regex AnsiRegex = new("\\x1B\\[[0-9;?]*[ -/]*[@-~]|\\x1B\\][^\\x07]*\\x07|\\x1B[@-_]", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        [System.Text.RegularExpressions.GeneratedRegex("\\x1B\\[[0-9;?]*[ -/]*[@-~]|\\x1B\\][^\\x07]*\\x07|\\x1B[@-_]", System.Text.RegularExpressions.RegexOptions.Compiled)]
+        private static partial System.Text.RegularExpressions.Regex AnsiRegex { get; }
+
         static async Task<int> Main(string[] args)
         {
             // Early bridge-only mode: if --bridge flag is present, skip updates/config and start the requested server.
@@ -81,15 +83,20 @@ namespace QemuRunner
 
             Console.Title = "Qemu Virtual Machine Starter Tool";
 
-            if (!Directory.Exists(Path.Combine(Dir, "OVMF")) && config.OVMFConfiguration.HasValue)
-            {
-                await OVMF.UpdateAsync(config);
-            }
+            // OVMF.UpdateAsync extracts into a folder named after the configured repo.
+            string ovmfDirName = config.OVMFConfiguration?.Repo ?? "OVMF";
+            string ovmfDir = Path.Combine(Dir, ovmfDirName);
 
-            var verPath = Path.Combine(Dir, "OVMF", "Version.txt");
-            if (File.Exists(verPath))
+            if (config.OVMFConfiguration.HasValue)
             {
-                var sha1 = File.ReadLines(verPath).FirstOrDefault();
+                if (!Directory.Exists(ovmfDir))
+                {
+                    await OVMF.UpdateAsync(config);
+                }
+
+                var verPath = Path.Combine(ovmfDir, "Version.txt");
+                string? sha1 = File.Exists(verPath) ? File.ReadLines(verPath).FirstOrDefault() : null;
+
                 if (!string.IsNullOrEmpty(sha1))
                 {
                     await OVMF.UpdateAsync(config, sha1);
@@ -128,6 +135,7 @@ namespace QemuRunner
                 return -1;
             }
 
+            GitConfig ovmfconfig = config.OVMFConfiguration!.Value;
             QEMUConfig? qemuConf = config.QemuConfigs!.Find(x => { return x.Architecture == architecture && x.Configuration == configuration; });
 
             if (qemuConf == null)
@@ -141,7 +149,8 @@ namespace QemuRunner
             {
                 try
                 {
-                    var ovmfPath = Path.Combine(Dir, "OVMF", architecture, configuration);
+                    var ovmfRootPath = Path.Combine(Dir, ovmfconfig.Repo, ovmfconfig.OVMFBinPath);
+                    var ovmfPath = Path.Combine(ovmfRootPath, architecture, configuration);
                     var cmd = QEMU.BuildFullCommand(qemuConf, ovmfPath, imagePath);
                     Console.WriteLine("DRY RUN: Resolved QEMU command:");
                     Console.WriteLine(cmd);
@@ -164,8 +173,8 @@ namespace QemuRunner
                 lldb?.Kill(true);
             };
 
-            qemu = QEMU.StartProcess(qemuConf, Path.Combine(Dir, "OVMF", architecture, configuration), imagePath);
-            // Optionally start LLDB based on configuration flag
+            qemu = QEMU.StartProcess(qemuConf, Path.Combine(ovmfDir, ovmfconfig.OVMFBinPath, architecture, configuration), imagePath);
+            // Optionally
             if (qemuConf.EnableLLDB)
             {
                 lldb = LLDB.StartProcess(qemuConf);
@@ -178,10 +187,7 @@ namespace QemuRunner
             }
 
             qemu.Exited += OnQemuTerminate;
-            if (lldb != null)
-            {
-                lldb.Exited += OnLLDBTerminate;
-            }
+            lldb?.Exited += OnLLDBTerminate;
 
             try
             {
@@ -273,7 +279,7 @@ namespace QemuRunner
                     {
                         while (!cts.IsCancellationRequested)
                         {
-                            int read = await stream.ReadAsync(buffer, 0, buffer.Length, cts.Token).ConfigureAwait(false);
+                            int read = await stream.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
                             if (read == 0) break;
                             // If logging raw, write a hex dump header for this read so we can inspect boundaries
                             if (logWriter != null && qemuConf.EnableRawLogging)
@@ -311,31 +317,36 @@ namespace QemuRunner
                                         for (int j = escIdx + 2; j < s.Length; j++)
                                         {
                                             char ch = s[j];
-                                            if (ch >= '@' && ch <= '~') { hasFinal = true; break; }
+                                            if (ch is >= '@' and <= '~') { hasFinal = true; break; }
                                         }
                                         if (!hasFinal)
                                         {
                                             // buffer the tail
                                             ansiBuffer.Append(s, escIdx, s.Length - escIdx);
-                                            s = s.Substring(0, escIdx);
+                                            s = s[..escIdx];
                                         }
                                     }
                                 }
                             }
 
                             Console.Out.Write(s);
+                            Console.Out.Flush();
                             if (logWriter != null)
                             {
                                 var write = qemuConf.StripAnsiSequences ? StripAnsiSequences(s) : s;
                                 await logWriter.WriteAsync(write).ConfigureAwait(false);
-                                try { await logWriter.WriteLineAsync("--RAW-READ-END").ConfigureAwait(false); } catch { }
+                                if (qemuConf.EnableRawLogging)
+                                {
+                                    try { await logWriter.WriteLineAsync("--RAW-READ-END").ConfigureAwait(false); } catch { }
+                                }
                             }
                         }
-                        int remaining = decoder.GetChars(Array.Empty<byte>(), 0, 0, charBuf, 0, true);
+                        int remaining = decoder.GetChars([], 0, 0, charBuf, 0, true);
                         if (remaining > 0)
                         {
                             var s = new string(charBuf, 0, remaining);
                             Console.Out.Write(s);
+                            Console.Out.Flush();
                             if (logWriter != null)
                             {
                                 var write = qemuConf.StripAnsiSequences ? StripAnsiSequences(s) : s;
@@ -360,7 +371,7 @@ namespace QemuRunner
                 {
                     while (!cts.IsCancellationRequested)
                     {
-                        int read = await stream.ReadAsync(buffer, 0, buffer.Length, cts.Token).ConfigureAwait(false);
+                        int read = await stream.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
                         if (read == 0) break;
                         if (logWriter != null && qemuConf.EnableRawLogging)
                         {
@@ -390,29 +401,34 @@ namespace QemuRunner
                                 for (int j = escIdxErr + 2; j < s.Length; j++)
                                 {
                                     char ch = s[j];
-                                    if (ch >= '@' && ch <= '~') { hasFinal = true; break; }
+                                    if (ch is >= '@' and <= '~') { hasFinal = true; break; }
                                 }
                                 if (!hasFinal)
                                 {
                                     ansiBuffer.Append(s, escIdxErr, s.Length - escIdxErr);
-                                    s = s.Substring(0, escIdxErr);
+                                    s = s[..escIdxErr];
                                 }
                             }
                         }
 
                         Console.Error.Write(s);
+                        Console.Error.Flush();
                         if (logWriter != null)
                         {
                             var write = qemuConf.StripAnsiSequences ? StripAnsiSequences(s) : s;
                             await logWriter.WriteAsync(write).ConfigureAwait(false);
-                            try { await logWriter.WriteLineAsync("--RAW-ERR-READ-END").ConfigureAwait(false); } catch { }
+                            if (qemuConf.EnableRawLogging)
+                            {
+                                try { await logWriter.WriteLineAsync("--RAW-ERR-READ-END").ConfigureAwait(false); } catch { }
+                            }
                         }
                     }
-                    int remaining = decoder.GetChars(Array.Empty<byte>(), 0, 0, charBuf, 0, true);
+                    int remaining = decoder.GetChars([], 0, 0, charBuf, 0, true);
                     if (remaining > 0)
                     {
                         var s = new string(charBuf, 0, remaining);
                         Console.Error.Write(s);
+                        Console.Error.Flush();
                         if (logWriter != null)
                         {
                             var write = qemuConf.StripAnsiSequences ? StripAnsiSequences(s) : s;
@@ -437,9 +453,9 @@ namespace QemuRunner
                     {
                         while (!cts.IsCancellationRequested && !qemu.HasExited)
                         {
-                            int read = await inStream.ReadAsync(buffer, 0, buffer.Length, cts.Token).ConfigureAwait(false);
+                            int read = await inStream.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
                             if (read == 0) break;
-                            await outStream.WriteAsync(buffer, 0, read, cts.Token).ConfigureAwait(false);
+                            await outStream.WriteAsync(buffer.AsMemory(0, read), cts.Token).ConfigureAwait(false);
                             await outStream.FlushAsync(cts.Token).ConfigureAwait(false);
                         }
                     }
@@ -462,7 +478,7 @@ namespace QemuRunner
                 finally
                 {
                     try { cts.Cancel(); } catch { }
-                    try { await Task.WhenAll(new[] { stdoutTask, stderrTask, stdinTask }).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+                    try { await Task.WhenAll([stdoutTask, stderrTask, stdinTask]).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
                     if (logWriter != null) { try { logWriter.Flush(); logWriter.Dispose(); } catch { } }
                     if (logFs != null) { try { logFs.Dispose(); } catch { } }
                 }
@@ -514,20 +530,22 @@ namespace QemuRunner
             return AnsiRegex.Replace(input, string.Empty);
         }
 
-        internal static class NativeMethods
+        internal static partial class NativeMethods
         {
             public const int STD_OUTPUT_HANDLE = -11;
             public const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
             public const uint DISABLE_NEWLINE_AUTO_RETURN = 0x0008;
 
-            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-            public static extern IntPtr GetStdHandle(int nStdHandle);
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetStdHandleA", SetLastError = true)]
+            public static partial IntPtr GetStdHandle(int nStdHandle);
 
-            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-            public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetConsoleModeA", SetLastError = true)]
+            [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+            public static partial bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
 
-            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-            public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "SetConsoleModeA", SetLastError = true)]
+            [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+            public static partial bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
         }
     }
 }

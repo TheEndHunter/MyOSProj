@@ -67,12 +67,12 @@ namespace Efi
 	//***************************************************
 	// Bit Definitions for Time.Daylight. See below.
 	//***************************************************
-    CONST UINT8 TimeAdjustDaylight = 0x01;
-    CONST UINT8 TimeInDaylight = 0x02;
+	inline constexpr UINT8 TimeAdjustDaylight = 0x01;
+	inline constexpr UINT8 TimeInDaylight = 0x02;
 
 	//***************************************************
 	// Value Definition for Time.TimeZone. See below.
 	//***************************************************
-    CONST INT16 UnspecifiedTimezone = 0x07FF;
+	inline constexpr INT16 UnspecifiedTimezone = 0x07FF;
 
 }

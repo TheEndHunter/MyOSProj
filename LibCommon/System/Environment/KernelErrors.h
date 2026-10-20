@@ -12,5 +12,7 @@ namespace Common::System::Environment
 		VolumeOpenFailed = 0x8000000000000004,
 		FontPtrNull = 0x8000000000000005,
 		FontInvalid = 0x8000000000000006,
+		CrtInitializationFailed = 0x8000000000000007,
+		InputReadFailed = 0x8000000000000008,
 	};
 }

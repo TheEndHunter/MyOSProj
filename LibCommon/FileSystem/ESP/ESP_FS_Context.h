@@ -45,6 +45,7 @@ namespace Common::FileSystem::ESP
 		BOOLEAN OpenDirectory(const CHAR16* path);
 		void CloseDirectory();
 		FileHandle OpenFile(FileInfo* fileInfo, FileMode mode, UINT64 attribs);
+		FileHandle OpenFile(const CHAR16* path, FileInfo* fileInfo, FileMode mode, UINT64 attribs);
 		FileHandle CreateFile(const CHAR16* name, UINT64 attribs);
 		BOOLEAN DeleteFile(FileHandle* handle);
 		void CloseFile(FileHandle& handle);

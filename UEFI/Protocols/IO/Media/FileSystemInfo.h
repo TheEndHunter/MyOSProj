@@ -18,7 +18,7 @@ namespace Efi
 		UINT64 VolumeSize;
 		UINT64 FreeSpace;
 		UINT32 BlockSize;
-		CONST CHAR16* VolumeLabel;
+		CHAR16 VolumeLabel[1];
 
 		BOOLEAN operator ==(const EFI_FILE_SYSTEM_INFO& other) const
 		{
@@ -30,5 +30,5 @@ namespace Efi
 				CompareStrings(VolumeLabel, other.VolumeLabel);
 		}
 	};
-	constexpr UINT64 EFI_FILE_SYSTEM_INFO_STRUCT_LEN = sizeof(EFI_FILE_SYSTEM_INFO);
+	inline constexpr UINT64 EFI_FILE_SYSTEM_INFO_STRUCT_LEN = sizeof(EFI_FILE_SYSTEM_INFO);
 }

@@ -3,7 +3,7 @@
 
 namespace Efi
 {
-    enum class StopBitsType : UINT8
+	enum class StopBitsType : UINT32
 	{
 		DefaultStopBits,
 		OneStopBit,         // 1 stop bit

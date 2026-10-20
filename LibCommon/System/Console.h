@@ -5,6 +5,8 @@
 #include <Numerics/Vectors.h>
 #include <FileTypes/PCSF/PCSF1.h>
 #include <FileTypes/PCSF/PCSF2.h>
+#include <Protocols/IO/Peripheral/InputKey.h>
+#include <SystemTable.h>
 
 
 namespace Common::System
@@ -34,9 +36,9 @@ namespace Common::System
 	class Console
 	{
 	public:
-		Console(Graphics::RenderContext* c,ConsoleColour backgroundDefault,ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF1* pcsf1);
-		Console(Graphics::RenderContext* c,ConsoleColour backgroundDefault,ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF2* pcsf2);
-		Console(Graphics::RenderContext* c,ConsoleColour backgroundDefault,ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF1* pcsf1, Graphics::Font::PCSF::PCSF2* pcsf2);
+		Console(Graphics::RenderContext* c, ConsoleColour backgroundDefault, ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF1* pcsf1, Efi::SystemTable* systemTable = nullptr);
+		Console(Graphics::RenderContext* c, ConsoleColour backgroundDefault, ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF2* pcsf2, Efi::SystemTable* systemTable = nullptr);
+		Console(Graphics::RenderContext* c, ConsoleColour backgroundDefault, ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF1* pcsf1, Graphics::Font::PCSF::PCSF2* pcsf2, Efi::SystemTable* systemTable = nullptr);
 
 		void Write(const CHAR16* str);
 		void WriteLine(const CHAR16* str);
@@ -53,7 +55,11 @@ namespace Common::System
 		void SetConsoleForeground(ConsoleColour fg);
 		void ResetConsoleColour();
 
+		// Blocks for a key and returns its Unicode character; scan-only keys return '\0'.
 		CHAR16 ReadKey();
+		// Blocks for a key and returns both its Unicode character and scan code.
+		Efi::Status ReadKeyStroke(Efi::InputKey& key);
+		// Returns a delete[]-owned line, or nullptr if input or allocation fails.
 		CHAR16* ReadLine();
 
 		void ClearScreen();
@@ -85,5 +91,8 @@ namespace Common::System
 		BOOLEAN _cursorVisible;
 		BOOLEAN _usePCSF1;
 		BOOLEAN _usePCSF2;
+		Efi::SystemTable* _systemTable;
+
+		Efi::Status ReadInputKey(Efi::InputKey& key);
 	};
 }

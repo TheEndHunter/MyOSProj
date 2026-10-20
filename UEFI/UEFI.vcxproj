@@ -2,6 +2,7 @@
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
+    <VisualStudioVersion>18.0</VisualStudioVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{C2E4250F-7A7A-4567-8D76-5F42F610B204}</ProjectGuid>
     <RootNamespace>UEFI</RootNamespace>
@@ -34,13 +35,13 @@
     </ProjectConfiguration>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemGroup>
     <ClCompile Include="HelperFuncs\StringHelpers.cpp" />
     <ClCompile Include="UEFIDef.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AllocateType.h" />
+    <ClInclude Include="BootInformation.h" />
     <ClInclude Include="Event.h" />
     <ClInclude Include="EventNotify.h" />
     <ClInclude Include="HelperFuncs\StringHelpers.h" />
@@ -149,49 +150,45 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
+  <!-- Consolidated defaults applied for all configurations/platforms -->
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
   <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
     <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
-  </PropertyGroup>
-  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
-  </PropertyGroup>
-  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
-    <WindowsSDKDesktopARM64Support>true</WindowsSDKDesktopARM64Support>
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
   </PropertyGroup>
   <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x86</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
     <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
-    <WindowsSDKDesktopARM64Support>true</WindowsSDKDesktopARM64Support>
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
     <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
   </PropertyGroup>
-  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <ConfigurationType>StaticLibrary</ConfigurationType>
-    <PreferredToolArchitecture>x86</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <PlatformToolset>v145</PlatformToolset>
-    <VCToolsVersion />
+  </PropertyGroup>
+  <PropertyGroup>
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+    <VCToolsVersion>
+    </VCToolsVersion>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\LIBS\</OutDir>
+    <IntDir>$(SolutionDir)binInt\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <TargetName>UEFI$(Platform)</TargetName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <!-- Platform-specific overrides -->
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
+    <PreferredToolArchitecture>x86</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='ARM64'">
+    <PreferredToolArchitecture>ARM64</PreferredToolArchitecture>
+    <WindowsSDKDesktopARM64Support>true</WindowsSDKDesktopARM64Support>
   </PropertyGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">

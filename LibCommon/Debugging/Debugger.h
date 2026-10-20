@@ -1,6 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 #include <SystemTable.h>
+#include <Protocols/IO/Serial/SerialIOProtocol.h>
 
 namespace Common::Debugging
 {
@@ -14,10 +15,7 @@ namespace Common::Debugging
 	struct Debugger
 	{
 	public:
-		Debugger(Efi::SystemTable* sysTable)
-		{
-			_sysTbl = sysTable;
-		}
+		Debugger(Efi::SystemTable* sysTable);
 
 		void PrintDebugLine(const CHAR16* msg) const;
 		void PrintInfoLine(const CHAR16* msg) const;
@@ -31,7 +29,16 @@ namespace Common::Debugging
 		void PrintCritical(const CHAR16* msg) const;
 		void WaitForKey(const CHAR16 key) const;
 		void WaitForKey() const;
+		Efi::Status GetSerialStatus() const;
+		Efi::Status SetSerialOnly();
 	private:
 		Efi::SystemTable* _sysTbl;
+		Efi::SerialIOProtocol* _serial;
+		mutable Efi::Status _serialStatus;
+		BOOLEAN _consoleOutputEnabled;
+
+		void PrintLine(const CHAR16* str) const;
+		void Print(const CHAR16* str) const;
+		Efi::Status WriteSerial(const CHAR16* str) const;
 	};
 }

@@ -4,7 +4,7 @@
 
 namespace Efi
 {
-	constexpr UINTN MemoryDescriptorVersion = 1;
+	inline constexpr UINTN MemoryDescriptorVersion = 1;
 
 	enum class MemoryAttributes : UINT64
 	{		

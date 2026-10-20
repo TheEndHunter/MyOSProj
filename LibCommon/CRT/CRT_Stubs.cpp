@@ -4,19 +4,16 @@
 
 // We implement explicit CRT init/term handling in this translation unit.
 // Other modules should use CRT_ALLOCATE to place constructors/destructors
-// Uunsigned into the proper sections.
+// into the proper sections.
 
 // Minimal freestanding implementation of atexit/exit without using the
 // C++ standard library (STL). Suitable for UEFI / freestanding environments.
-
-// Forward-declare CRT termination function (defined in Bootloader/CRT_ENTRIES.cpp)
-extern "C" void _CRT_TERM(void);
 
 extern "C"
 {
     // Platform exit handler can be registered by the bootloader to perform
     // environment-specific termination (UEFI exit, reset, etc.).
-    static void (*_platform_exit_handler)(int) = nullptr;
+    static void (CDECL* _platform_exit_handler)(int) = nullptr;
 
     // Simple fixed-capacity storage for registered handlers to avoid dynamic
     // allocations and any dependency on the C++ runtime.
@@ -24,6 +21,7 @@ extern "C"
     static void (CDECL* __atexit_handlers[256])(void) = { 0 };
     static int __atexit_count = 0;
     static int __exit_code = 0;
+    static int __crt_state = 0;
 
     // Register a function to be called on exit. Returns 0 on success, non-zero on failure.
     int CDECL atexit(void (CDECL* func)(void))
@@ -63,9 +61,7 @@ extern "C"
     void CDECL exit(int status)
     {
         __exit_code = status;
-        __run_atexit_handlers();
-        // Run CRT terminators (static destructors)
-        _CRT_TERM();
+        CRT_Terminate();
 
         if (_platform_exit_handler)
         {
@@ -76,12 +72,12 @@ extern "C"
         // exit code appropriately in freestanding/UEFI flows.
     }
 
-    void SetPlatformExitHandler(void (*handler)(int))
+    void CDECL SetPlatformExitHandler(void (CDECL* handler)(int))
     {
         _platform_exit_handler = handler;
     }
 
-    int GetExitCode()
+    int CDECL GetExitCode()
     {
         return __exit_code;
     }
@@ -89,18 +85,38 @@ extern "C"
 
 // Convenience wrappers
 extern "C" {
-	void CRT_Initialize(void)
-	{
-		// Call CRT initializers provided by the linker/sections
-		_CRT_INIT();
+    int CDECL CRT_Initialize(void)
+    {
+        if (__crt_state == 2)
+        {
+            return 0;
+        }
+        if (__crt_state != 0)
+        {
+            return -1;
+        }
 
-		// Register CRT terminator to run on normal exit
-		atexit(_CRT_TERM);
-	}
+        __crt_state = 1;
+        const int status = _CRT_INIT();
+        if (status != 0)
+        {
+            __crt_state = -1;
+            return status;
+        }
 
-	void CRT_Terminate(void)
+        __crt_state = 2;
+        return 0;
+    }
+
+    void CDECL CRT_Terminate(void)
 	{
-		// Manually run terminators
+        if (__crt_state != 2)
+        {
+            return;
+        }
+
+        __crt_state = 3;
+        __run_atexit_handlers();
 		_CRT_TERM();
 	}
 }
@@ -120,71 +136,61 @@ extern "C" {
 
 extern "C"
 {
-	typedef void(CDECL* _PVFV)();
     // Define the anchor arrays in this TU only
-    // Allow multiple definitions across static libs to coalesce when linking
-    // by marking these anchor objects as selectany/weak. This avoids link
-    // errors when LibCommon and Bootloader both provide the CRT TU.
 #if defined(_MSC_VER)
-    __declspec(selectany) __declspec(allocate(".CRT$XCA")) _PVFV __xc_a[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XCZ")) _PVFV __xc_z[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XIA")) _PVFV __xi_a[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XIZ")) _PVFV __xi_z[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XPA")) _PVFV __xp_a[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XPZ")) _PVFV __xp_z[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XTA")) _PVFV __xt_a[] = { nullptr };
-    __declspec(selectany) __declspec(allocate(".CRT$XTZ")) _PVFV __xt_z[] = { nullptr };
+    __declspec(allocate(".CRT$XCA")) CRT_PVFV __xc_a[] = { nullptr };
+    __declspec(allocate(".CRT$XCZ")) CRT_PVFV __xc_z[] = { nullptr };
+    __declspec(allocate(".CRT$XIA")) CRT_PIFV __xi_a[] = { nullptr };
+    __declspec(allocate(".CRT$XIZ")) CRT_PIFV __xi_z[] = { nullptr };
+    __declspec(allocate(".CRT$XPA")) CRT_PVFV __xp_a[] = { nullptr };
+    __declspec(allocate(".CRT$XPZ")) CRT_PVFV __xp_z[] = { nullptr };
+    __declspec(allocate(".CRT$XTA")) CRT_PVFV __xt_a[] = { nullptr };
+    __declspec(allocate(".CRT$XTZ")) CRT_PVFV __xt_z[] = { nullptr };
 #else
-    __attribute__((weak)) _PVFV __xc_a[] __attribute__((section(".CRT$XCA"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xc_z[] __attribute__((section(".CRT$XCZ"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xi_a[] __attribute__((section(".CRT$XIA"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xi_z[] __attribute__((section(".CRT$XIZ"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xp_a[] __attribute__((section(".CRT$XPA"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xp_z[] __attribute__((section(".CRT$XPZ"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xt_a[] __attribute__((section(".CRT$XTA"))) = { nullptr };
-    __attribute__((weak)) _PVFV __xt_z[] __attribute__((section(".CRT$XTZ"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xc_a[] __attribute__((section(".CRT$XCA"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xc_z[] __attribute__((section(".CRT$XCZ"))) = { nullptr };
+    __attribute__((weak)) CRT_PIFV __xi_a[] __attribute__((section(".CRT$XIA"))) = { nullptr };
+    __attribute__((weak)) CRT_PIFV __xi_z[] __attribute__((section(".CRT$XIZ"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xp_a[] __attribute__((section(".CRT$XPA"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xp_z[] __attribute__((section(".CRT$XPZ"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xt_a[] __attribute__((section(".CRT$XTA"))) = { nullptr };
+    __attribute__((weak)) CRT_PVFV __xt_z[] __attribute__((section(".CRT$XTZ"))) = { nullptr };
 #endif
-	void _CRT_INIT() {
-		// Run C++ and C initializers (match non-MSVC ordering)
-		for (_PVFV* func = __xi_a; func != __xi_z; ++func) {
-			if (*func != nullptr) {
-				(*func)();
-			}
-		}
-		for (_PVFV* func = __xc_a; func != __xc_z; ++func) {
-			if (*func != nullptr) {
-				(*func)();
-			}
-		}
+    int CDECL _CRT_INIT(void) {
+        const int status = _initterm_e(__xi_a, __xi_z);
+        if (status != 0) {
+            return status;
+        }
+        _initterm(__xc_a, __xc_z);
+        return 0;
 	}
 
-	void _CRT_TERM() {
+    void CDECL _CRT_TERM() {
 		// Run pre-terminators and terminators
-		for (_PVFV* func = __xp_a; func != __xp_z; ++func) {
-			if (*func != nullptr) {
-				(*func)();
-			}
-		}
-		for (_PVFV* func = __xt_a; func != __xt_z; ++func) {
-			if (*func != nullptr) {
-				(*func)();
-			}
-		}
+        _initterm(__xp_a, __xp_z);
+        _initterm(__xt_a, __xt_z);
 	}
 
-	// MSVC-compatible helpers for initializing ranges of function poUunsigned inters
-	void _initterm(void(**start)(void), void(**end)(void)) {
+    // MSVC-compatible helpers for initializing linker-collected function ranges.
+    void CDECL _initterm(CRT_PVFV* start, CRT_PVFV* end) {
 		while (start < end) {
 			if (*start != nullptr) {
-				(**start)();
+                (*start)();
 			}
 			++start;
 		}
 	}
 
-	unsigned int _initterm_e(void(**start)(void), void(**end)(void)) {
-		// Freestanding: no exception handling, execute initializers and return 0
-		_initterm(start, end);
+    int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end) {
+        while (start < end) {
+            if (*start != nullptr) {
+                const int status = (*start)();
+                if (status != 0) {
+                    return status;
+                }
+            }
+            ++start;
+        }
 		return 0;
 	}
 }
@@ -194,51 +200,58 @@ extern "C"
 {
     // Define anchor arrays for non-MSVC toolchains (weak symbols not necessary
     // since this TU is the unique definition).
-    void (*__xc_a[])(void) = { nullptr };
-    void (*__xc_z[])(void) = { nullptr };
-    void (*__xi_a[])(void) = { nullptr };
-    void (*__xi_z[])(void) = { nullptr };
-    void (*__xp_a[])(void) = { nullptr };
-    void (*__xp_z[])(void) = { nullptr };
-    void (*__xt_a[])(void) = { nullptr };
-    void (*__xt_z[])(void) = { nullptr };
+    CRT_PVFV __xc_a[] = { nullptr };
+    CRT_PVFV __xc_z[] = { nullptr };
+    CRT_PIFV __xi_a[] = { nullptr };
+    CRT_PIFV __xi_z[] = { nullptr };
+    CRT_PVFV __xp_a[] = { nullptr };
+    CRT_PVFV __xp_z[] = { nullptr };
+    CRT_PVFV __xt_a[] = { nullptr };
+    CRT_PVFV __xt_z[] = { nullptr };
 
     // In non-MSVC freestanding builds we don't expect C++ exceptions.
     // Provide simple stubs for the MSVC-compatible helpers that call the
     // init ranges if present.
-    void _initterm(void(**start)(void), void(**end)(void)) {
+    void CDECL _initterm(CRT_PVFV* start, CRT_PVFV* end) {
         while (start < end) {
             if (*start != nullptr) {
-                (**start)();
+                (*start)();
             }
             ++start;
         }
     }
 
-    unsigned int _initterm_e(void(**start)(void), void(**end)(void)) {
-        _initterm(start, end);
+    int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end) {
+        while (start < end) {
+            if (*start != nullptr) {
+                const int status = (*start)();
+                if (status != 0) {
+                    return status;
+                }
+            }
+            ++start;
+        }
         return 0;
     }
 
-    void _CRT_INIT() {
-        _initterm(__xi_a, __xi_z);
+    int CDECL _CRT_INIT() {
+        const int status = _initterm_e(__xi_a, __xi_z);
+        if (status != 0) {
+            return status;
+        }
         _initterm(__xc_a, __xc_z);
+        return 0;
     }
 
-    void _CRT_TERM() {
+    void CDECL _CRT_TERM() {
         _initterm(__xp_a, __xp_z);
         _initterm(__xt_a, __xt_z);
     }
 }
 #endif
 
-// Link-time guard symbol to detect accidental multiple definitions of CRT
-// anchors. This symbol is defined here once; if another TU defines the
-// anchors and also defines this symbol, the linker will report a duplicate
-// symbol error which helps catch incorrect anchor definitions.
-unsigned int __CRT_ANCHORS_DEFINED = 1;
-
-// A simple undecorated sentinel symbol to force this TU unsigned int the final
-// link when requested via /INCLUDE:CRT_STUBS_SENTINEL. Do NOT use dll
-// exports here because the EFI subsystem does not support import libs.
-extern "C" void CRT_STUBS_SENTINEL(void) { }
+// Link-time guard and sentinel ensure this TU is included exactly once.
+extern "C" {
+    unsigned int __CRT_ANCHORS_DEFINED = 1;
+    void CRT_STUBS_SENTINEL(void) { }
+}

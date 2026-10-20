@@ -43,7 +43,7 @@ namespace Efi
 		/// Represents file attributes in the EFI (Extensible Firmware Interface) system.
 		/// </summary>
         Efi::FileAttributes Attribute;
-		CONST CHAR16* FileName;
+		CHAR16 FileName[1];
 
         BOOLEAN operator ==(const FileInfo& right)
 		{

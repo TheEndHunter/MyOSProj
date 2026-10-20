@@ -1,22 +1,18 @@
 ﻿namespace QemuRunner
 {
-    using Octokit;
-
     using System;
+    using System.IO;
     using System.IO.Compression;
+    using System.Linq;
     using System.Threading.Tasks;
+
+    using Octokit;
 
     public static class OVMF
     {
         public static async Task UpdateAsync(Settings config, string? sha1 = null)
         {
             Console.WriteLine("Checking for Updates...");
-
-            var Dir = Directory.GetCurrentDirectory();
-            var extractPath = Path.Combine(Dir, "OVMF_v147");
-            var ovmfPath = Path.Combine(Dir, "OVMF");
-            var zipPath = Path.Combine(Dir, "ovmf_repo.zip");
-
             var client = new GitHubClient(new ProductHeaderValue("QemuRunner"));
             var ovmf = config.OVMFConfiguration!.Value;
             Repository? repo;
@@ -43,6 +39,7 @@
                 return;
             }
             var currentsha = branch.Commit.Sha;
+
             if (sha1 != null && currentsha != null)
             {
                 if (sha1 == currentsha)
@@ -52,7 +49,12 @@
                 }
             }
 
-            Console.WriteLine($"Downloading v147 Version: {repo.UpdatedAt} From {repo.FullName}...");
+            Console.WriteLine($"Downloading Version: {repo.UpdatedAt} From {repo.FullName} Commit {currentsha}..");
+
+            var Dir = Directory.GetCurrentDirectory();
+            var extractPath = Path.Combine(Dir, $"{ovmf.Repo}_Temp");
+            var ovmfPath = Path.Combine(Dir, ovmf.Repo);
+            var zipPath = Path.Combine(Dir, $"{ovmf.Repo}.zip");
 
             if (File.Exists(zipPath))
             {
@@ -74,21 +76,53 @@
                     }
                     Directory.CreateDirectory(extractPath);
                     System.IO.File.WriteAllBytes(zipPath, zipTask.Result);
+
                     Console.WriteLine("Extracting...");
-                    ZipFile.ExtractToDirectory(zipPath, extractPath);
+                    ZipFile.ExtractToDirectory(zipPath, extractPath, true);
                     Console.WriteLine("Extracted...");
-                    var dirs = Directory.GetDirectories(extractPath);
-                    foreach (var d in dirs)
+                    // The archive top-level directory name may vary (author_commit or repo_commit).
+                    // Search recursively for the expected OVMF bin path and move it to the target location.
+                    var moved = false;
+
+                    var directories = Directory.GetDirectories(extractPath);
+
+                    if (directories.Length != 0)
                     {
-                        var t = Path.Combine(d, ovmf.OVMFBinPath);
-                        if (Directory.Exists(t))
+                        // Match against the directory name, not the full path
+                        IEnumerable<string> subset = directories.Where(x =>
                         {
-                            Directory.Move(t, ovmfPath);
+                            return Path.GetFileName(x).StartsWith(ovmf.Author, StringComparison.OrdinalIgnoreCase);
+                        });
+                        if (subset.Any())
+                        {
+                            foreach (var d in subset)
+                            {
+                                if (Directory.Exists(d))
+                                {
+                                    // Only delete the existing target when we are about to replace it
+                                    if (Directory.Exists(ovmfPath))
+                                        Directory.Delete(ovmfPath, true);
+
+                                    // Move the matched extracted directory into place. Destination must not exist.
+                                    Directory.Move(d, ovmfPath);
+                                    moved = true;
+                                    break;
+                                }
+                            }
                         }
                     }
-                    Console.WriteLine("Writing Version.txt");
-                    using var versionFile = File.CreateText(Path.Combine(ovmfPath, "Version.txt"));
-                    versionFile.WriteLine(currentsha);
+
+                    if (!moved)
+                    {
+                        Console.Error.WriteLine("Could not locate OVMF bin directory inside the downloaded archive.");
+                    }
+
+                    if (Directory.Exists(ovmfPath))
+                    {
+                        Console.WriteLine("Writing Version.txt");
+                        using var versionFile = File.CreateText(Path.Combine(ovmfPath, "Version.txt"));
+                        versionFile.WriteLine(currentsha);
+                    }
                 }
             });
 

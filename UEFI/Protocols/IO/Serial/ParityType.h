@@ -3,7 +3,7 @@
 
 namespace Efi
 {
-    enum class ParityType
+	enum class ParityType : UINT32
 	{
 		DefaultParity,
 		NoParity,

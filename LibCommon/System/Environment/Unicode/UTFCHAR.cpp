@@ -6,6 +6,30 @@ namespace Common::System::Environment
 {
 	const CHAR UTF<CHAR>::NewLine[3]{ '\r', '\n','\0'};
 	const CHAR UTF<CHAR>::NewLineChar[2]{ '\r', '\n'};
+	const CHAR UTF<CHAR>::F1[4]{ 0x1B, 'O', 'P', '\0' };
+	const CHAR UTF<CHAR>::F2[4]{ 0x1B, 'O', 'Q', '\0' };
+	const CHAR UTF<CHAR>::F3[4]{ 0x1B, 'O', 'R', '\0' };
+	const CHAR UTF<CHAR>::F4[4]{ 0x1B, 'O', 'S', '\0' };
+	const CHAR UTF<CHAR>::F5[6]{ 0x1B, '[', '1', '5', '~', '\0' };
+	const CHAR UTF<CHAR>::F6[6]{ 0x1B, '[', '1', '7', '~', '\0' };
+	const CHAR UTF<CHAR>::F7[6]{ 0x1B, '[', '1', '8', '~', '\0' };
+	const CHAR UTF<CHAR>::F8[6]{ 0x1B, '[', '1', '9', '~', '\0' };
+	const CHAR UTF<CHAR>::F9[6]{ 0x1B, '[', '2', '0', '~', '\0' };
+	const CHAR UTF<CHAR>::F10[6]{ 0x1B, '[', '2', '1', '~', '\0' };
+	const CHAR UTF<CHAR>::F11[6]{ 0x1B, '[', '2', '3', '~', '\0' };
+	const CHAR UTF<CHAR>::F12[6]{ 0x1B, '[', '2', '4', '~', '\0' };
+	const CHAR UTF<CHAR>::F13[5]{ 0x1B, 'O', '2', 'P', '\0' };
+	const CHAR UTF<CHAR>::F14[5]{ 0x1B, 'O', '2', 'Q', '\0' };
+	const CHAR UTF<CHAR>::F15[5]{ 0x1B, 'O', '2', 'R', '\0' };
+	const CHAR UTF<CHAR>::F16[5]{ 0x1B, 'O', '2', 'S', '\0' };
+	const CHAR UTF<CHAR>::F17[8]{ 0x1B, '[', '1', '5', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F18[8]{ 0x1B, '[', '1', '7', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F19[8]{ 0x1B, '[', '1', '8', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F20[8]{ 0x1B, '[', '1', '9', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F21[8]{ 0x1B, '[', '2', '0', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F22[8]{ 0x1B, '[', '2', '1', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F23[8]{ 0x1B, '[', '2', '3', ';', '2', '~', '\0' };
+	const CHAR UTF<CHAR>::F24[8]{ 0x1B, '[', '2', '4', ';', '2', '~', '\0' };
 
 	CHAR _CSTR_GUIDTOSTRING[43] = { '{','\0','\0','\0','\0','\0','\0','\0','\0','-','\0','\0','\0','\0','-','\0','\0','\0','\0','-','\0','\0','\0','\0','-','\0','\0','\0','\0','\0','\0','\0','\0','\0','\0','\0','\0','}','\0' };
 	constexpr const UINT64 _CSTR_GUIDTOSTRING_LEN = sizeof(_CSTR_GUIDTOSTRING) / sizeof(CHAR);

@@ -120,17 +120,18 @@
 
             long TotalSize = 0;
 
-            List<Partition> partitionsToWrite = new(profile.Partitions.Count);
-
-            partitionsToWrite.AddRange(from p in profile.Partitions
-                                       where p.PartitionTypeGUID == _EFIGUID
-                                       orderby p.Label
-                                       select p);
-
-            partitionsToWrite.AddRange(from p in profile.Partitions
-                                       where p.PartitionTypeGUID != _EFIGUID
-                                       orderby p.Label
-                                       select p);
+            List<Partition> partitionsToWrite =
+            [
+                with(profile.Partitions.Count),
+                .. from p in profile.Partitions
+                                           where p.PartitionTypeGUID == _EFIGUID
+                                           orderby p.Label
+                                           select p,
+                .. from p in profile.Partitions
+                                           where p.PartitionTypeGUID != _EFIGUID
+                                           orderby p.Label
+                                           select p,
+            ];
 
             foreach (var partition in partitionsToWrite)
             {

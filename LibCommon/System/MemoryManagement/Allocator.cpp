@@ -1,12 +1,11 @@
 #include <System/MemoryManagement/Allocator.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
-#include <System/Environment/Unicode.h>
 
 namespace Common::System::MemoryManagement
 {
 #pragma region Allocator
-	BOOLEAN _init = TRUE; // Initialize to TRUE for safe defaults
-	Allocator* _allocatorInstance = nullptr; // Ensure instance is null
+	BOOLEAN Allocator::_init = FALSE;
+	Allocator* Allocator::_allocatorInstance = nullptr;
 
 	Allocator::Allocator(AllocatorStatus* allocStatus, AllocFunc allocFunc, AllocZeroedFunc allocZeroedFunc, AllocPageFunc allocPageFunc, AllocPageZeroedFunc allocPageZeroedFunc, FreeFunc freeFunc, FreePageFunc freePageFunc)
 	{
@@ -18,12 +17,6 @@ namespace Common::System::MemoryManagement
 		_freeFunc = freeFunc;
 		_freePageFunc = freePageFunc;
 		_initialized = TRUE;
-	}
-
-	Debugging::Debugger* _debug = nullptr; // Ensure debugger is null
-	void Allocator::SetDebugger(Debugging::Debugger* debugger)
-	{
-		_debug = debugger;
 	}
 
 	Allocator::Allocator()
@@ -76,13 +69,6 @@ namespace Common::System::MemoryManagement
 			return nullptr;
 		}
 
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Allocating: ");
-			_debug->PrintInfo(Common::System::Environment::UTF<CHAR16>::ToString(length));
-			_debug->PrintInfoLine(u" bytes");
-		}
-
 		VOID_PTR p = _allocFunc(length);
 		return p;
 	}
@@ -92,12 +78,6 @@ namespace Common::System::MemoryManagement
 		{
 			*_lastStatus = AllocatorStatus::NotInitialized;
 			return nullptr;
-		}
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Allocating Zeroed: ");
-			_debug->PrintInfo(Common::System::Environment::UTF<CHAR16>::ToString(length));
-			_debug->PrintInfoLine(u" bytes");
 		}
 		VOID_PTR p = _allocZeroedFunc(length);
 		
@@ -111,12 +91,6 @@ namespace Common::System::MemoryManagement
 			return;
 		}
 
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Freeing Address: ");
-			_debug->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToHex(ptr));
-		}
-
 		_freeFunc(ptr);
 		
 	}
@@ -126,13 +100,6 @@ namespace Common::System::MemoryManagement
 		{
 			*_lastStatus = AllocatorStatus::NotInitialized;
 			return nullptr;
-		}
-
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Allocating: ");
-			_debug->PrintInfo(Common::System::Environment::UTF<CHAR16>::ToString(pageCount));
-			_debug->PrintInfoLine(u" pages");
 		}
 
 		VOID_PTR p = _allocPageFunc(pageCount);
@@ -148,13 +115,6 @@ namespace Common::System::MemoryManagement
 			return nullptr;
 		}
 
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Allocating Zeroed: ");
-			_debug->PrintInfo(Common::System::Environment::UTF<CHAR16>::ToString(pageCount));
-			_debug->PrintInfoLine(u" pages");
-		}
-
 		VOID_PTR p = _allocPageZeroedFunc(pageCount);
 		
 		return p;
@@ -166,15 +126,6 @@ namespace Common::System::MemoryManagement
 		{
 			*_lastStatus = AllocatorStatus::NotInitialized;
 			return;
-		}
-
-		if (_debug != nullptr)
-		{
-			_debug->PrintInfo(u"Freeing Pages From Address: ");
-			_debug->PrintInfo(Common::System::Environment::UTF<CHAR16>::ToHex(ptr));
-			_debug->PrintInfo(u" Page Count: ");
-			_debug->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(pageCount));
-
 		}
 
 		_freePageFunc(ptr, pageCount);
@@ -191,35 +142,52 @@ namespace Common::System::MemoryManagement
 		return *_lastStatus;
 	}
 
-	AllocatorStatus Allocator::SetEfiAllocator(Efi::SystemTable* systemTable)
+	AllocatorStatus Allocator::SetKernelAllocator(const Efi::BootInformation* bootInformation)
 	{
-		if (_init)
+		const AllocatorStatus initializeStatus = KernelAllocator::Initialize(bootInformation);
+		if (initializeStatus != AllocatorStatus::Success)
 		{
-				*_allocatorInstance->_lastStatus = AllocatorStatus::Success;
-				return *_allocatorInstance->_lastStatus;
+			return initializeStatus;
 		}
 
-		EfiAllocator::_efiSystemTable = systemTable;
-
-		_allocatorInstance  = (Allocator*)EfiAllocator::Allocate(sizeof(Allocator));
-		_allocatorInstance = new(_allocatorInstance) Allocator(&EfiAllocator::_lastStatus, EfiAllocator::Allocate, EfiAllocator::AllocateZeroed, EfiAllocator::AllocatePage, EfiAllocator::AllocatePageZeroed, EfiAllocator::Free, EfiAllocator::FreePage);
-		_allocatorInstance->_initialized = TRUE;
+		AllocatorStatus* kernelStatus = KernelAllocator::GetStatusStorage();
+		if (_allocatorInstance == nullptr)
+		{
+			VOID_PTR allocatorStorage = KernelAllocator::AllocatePage(1);
+			if (allocatorStorage == nullptr)
+			{
+				return *kernelStatus;
+			}
+			_allocatorInstance = new(allocatorStorage) Allocator(
+				kernelStatus,
+				KernelAllocator::Allocate,
+				KernelAllocator::AllocateZeroed,
+				KernelAllocator::AllocatePage,
+				KernelAllocator::AllocatePageZeroed,
+				KernelAllocator::Free,
+				KernelAllocator::FreePage);
+		}
+		else
+		{
+			_allocatorInstance->_lastStatus = kernelStatus;
+			_allocatorInstance->_allocFunc = KernelAllocator::Allocate;
+			_allocatorInstance->_allocZeroedFunc = KernelAllocator::AllocateZeroed;
+			_allocatorInstance->_allocPageFunc = KernelAllocator::AllocatePage;
+			_allocatorInstance->_allocPageZeroedFunc = KernelAllocator::AllocatePageZeroed;
+			_allocatorInstance->_freeFunc = KernelAllocator::Free;
+			_allocatorInstance->_freePageFunc = KernelAllocator::FreePage;
+			_allocatorInstance->_initialized = TRUE;
+		}
 
 		*_allocatorInstance->_lastStatus = AllocatorStatus::Success;
 		_init = TRUE;
-		return *_allocatorInstance->_lastStatus;
-	}
-
-
-	AllocatorStatus Allocator::SetKernelAllocator(Efi::SystemTable* systemTable)
-	{
-		return AllocatorStatus::Unknown;
+		return AllocatorStatus::Success;
 	}
 
 #pragma endregion
 }
 
-VOID_PTR operator new(UINTN length)
+VOID_PTR __cdecl operator new(UINTN length) noexcept(false)
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -233,7 +201,7 @@ VOID_PTR operator new(UINTN length)
 	return allocator->Allocate(length);
 }
 
-VOID_PTR operator new[](UINTN length)
+VOID_PTR __cdecl operator new[](UINTN length) noexcept(false)
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -247,17 +215,17 @@ VOID_PTR operator new[](UINTN length)
 	return allocator->Allocate(length);
 }
 
-VOID_PTR operator new(UINTN length, VOID_PTR ptr)
+VOID_PTR __cdecl operator new(UINTN length, VOID_PTR ptr) noexcept
 {
 	return ptr;
 }
 
-VOID_PTR operator new[](UINTN length, VOID_PTR ptr)
+VOID_PTR __cdecl operator new[](UINTN length, VOID_PTR ptr) noexcept
 {
 	return ptr;
 }
 
-void operator delete(VOID_PTR ptr)
+void __cdecl operator delete(VOID_PTR ptr) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -271,7 +239,7 @@ void operator delete(VOID_PTR ptr)
 	return allocator->Free(ptr);
 }
 
-void operator delete[](VOID_PTR ptr)
+void __cdecl operator delete[](VOID_PTR ptr) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -285,7 +253,7 @@ void operator delete[](VOID_PTR ptr)
 	return allocator->Free(ptr);
 }
 
-void operator delete(VOID_PTR ptr, UINTN length)
+void __cdecl operator delete(VOID_PTR ptr, UINTN length) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -299,7 +267,7 @@ void operator delete(VOID_PTR ptr, UINTN length)
 	return allocator->Free(ptr);
 }
 
-void operator delete[](VOID_PTR ptr, UINTN length)
+void __cdecl operator delete[](VOID_PTR ptr, UINTN length) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -313,7 +281,7 @@ void operator delete[](VOID_PTR ptr, UINTN length)
 	return allocator->Free(ptr);
 }
 
-void operator delete(VOID_PTR ptr, VOID_PTR place)
+void __cdecl operator delete(VOID_PTR ptr, VOID_PTR place) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
@@ -327,7 +295,7 @@ void operator delete(VOID_PTR ptr, VOID_PTR place)
 	return allocator->Free(ptr);
 }
 
-void operator delete[](VOID_PTR ptr, VOID_PTR place)
+void __cdecl operator delete[](VOID_PTR ptr, VOID_PTR place) noexcept
 {
 	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)

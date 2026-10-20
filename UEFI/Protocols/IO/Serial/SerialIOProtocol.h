@@ -25,10 +25,10 @@ namespace Efi
          ParityType Parity, UINT8 DataBits, StopBitsType StopBits);
 
      typedef Status (EFIAPI* SerialSetControlBitsFunc)(SerialIOProtocol* This,
-         SerialControlBits Control);
+         UINT32 Control);
 
      typedef Status (EFIAPI* SerialGetControlBitsFunc)(SerialIOProtocol* This,
-         SerialControlBits* Control);
+         UINT32* Control);
 
      typedef Status (EFIAPI* SerialWriteFunc)(SerialIOProtocol* This,
          UINTN* BufferSize, VOID* Buffer);
@@ -49,4 +49,10 @@ namespace Efi
          SerialIOMode* Mode;
 		 CONST Guid* DeviceTypeGuid; // Revision 1.1
 	 };
+
+    static_assert(sizeof(SerialControlBits) == sizeof(UINT32), "Serial control flags must match the UEFI ABI");
+    static_assert(sizeof(ParityType) == sizeof(UINT32), "Serial parity values must match the UEFI ABI");
+    static_assert(sizeof(StopBitsType) == sizeof(UINT32), "Serial stop-bit values must match the UEFI ABI");
+    static_assert(sizeof(SerialIOMode) == 32, "Serial I/O mode must match the UEFI ABI");
+    static_assert(sizeof(SerialIOProtocol) == (sizeof(VOID_PTR) == 8 ? 72 : 36), "Serial I/O protocol must match the UEFI ABI");
 }

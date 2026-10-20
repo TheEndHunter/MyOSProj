@@ -9,8 +9,9 @@ namespace QemuRunner
     {
         // A non-exhaustive list of commonly used QEMU device ids and drivers.
         // Keep the list alphabetized for easier maintenance.
-        public static readonly HashSet<string> KnownDeviceNames = new(StringComparer.OrdinalIgnoreCase)
-        {
+        public static readonly HashSet<string> KnownDeviceNames =
+        [
+            with(StringComparer.OrdinalIgnoreCase),
             // Network devices
             "e1000",
             "e1000-82545em",
@@ -57,7 +58,7 @@ namespace QemuRunner
 
             // Paravirtual
             "virtio-9p-pci",
-        };
+        ];
 
         public static bool IsKnown(string deviceSpec)
         {

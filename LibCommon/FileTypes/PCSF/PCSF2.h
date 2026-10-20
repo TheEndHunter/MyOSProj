@@ -12,8 +12,8 @@ namespace Common::Graphics::Font::PCSF
 		HasUnicodeTable = 0x00000001,
 	};
 
-	const UINT16 PSF2_SEPARATOR  = 0xFFFF;
-	const UINT16 PSF2_STARTSEQ = 0xFFFE;
+	const UINT8 PSF2_SEPARATOR = 0xFF;
+	const UINT8 PSF2_STARTSEQ = 0xFE;
 
 #pragma pack(push, 1)
 	struct PCSF2Hdr
@@ -22,11 +22,7 @@ namespace Common::Graphics::Font::PCSF
 		PCSF2Hdr();
 		PCSF2Hdr(Common::FileSystem::FileHandle* handle);
 
-		union
-		{
-			CHAR Char[4];
-			UINT32 Value;
-		}Magic;
+		UINT8 Magic[4];
 		UINT32 Version;
 		UINT32 HeaderSize;
 		PCSF2Flags Flags;
@@ -37,7 +33,8 @@ namespace Common::Graphics::Font::PCSF
 	};
 #pragma pack(pop)
 
-#pragma pack(push, 1)
+	static_assert(sizeof(PCSF2Hdr) == 32, "PCSF2 header must be exactly 32 bytes");
+
 	struct PCSF2
 	{
 	public:
@@ -62,7 +59,6 @@ namespace Common::Graphics::Font::PCSF
 		}Glyphs;
 		BOOLEAN _isValid;
 	};
-#pragma pack(pop)
 
 	const static PCSF2 Empty_PCSF2 = PCSF2();
 }

@@ -22,15 +22,15 @@ namespace Efi::Services
 {
 	struct BootServices;
 
-	CONST UINT64 BootServicesSignature = 0x56524553544f4f42;
-	CONST UINT64 BootServicesRevision = SpecificationVersion;
+	inline constexpr UINT64 BootServicesSignature = 0x56524553544f4f42;
+	inline constexpr UINT64 BootServicesRevision = SpecificationVersion;
 
-	CONST UINT32 OpenProtocolByHandleProtocol = 0x00000001;
-	CONST UINT32 OpenProtocolGetProtocol = 0x00000002;
-	CONST UINT32 OpenProtocolTestProtocol = 0x00000004;
-	CONST UINT32 OpenProtocolByChildController = 0x00000008;
-	CONST UINT32 OpenProtocolByDriver = 0x00000010;
-	CONST UINT32 OpenProtocolExclusive = 0x00000020;
+	inline constexpr UINT32 OpenProtocolByHandleProtocol = 0x00000001;
+	inline constexpr UINT32 OpenProtocolGetProtocol = 0x00000002;
+	inline constexpr UINT32 OpenProtocolTestProtocol = 0x00000004;
+	inline constexpr UINT32 OpenProtocolByChildController = 0x00000008;
+	inline constexpr UINT32 OpenProtocolByDriver = 0x00000010;
+	inline constexpr UINT32 OpenProtocolExclusive = 0x00000020;
 
 	typedef Status(EFIAPI* RaiseTplFunc) (IN TPL NewTpl);
 	typedef Status(EFIAPI* RestoreTplFunc) (IN TPL OldTpl);

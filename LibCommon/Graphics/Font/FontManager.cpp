@@ -29,13 +29,13 @@ namespace Common::Graphics::Font
 		_fontDebugger->PrintInfo(u"Found File: ");
 		_fontDebugger->PrintInfoLine(fileInfo.FileName);
 		_fontDebugger->PrintInfo(u"File Size: ");
-		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.Size));
+		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.FileSize));
 		_fontDebugger->PrintInfo(u"File Physical Size: ");
 		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.PhysicalSize));
 		_fontDebugger->PrintInfo(u"File Attributes: ");
 		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToHex(fileInfo.Attribute));
 
-		auto handle = fsCtx->OpenFile(&fileInfo, Common::FileSystem::FileMode::Read,Common::FileSystem::FileAttribute::ReadOnly);
+		auto handle = fsCtx->OpenFile(path, &fileInfo, Common::FileSystem::FileMode::Read, Common::FileSystem::FileAttribute::ReadOnly);
 
 		if (fsCtx->LastStatus != Efi::Status::Success)
 		{
@@ -70,7 +70,7 @@ namespace Common::Graphics::Font
 		/*Create PCSF1 Font*/
 		
 
-		if (!font->IsValid())
+		if (font == nullptr || !font->IsValid())
 		{
 			_fontDebugger->PrintInfoLine(u"Invalid File:");
 			_fontDebugger->PrintInfoLine(fileInfo.FileName);
@@ -100,13 +100,13 @@ namespace Common::Graphics::Font
 		_fontDebugger->PrintInfo(u"Found File: ");
 		_fontDebugger->PrintInfoLine(fileInfo.FileName);
 		_fontDebugger->PrintInfo(u"File Size: ");
-		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.Size));
+		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.FileSize));
 		_fontDebugger->PrintInfo(u"File Physical Size: ");
 		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo.PhysicalSize));
 		_fontDebugger->PrintInfo(u"File Attributes: ");
 		_fontDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToHex(fileInfo.Attribute));
 
-		auto handle = fsCtx->OpenFile(&fileInfo, Common::FileSystem::FileMode::Read, Common::FileSystem::FileAttribute::ReadOnly);
+		auto handle = fsCtx->OpenFile(path, &fileInfo, Common::FileSystem::FileMode::Read, Common::FileSystem::FileAttribute::ReadOnly);
 
 		if (fsCtx->LastStatus != Efi::Status::Success)
 		{
@@ -141,7 +141,7 @@ namespace Common::Graphics::Font
 		/*Create PCSF1 Font*/
 
 
-		if (!font->IsValid())
+		if (font == nullptr || !font->IsValid())
 		{
 			_fontDebugger->PrintInfoLine(u"Invalid File:");
 			_fontDebugger->PrintInfoLine(fileInfo.FileName);

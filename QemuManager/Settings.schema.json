@@ -30,12 +30,12 @@
           "Accel": { "type": "string" },
           "Memory": { "type": "string" },
           "Display": { "type": "string" },
+          "DebugConsoleFile": { "type": ["string", "null"] },
+          "GlobalOptions": { "type": "array", "items": { "type": "string" } },
           "SerialTarget": { "type": "string", "enum": ["File", "Stdio", "Pipes", "Off", "Disabled"] },
           "SerialFileTemplate": { "type": "string" },
           "SerialPipeName": { "type": "string" }
          ,
-          "SerialUdpPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
-        ,
           "Blockdevs": {
             "type": "array",
             "items": {

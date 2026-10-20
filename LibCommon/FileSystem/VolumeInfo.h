@@ -6,6 +6,7 @@
 #include <System/Environment/Unicode.h>
 #include <Protocols/IO/Media/FileSystemVolumeLabel.h>
 #include <System/MemoryManagement/MemFuncs.h>
+#include <System/MemoryManagement/EfiAllocator.h>
 #include <System/Environment/String.h>
 
 namespace Common::FileSystem::ESP

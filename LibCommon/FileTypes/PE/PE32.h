@@ -17,12 +17,22 @@ namespace Common::FileTypes::PE
 	{
 	public:
 		PE32(FileSystem::FileHandle* handle);
+		~PE32();
+
+		PE32(const PE32&) = delete;
+		PE32& operator=(const PE32&) = delete;
 
 		BOOLEAN IsDosHdrValid() const;
 		BOOLEAN IsPEHdrValid() const;
 		BOOLEAN IsOptHdrValid() const;
 		BOOLEAN IsSectionHdrValid() const;
 		BOOLEAN IsDataBufferValid() const;
+		// Data-directory addresses retain PE semantics; the security directory uses a file offset, not an RVA.
+		BOOLEAN GetDataDirectory(UINTN index, PE32DataDirectory* directory) const;
+		// Returned pointers refer to storage owned by this PE32 object.
+		BOOLEAN GetSectionForRva(UINT32 rva, const PE32SectionHeader** section) const;
+		UINT8* GetRvaData(UINT32 rva, UINTN size);
+		const UINT8* GetRvaData(UINT32 rva, UINTN size) const;
 
 		MSDOS::DOSHeader DOSHdr;
 		PE32Header PE32hdr;

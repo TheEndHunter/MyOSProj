@@ -15,171 +15,207 @@ namespace Common::Graphics::Font::PCSF
 		Header = PCSF1Hdr();
 		CharCount = 0;
 		Glyphs = nullptr;
+		GlyphData = nullptr;
 		UnicodeTable = nullptr;
+		UnicodeData = nullptr;
 	}
 
 	PCSF1::PCSF1(Common::FileSystem::FileHandle* handle)
 	{
+		_isValid = FALSE;
 		CharCount = 0;
 		Glyphs = nullptr;
+		GlyphData = nullptr;
 		UnicodeTable = nullptr;
+		UnicodeData = nullptr;
 
-		_pcsf1Debugger->PrintInfoLine(u"Reading PCSF1 Header");
-
-		if (handle == nullptr) {
-			_isValid = false;
+		if (handle == nullptr || !handle->IsValid() || handle->Size < sizeof(PCSF1Hdr))
+		{
 			return;
 		}
-		_pcsf1Debugger->PrintInfoLine(u"Reading PCSF1 Header");
-		
+
 		Header = PCSF1Hdr(handle);
 
-		if (Header.Magic.Char[0] != PSF1_MAGIC[0] || Header.Magic.Char[1] != PSF1_MAGIC[1])
+		if (Header.Magic[0] != PSF1_MAGIC[0] || Header.Magic[1] != PSF1_MAGIC[1])
 		{
-			_isValid = FALSE;
-			_pcsf1Debugger->WaitForKey();
+			if (_pcsf1Debugger != nullptr)
+			{
+				_pcsf1Debugger->PrintErrorLine(u"Invalid PCSF1 magic");
+			}
 			return;
 		}
 
-		_pcsf1Debugger->PrintInfoLine(u"PCSF1 Magic is valid");
+		if (Header.CharSize == 0)
+		{
+			return;
+		}
 
-		_isValid = TRUE;
+		if (_pcsf1Debugger != nullptr)
+		{
+			_pcsf1Debugger->PrintInfoLine(u"PCSF1 Magic is valid");
+		}
+
 		UINT32 charSize = Header.CharSize;
 
 		if((UINT8)Header.Mode & (UINT8)PCSF1Mode::MODE512)
 		{
-			_pcsf1Debugger->PrintInfoLine(u"PCSF1 Header Mode 512");
+			if (_pcsf1Debugger != nullptr) _pcsf1Debugger->PrintInfoLine(u"PCSF1 Header Mode 512");
 			CharCount = 512;
 		}
 		else
 		{
-			_pcsf1Debugger->PrintInfoLine(u"PCSF1 Header Mode 256");
+			if (_pcsf1Debugger != nullptr) _pcsf1Debugger->PrintInfoLine(u"PCSF1 Header Mode 256");
 			CharCount = 256;
 		}
 
+		const UINTN glyphBytes = (UINTN)CharCount * charSize;
+		if (glyphBytes > handle->Size - sizeof(PCSF1Hdr))
+		{
+			return;
+		}
 
-        // allocate continuous block for glyphs and assign per-glyph pointers
-        Glyphs = new UINT8*[CharCount];
-        UINT8* glyphBlock = new UINT8[CharCount * charSize];
-        for (UINT32 gi = 0; gi < CharCount; gi++)
+		Glyphs = new UINT8*[CharCount]();
+		GlyphData = new UINT8[glyphBytes]();
+		if (Glyphs == nullptr || GlyphData == nullptr)
         {
-            Glyphs[gi] = &glyphBlock[gi * charSize];
+			Release();
+			return;
         }
 
-		_pcsf1Debugger->PrintInfoLine(u"Allocated Glyphs Pointer");
-        // read full glyph block (CharCount * charSize bytes)
-        handle->Read<UINT8>(glyphBlock, CharCount * charSize);
-		
+		for (UINT32 gi = 0; gi < CharCount; gi++)
+		{
+			Glyphs[gi] = &GlyphData[gi * charSize];
+		}
+
+		UINTN bytesRead = glyphBytes;
+		if (handle->Read(&bytesRead, GlyphData) != Efi::Status::Success || bytesRead != glyphBytes)
+		{
+			Release();
+			return;
+		}
+
+		if (_pcsf1Debugger != nullptr)
+		{
+			_pcsf1Debugger->PrintInfoLine(u"Allocated Glyphs Pointer");
+		}
+
 		if ((UINT8)Header.Mode & (UINT8)PCSF1Mode::MODEHASTAB)
 		{
-			_pcsf1Debugger->PrintInfoLine(u"PCSF1 Has Unicode Table");
-			UnicodeTable = new UnicodeSequence[CharCount];
-			if (UnicodeTable == nullptr)
+			if (_pcsf1Debugger != nullptr)
 			{
-				// Memory allocation failed, handle this case
-				_isValid = FALSE;
-				delete[] Glyphs;
-				Glyphs = nullptr;
-				return;
-				_pcsf1Debugger->PrintInfoLine(u"PCSF1 Unicode Table Bad Alloc");
-				_pcsf1Debugger->WaitForKey();
+				_pcsf1Debugger->PrintInfoLine(u"PCSF1 Has Unicode Table");
 			}
 
-			UINT16 i;
-			for (i = 0; i < CharCount; i++)
+			UINT64 filePosition = 0;
+			if (handle->GetPosition(&filePosition) != Efi::Status::Success || filePosition > handle->Size)
 			{
-				UINT8 seqLength;
-				handle->Read<UINT8>(&seqLength);
-
-				if (seqLength == 0xFF)
-				{
-					// End of sequence for this glyph
-					UnicodeTable[i].sequence = nullptr;
-					UnicodeTable[i].length = 0;
-				}
-				else if (seqLength == 0x00)
-				{
-					// End of table
-					break;
-				}
-				else
-				{
-					// Allocate memory for the sequence
-					UnicodeTable[i].sequence = new UINT8[seqLength];
-					if (UnicodeTable[i].sequence == nullptr)
-					{
-						// Memory allocation failed, handle this case
-						_isValid = FALSE;
-						for (UINT16 j = 0; j < i; j++)
-						{
-							delete[] UnicodeTable[j].sequence;
-						}
-						delete[] UnicodeTable;
-						UnicodeTable = nullptr;
-						delete[] Glyphs;
-						Glyphs = nullptr;
-						_pcsf1Debugger->PrintInfoLine(u"PCSF1 Unicode Table Seq Bad Alloc");
-						_pcsf1Debugger->WaitForKey();
-						return;
-					}
-					UnicodeTable[i].length = seqLength;
-
-					// Read the sequence directly into the UnicodeSequence
-					handle->Read<UINT8>(UnicodeTable[i].sequence, seqLength);
-				}
-			}
-
-			// Check if the Unicode table is shorter than expected
-			if (i < CharCount)
-			{
-				for (UINT16 j = 0; j < i; j++)
-				{
-					delete[] UnicodeTable[j].sequence;
-				}
-				delete[] UnicodeTable;
-				UnicodeTable = nullptr;
-				delete[] Glyphs;
-				Glyphs = nullptr;
-
-				// The Unicode table is shorter than expected, handle this case
-				_isValid = FALSE;
-				_pcsf1Debugger->PrintInfoLine(u"PCSF1 Unicode Table Short Table");
-				_pcsf1Debugger->WaitForKey();
+				Release();
 				return;
 			}
-		}
-		else
-		{
-			UnicodeTable = nullptr;
+
+			const UINT64 remainingBytes = handle->Size - filePosition;
+			if ((remainingBytes % sizeof(UINT16)) != 0 || remainingBytes / sizeof(UINT16) < CharCount)
+			{
+				Release();
+				return;
+			}
+
+			const UINTN unicodeWordCount = (UINTN)(remainingBytes / sizeof(UINT16));
+			UnicodeData = new UINT16[unicodeWordCount]();
+			UnicodeTable = new UnicodeSequence[CharCount]();
+			if (UnicodeData == nullptr || UnicodeTable == nullptr)
+			{
+				Release();
+				return;
+			}
+
+			bytesRead = (UINTN)remainingBytes;
+			if (handle->Read(&bytesRead, UnicodeData) != Efi::Status::Success || bytesRead != remainingBytes)
+			{
+				Release();
+				return;
+			}
+
+			UINTN wordIndex = 0;
+			for (UINT16 glyphIndex = 0; glyphIndex < CharCount; ++glyphIndex)
+			{
+				const UINTN sequenceStart = wordIndex;
+				while (wordIndex < unicodeWordCount && UnicodeData[wordIndex] != PSF1_SEPARATOR)
+				{
+					++wordIndex;
+				}
+
+				if (wordIndex == unicodeWordCount || wordIndex - sequenceStart > 0xFFFF)
+				{
+					Release();
+					return;
+				}
+
+				UnicodeTable[glyphIndex].length = (UINT16)(wordIndex - sequenceStart);
+				UnicodeTable[glyphIndex].sequence = wordIndex == sequenceStart ? nullptr : &UnicodeData[sequenceStart];
+				++wordIndex;
+			}
+
+			if (_pcsf1Debugger != nullptr)
+			{
+				_pcsf1Debugger->PrintInfoLine(u"PCSF1 Unicode Table parsed");
+			}
 		}
 
+		_isValid = TRUE;
+	}
+
+	void PCSF1::Release()
+	{
+		delete[] UnicodeTable;
+		UnicodeTable = nullptr;
+		delete[] UnicodeData;
+		UnicodeData = nullptr;
+		delete[] Glyphs;
+		Glyphs = nullptr;
+		delete[] GlyphData;
+		GlyphData = nullptr;
+		_isValid = FALSE;
 	}
 
 	PCSF1Hdr::PCSF1Hdr()
 	{
-		Magic.Char[0] = 0;
-		Magic.Char[1] = 0;
+		Magic[0] = 0;
+		Magic[1] = 0;
 		Mode = PCSF1Mode::None;
 		CharSize = 0;
 	}
 
-	PCSF1Hdr::PCSF1Hdr(Common::FileSystem::FileHandle* handle)
+	PCSF1Hdr::PCSF1Hdr(Common::FileSystem::FileHandle* handle) : PCSF1Hdr()
 	{
-		_pcsf1Debugger->PrintInfo(u"Reading PCSF1 Header From Handle: Address: ");
-		_pcsf1Debugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToHex(handle));
-		_pcsf1Debugger->PrintInfo(u"SetPosition");
-		handle->SetPosition(0UL);
-		_pcsf1Debugger->PrintInfo(u"MagicValue");
-		handle->Read<UINT16>(&Magic.Value);
-		_pcsf1Debugger->PrintInfo(u"Mode");
-		handle->Read<PCSF1Mode>(&Mode);
-		_pcsf1Debugger->PrintInfo(u"CharSize");
-		handle->Read<UINT8>(&CharSize);
+		if (handle == nullptr || handle->SetPosition(0UL) != Efi::Status::Success)
+		{
+			return;
+		}
+
+		UINTN bytesRead = sizeof(Magic);
+		if (handle->Read(&bytesRead, Magic) != Efi::Status::Success || bytesRead != sizeof(Magic))
+		{
+			return;
+		}
+
+		bytesRead = sizeof(Mode);
+		if (handle->Read(&bytesRead, &Mode) != Efi::Status::Success || bytesRead != sizeof(Mode))
+		{
+			return;
+		}
+
+		bytesRead = sizeof(CharSize);
+		if (handle->Read(&bytesRead, &CharSize) != Efi::Status::Success || bytesRead != sizeof(CharSize))
+		{
+			Mode = PCSF1Mode::None;
+			CharSize = 0;
+		}
 	}
 
 	BOOLEAN PCSF1Hdr::operator==(const PCSF1Hdr& other)
 	{
-		if (Magic.Value != other.Magic.Value)
+		if (Magic[0] != other.Magic[0] || Magic[1] != other.Magic[1])
 		{
 			return FALSE;
 		}
@@ -209,7 +245,7 @@ namespace Common::Graphics::Font::PCSF
 
 	UINT8* PCSF1::GetGlyph(UINT32 index)
 	{
-		if (index < CharCount)
+		if (Glyphs != nullptr && index < CharCount)
 		{
 			return Glyphs[index];
 		}
@@ -241,11 +277,6 @@ namespace Common::Graphics::Font::PCSF
 
 		if (UnicodeTable != nullptr && other.UnicodeTable != nullptr)
 		{
-			if (UnicodeTable->length != other.UnicodeTable->length)
-			{
-				return FALSE;
-			}
-
 			for (UINT16 i = 0; i < CharCount; i++)
 			{
 				if (UnicodeTable[i].length != other.UnicodeTable[i].length)
@@ -253,7 +284,7 @@ namespace Common::Graphics::Font::PCSF
 					return FALSE;
 				}
 
-				for (UINT8 j = 0; j < UnicodeTable[i].length; j++)
+				for (UINT16 j = 0; j < UnicodeTable[i].length; j++)
 				{
 					if (UnicodeTable[i].sequence[j] != other.UnicodeTable[i].sequence[j])
 					{
@@ -270,7 +301,7 @@ namespace Common::Graphics::Font::PCSF
 			UINT8* glyph1 = Glyphs[i];
 			UINT8* glyph2 = other.Glyphs[i];
 
-			for(UINT16 j = 0; j < Header.CharSize; j++)
+			for (UINT16 j = 0; j < Header.CharSize; j++)
 			{
 				if (glyph1[j] != glyph2[j])
 				{

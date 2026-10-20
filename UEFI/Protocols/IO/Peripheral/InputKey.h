@@ -70,11 +70,23 @@ namespace Efi
 		const InputKey Down = InputKey(0x50, 0x00);
 		const InputKey End = InputKey(0x4F, 0x00);
 		const InputKey Enter = InputKey(0x1C, 0x0D);
-		const InputKey Escape = InputKey(0x01, 0x1B);
+		const InputKey Escape = InputKey(0x17, 0x00);
 		const InputKey F1 = InputKey(0x3B, 0x00);
 		const InputKey F10 = InputKey(0x44, 0x00);
 		const InputKey F11 = InputKey(0x85, 0x00);
 		const InputKey F12 = InputKey(0x86, 0x00);
+		const InputKey F13 = InputKey(0x0068, 0x00);
+		const InputKey F14 = InputKey(0x0069, 0x00);
+		const InputKey F15 = InputKey(0x006A, 0x00);
+		const InputKey F16 = InputKey(0x006B, 0x00);
+		const InputKey F17 = InputKey(0x006C, 0x00);
+		const InputKey F18 = InputKey(0x006D, 0x00);
+		const InputKey F19 = InputKey(0x006E, 0x00);
+		const InputKey F20 = InputKey(0x006F, 0x00);
+		const InputKey F21 = InputKey(0x0070, 0x00);
+		const InputKey F22 = InputKey(0x0071, 0x00);
+		const InputKey F23 = InputKey(0x0072, 0x00);
+		const InputKey F24 = InputKey(0x0073, 0x00);
 		const InputKey F2 = InputKey(0x3C, 0x00);
 		const InputKey F3 = InputKey(0x3D, 0x00);
 		const InputKey F4 = InputKey(0x3E, 0x00);
@@ -90,7 +102,7 @@ namespace Efi
 		const InputKey PageDown = InputKey(0x51, 0x00);
 		const InputKey PageUp = InputKey(0x49, 0x00);
 		const InputKey Right = InputKey(0x4D, 0x00);
-		const InputKey Space = InputKey(0x39, ' ');
+		const InputKey Space = InputKey(0x39, 0x32);
 		const InputKey Tab = InputKey(0x0F, 0x09);
 		const InputKey Up = InputKey(0x48, 0x00);
 	}

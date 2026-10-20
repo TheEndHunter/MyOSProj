@@ -65,17 +65,22 @@ namespace Common::Graphics
 		}
 	}
 
-	template<typename Pixel, typename CharWidth>
-	void _drawChar(const UINT64 width, const UINT64 height, const CharWidth* charPtr, const UINT64 xPos, const UINT64 yPos, const UINT64 ppsl, Pixel* fb, const Pixel& txtColor)
+	template<typename Pixel>
+	void _drawChar(const UINT64 width, const UINT64 height, const UINT8* charPtr, const UINT64 bytesPerRow, const UINT64 xPos, const UINT64 yPos, const UINT64 ppsl, Pixel* fb, const Pixel& txtColor)
 	{
-		CharWidth* cPtr = (CharWidth*)charPtr;
+		if (charPtr == nullptr || bytesPerRow == 0)
+		{
+			return;
+		}
+
 		for (UINT64 y = 0; y < height; y++)
 		{
 			UINT64 row = CalculatePixelOffset(xPos, yPos + y, ppsl);
-			Pixel* pRow = &((Pixel*)fb)[row];
+			Pixel* pRow = &fb[row];
+			const UINT8* glyphRow = &charPtr[y * bytesPerRow];
 			for (UINT64 x = 0; x < width; x++)
 			{
-				if (cPtr[y] & 1ULL << x)
+				if (glyphRow[x / 8] & (0x80u >> (x % 8)))
 				{
 					pRow[x] = txtColor;
 				}
@@ -127,7 +132,7 @@ namespace Common::Graphics
 			return new RenderContext(gop, txt, bg, fg1, fg2);
 		}
 
-		UINT64 handleCount = 0;
+		UINTN handleCount = 0;
 		Efi::Handle* handleBuffer;
 		LastStatus = sysTbl->BootServices->LocateHandleBuffer(Efi::LocateSearchType::ByProtocol, &Efi::GraphicsOutputProtocol_GUID, nullptr, &handleCount, &handleBuffer);
 
@@ -226,7 +231,8 @@ namespace Common::Graphics
 			return;
 		}
 
-		for (UINT64 i = 0; i < fbSize; i++)
+		const UINT64 pixelCount = fbSize / sizeof(*fb);
+		for (UINT64 i = 0; i < pixelCount; i++)
 		{
 			fb[i] = bg;
 		}
@@ -545,13 +551,13 @@ namespace Common::Graphics
 		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			Pixel1Bpp txtCol = Pixel1Bpp(textColour.Red, textColour.Green, textColour.Blue, textColour.Alpha);
-			_drawChar<Pixel1Bpp, UINT8>((UINT64)pcsf1->Header.CharSize, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(8, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), 1, xPos, yPos, ppsl, fb, txtCol);
 			return;
 		}
 		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			Pixel1Bpp txtCol = Pixel1Bpp(textColour.Blue, textColour.Green, textColour.Red, textColour.Alpha);
-			_drawChar<Pixel1Bpp, UINT8>((UINT64)pcsf1->Header.CharSize, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(8, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), 1, xPos, yPos, ppsl, fb, txtCol);
 		}
 		}
 		return;
@@ -627,19 +633,19 @@ namespace Common::Graphics
 
 		if (width >= 1 && width <= 8)
 		{
-			_drawChar<Pixel1Bpp, UINT8>(width, height, pcsf2->GetGlyph8((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(width, height, pcsf2->GetGlyph8((UINT16)c), 1, xPos, yPos, ppsl, fb, txtCol);
 		}
 		else if (width >= 9 && width <= 16)
 		{
-			_drawChar<Pixel1Bpp, UINT16>(width, height, pcsf2->GetGlyph16((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(width, height, (const UINT8*)pcsf2->GetGlyph16((UINT16)c), 2, xPos, yPos, ppsl, fb, txtCol);
 		}
 		else if (width >= 17 && width <= 32)
 		{
-			_drawChar<Pixel1Bpp, UINT32>(width, height, pcsf2->GetGlyph32((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(width, height, (const UINT8*)pcsf2->GetGlyph32((UINT16)c), 4, xPos, yPos, ppsl, fb, txtCol);
 		}
 		else if (width >= 33 && width <= 64)
 		{
-			_drawChar<Pixel1Bpp, UINT64>(width, height, pcsf2->GetGlyph64((UINT16)c), xPos, yPos, ppsl, fb, txtCol);
+			_drawChar<Pixel1Bpp>(width, height, (const UINT8*)pcsf2->GetGlyph64((UINT16)c), 8, xPos, yPos, ppsl, fb, txtCol);
 		}
 		else
 		{

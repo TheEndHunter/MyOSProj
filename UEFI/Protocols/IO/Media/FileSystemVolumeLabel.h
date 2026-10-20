@@ -13,7 +13,7 @@ namespace Efi
 	struct FileSystemVolumeLabel
 	{
 	public:
-		const CHAR16* VolumeLabel;
+		CHAR16 VolumeLabel[1];
 
 
 		BOOLEAN operator==(const FileSystemVolumeLabel& other) const

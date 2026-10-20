@@ -11,9 +11,9 @@ namespace Efi
 {
 	struct FileProtocol;
 
-	CONST UINT32 FileProtocol_REVISION = 0x00010000;
-	CONST UINT32 FileProtocol_REVISION2 = 0x00020000;
-	CONST UINT32 FileProtocol_LATEST_REVISION = FileProtocol_REVISION2;
+    inline constexpr UINT32 FileProtocol_REVISION = 0x00010000;
+    inline constexpr UINT32 FileProtocol_REVISION2 = 0x00020000;
+    inline constexpr UINT32 FileProtocol_LATEST_REVISION = FileProtocol_REVISION2;
 
     typedef Status(EFIAPI* FileOpenFunc) (IN FileProtocol* self,OUT FileProtocol** newHandle,IN CONST CHAR16* fileName,IN FileModes openMode,IN UINT64 attributes);
     typedef Status(EFIAPI* FileCloseFunc) (IN FileProtocol* self);

@@ -1,4 +1,5 @@
 #include <System\MemoryManagement\EfiAllocator.h>
+#include <System\MemoryManagement\Allocator.h>
 #include <System\MemoryManagement\AllocatorStatus.h>
 
 #include <SystemTable.h>
@@ -7,6 +8,44 @@
 namespace Common::System::MemoryManagement
 {
 #pragma region EfiAllocator
+	AllocatorStatus Allocator::SetEfiAllocator(Efi::SystemTable* systemTable)
+	{
+		Allocator* currentAllocator = _allocatorInstance;
+		if (_init && currentAllocator != nullptr)
+		{
+			AllocatorStatus* currentStatus = currentAllocator->_lastStatus;
+			if (currentStatus == nullptr)
+			{
+				return AllocatorStatus::NotInitialized;
+			}
+
+			*currentStatus = AllocatorStatus::Success;
+			return *currentStatus;
+		}
+
+		if (systemTable == nullptr || systemTable->BootServices == nullptr)
+		{
+			return AllocatorStatus::InvalidParameters;
+		}
+
+		EfiAllocator::_efiSystemTable = systemTable;
+		VOID_PTR allocatorStorage = EfiAllocator::Allocate(sizeof(Allocator));
+		if (allocatorStorage == nullptr)
+		{
+			return EfiAllocator::_lastStatus;
+		}
+
+		_allocatorInstance = new(allocatorStorage) Allocator(
+			&EfiAllocator::_lastStatus,
+			EfiAllocator::Allocate,
+			EfiAllocator::AllocateZeroed,
+			EfiAllocator::AllocatePage,
+			EfiAllocator::AllocatePageZeroed,
+			EfiAllocator::Free,
+			EfiAllocator::FreePage);
+		_init = TRUE;
+		return *_allocatorInstance->_lastStatus;
+	}
 
 	Efi::SystemTable* EfiAllocator::_efiSystemTable = nullptr; // Definition for the SystemTable pointer
 	AllocatorStatus EfiAllocator::_lastStatus = AllocatorStatus::NotInitialized; // Definition for the AllocatorStatus

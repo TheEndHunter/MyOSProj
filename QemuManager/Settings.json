@@ -3,11 +3,11 @@
     "OVMFConfig": {
         "Author": "TheEndHunter",
         "Repo": "OVMF_BIN",
-        "OVMFBinPath": "v147",
+        "OVMFBinPath": "Latest",
         "Branch": "main"
     },
     "EnableLogging": true,
-    "EnableRawLogging": true,
+    "EnableRawLogging": false,
     "RawStdioMode": true,
 
     "Configurations": [
@@ -43,7 +43,7 @@
             "Accel": "Tcg",
             "Display": "Gtk",
             "Memory": "4096M",
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "x64",
@@ -53,7 +53,7 @@
             "Accel": "Tcg",
             "Display": "Gtk",
             "Memory": "4096M",
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "arm",
@@ -64,7 +64,7 @@
             "Accel": "Tcg",
             "Display": "Gtk",
             "Memory": "4096M",
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "ARM64",
@@ -75,7 +75,7 @@
             "Accel": "Tcg",
             "Display": "Gtk",
             "Memory": "4096M",
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "x86",
@@ -96,7 +96,7 @@
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTIA32.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTIA32.pdb"
             },
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "x64",
@@ -108,6 +108,7 @@
             "Memory": "4096M",
             "Gdb": "tcp::4242",
             "HaltOnStart": true,
+            "DebugConsoleFile": "ovmf-debug.log",
             "EnableLLDB": false,
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
@@ -117,7 +118,7 @@
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTX64.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTX64.pdb"
             },
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "arm",
@@ -130,6 +131,7 @@
             "Memory": "4096M",
             "Gdb": "tcp::4242",
             "HaltOnStart": true,
+            "DebugConsoleFile": "ovmf-debug.log",
             "EnableLLDB": false,
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
@@ -139,7 +141,7 @@
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTARM.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTARM.pdb"
             },
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         },
         {
             "Architecture": "ARM64",
@@ -152,6 +154,7 @@
             "Memory": "4096M",
             "Gdb": "tcp::4242",
             "HaltOnStart": true,
+            "DebugConsoleFile": "ovmf-debug.log",
             "EnableLLDB": false,
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
@@ -161,7 +164,7 @@
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTAA64.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTAA64.pdb"
             },
-            "SerialTarget": "disabled"
+            "SerialTarget": "Stdio"
         }
     ]
 }

@@ -14,8 +14,8 @@ namespace Common::Graphics::Font::PCSF
 	{
 		Header = PCSF2Hdr(handle);
 		Glyphs = { 0 };
-		if (Header.Magic.Char[0] != PCSF2_MAGIC[0] || Header.Magic.Char[1] != PCSF2_MAGIC[1]
-			|| Header.Magic.Char[2] != PCSF2_MAGIC[2] || Header.Magic.Char[3] != PCSF2_MAGIC[3])
+		if (Header.Magic[0] != PCSF2_MAGIC[0] || Header.Magic[1] != PCSF2_MAGIC[1]
+			|| Header.Magic[2] != PCSF2_MAGIC[2] || Header.Magic[3] != PCSF2_MAGIC[3])
 		{
 			_isValid = false;
 			return;
@@ -25,10 +25,10 @@ namespace Common::Graphics::Font::PCSF
 
 	PCSF2Hdr::PCSF2Hdr()
 	{
-		Magic.Char[0] = 0;
-		Magic.Char[1] = 0;
-		Magic.Char[2] = 0;
-		Magic.Char[3] = 0;
+		Magic[0] = 0;
+		Magic[1] = 0;
+		Magic[2] = 0;
+		Magic[3] = 0;
 		Version = 0;
 		HeaderSize = 0;
 		Flags = PCSF2Flags::None;
@@ -41,7 +41,7 @@ namespace Common::Graphics::Font::PCSF
 	PCSF2Hdr::PCSF2Hdr(Common::FileSystem::FileHandle* handle)
 	{
 		handle->SetPosition(0UL);
-		handle->Read<UINT32>(&Magic.Value);
+		handle->Read<UINT8>(Magic, 4);
 		handle->Read<UINT32>(&Version);
 		handle->Read<UINT32>(&HeaderSize);
 		handle->Read<PCSF2Flags>(&Flags);

@@ -12,8 +12,8 @@ namespace Common::Graphics::Font::PCSF
 
 	struct UnicodeSequence
 	{
-		UINT8 length;
-		UINT8* sequence;
+		UINT16 length;
+		UINT16* sequence;
 	};
 
 	enum class PCSF1Mode : UINT8
@@ -21,10 +21,12 @@ namespace Common::Graphics::Font::PCSF
 		None = 0,
 		// If this bit is set, the font face will have 512 glyphs.If it is unset, then the font face will have just 256 glyphs.
 		MODE512 = 1,
-		//If this bit is set, the font face will have a unicode table.
+		// If this bit is set, the font face will have a Unicode table.
 		MODEHASTAB = 2,
-		//Equivalent to PSF1_MODEHASTAB
-		MODESEQ = 4
+		MODE512_UNICODE = 3,
+		// Indicates that the Unicode table contains sequence mappings.
+		MODESEQ = 4,
+		MODE512_SEQ = 5
 
 	};	
 
@@ -38,11 +40,7 @@ namespace Common::Graphics::Font::PCSF
 		PCSF1Hdr();
 		PCSF1Hdr(Common::FileSystem::FileHandle* handle);
 
-		union
-		{
-			CHAR Char[2];
-			UINT16 Value;
-		}Magic;
+		UINT8 Magic[2];
 
 		PCSF1Mode Mode;
 		UINT8 CharSize;
@@ -53,7 +51,8 @@ namespace Common::Graphics::Font::PCSF
 	};
 #pragma pack(pop)
 
-#pragma pack(push, 1)
+	static_assert(sizeof(PCSF1Hdr) == 4, "PCSF1 header must be exactly 4 bytes");
+
 	struct PCSF1
 	{
 		static void LoadDebugger(Debugging::Debugger* debugger);
@@ -72,10 +71,12 @@ namespace Common::Graphics::Font::PCSF
 
 	private:
 		UINT8** Glyphs;
+		UINT8* GlyphData;
 		UnicodeSequence* UnicodeTable;
+		UINT16* UnicodeData;
 		BOOLEAN _isValid;
+		void Release();
 	};
-#pragma pack(pop)
 
 	const static PCSF1 Empty_PCSF1 = PCSF1();
 }

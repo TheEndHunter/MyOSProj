@@ -4,6 +4,30 @@ namespace Common::System::Environment
 {
 	constexpr const CHAR16 UTF<CHAR16>::NewLine[3]{u'\r', u'\n',u'\0'};
 	constexpr const CHAR16 UTF<CHAR16>::NewLineChar[2]{ u'\r', u'\n' };
+	const CHAR16 UTF<CHAR16>::F1[4]{ u'\x1B', u'O', u'P', u'\0' };
+	const CHAR16 UTF<CHAR16>::F2[4]{ u'\x1B', u'O', u'Q', u'\0' };
+	const CHAR16 UTF<CHAR16>::F3[4]{ u'\x1B', u'O', u'R', u'\0' };
+	const CHAR16 UTF<CHAR16>::F4[4]{ u'\x1B', u'O', u'S', u'\0' };
+	const CHAR16 UTF<CHAR16>::F5[6]{ u'\x1B', u'[', u'1', u'5', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F6[6]{ u'\x1B', u'[', u'1', u'7', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F7[6]{ u'\x1B', u'[', u'1', u'8', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F8[6]{ u'\x1B', u'[', u'1', u'9', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F9[6]{ u'\x1B', u'[', u'2', u'0', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F10[6]{ u'\x1B', u'[', u'2', u'1', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F11[6]{ u'\x1B', u'[', u'2', u'3', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F12[6]{ u'\x1B', u'[', u'2', u'4', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F13[5]{ u'\x1B', u'O', u'2', u'P', u'\0' };
+	const CHAR16 UTF<CHAR16>::F14[5]{ u'\x1B', u'O', u'2', u'Q', u'\0' };
+	const CHAR16 UTF<CHAR16>::F15[5]{ u'\x1B', u'O', u'2', u'R', u'\0' };
+	const CHAR16 UTF<CHAR16>::F16[5]{ u'\x1B', u'O', u'2', u'S', u'\0' };
+	const CHAR16 UTF<CHAR16>::F17[8]{ u'\x1B', u'[', u'1', u'5', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F18[8]{ u'\x1B', u'[', u'1', u'7', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F19[8]{ u'\x1B', u'[', u'1', u'8', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F20[8]{ u'\x1B', u'[', u'1', u'9', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F21[8]{ u'\x1B', u'[', u'2', u'0', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F22[8]{ u'\x1B', u'[', u'2', u'1', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F23[8]{ u'\x1B', u'[', u'2', u'3', u';', u'2', u'~', u'\0' };
+	const CHAR16 UTF<CHAR16>::F24[8]{ u'\x1B', u'[', u'2', u'4', u';', u'2', u'~', u'\0' };
 
 	CHAR16 _UTF16_GUIDTOSTRING[43] = { u'{',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'-',u'\0',u'\0',u'\0',u'\0',u'-',u'\0',u'\0',u'\0',u'\0',u'-',u'\0',u'\0',u'\0',u'\0',u'-',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'\0',u'}',u'\0' };
 	constexpr const UINT64 _UTF16_GUIDTOSTRING_LEN = sizeof(_UTF16_GUIDTOSTRING) / sizeof(CHAR16);
@@ -902,9 +926,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 		BOOLEAN lBool = IsNullOrEmpty(l);
 		BOOLEAN rBool = IsNullOrEmpty(r);
 
-		if (lBool == rBool)
+		if (lBool || rBool)
 		{
-			return TRUE;
+			return lBool && rBool;
 		}
 
 		switch (culture)

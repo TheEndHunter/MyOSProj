@@ -1,14 +1,14 @@
 namespace QemuRunner.JsonConverters
 {
-    internal static class TypeDiscriminatorRegistry
+    public static class TypeDiscriminatorRegistry
     {
-        private static readonly Dictionary<Type, Dictionary<string, Type>> _map = new();
+        private static readonly Dictionary<Type, Dictionary<string, Type>> _map = [];
 
         public static void Register(Type baseType, string discriminator, Type concreteType)
         {
             if (!_map.TryGetValue(baseType, out var inner))
             {
-                inner = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
+                inner = [with(StringComparer.OrdinalIgnoreCase)];
                 _map[baseType] = inner;
             }
             inner[discriminator] = concreteType;
@@ -27,7 +27,7 @@ namespace QemuRunner.JsonConverters
             {
                 if (t.IsAbstract) continue;
                 var attrs = t.GetCustomAttributes(typeof(TypeDiscriminatorAttribute), inherit: false);
-                foreach (TypeDiscriminatorAttribute? a in attrs)
+                foreach (TypeDiscriminatorAttribute? a in attrs.Cast<TypeDiscriminatorAttribute?>())
                 {
                     // register multiple discriminator forms for convenience
                     // 1) explicit attribute value

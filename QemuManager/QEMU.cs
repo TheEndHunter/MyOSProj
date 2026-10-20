@@ -5,19 +5,21 @@
     using System.Linq;
     using System.Text;
 
-    public static class QEMU
+    public static partial class QEMU
     {
         // Track active bridges/terminals to ensure disposal on exit
-        private static readonly object s_bridgeLock = new();
-        private static readonly List<IDisposable> s_activeBridges = new();
+        private static readonly Lock s_bridgeLock = new();
+        private static readonly List<IDisposable> s_activeBridges = [];
 
         // PInvoke to manage a secondary console window (Windows only)
-        private static class NativeConsole
+        private static partial class NativeConsole
         {
-            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-            public static extern bool AllocConsole();
-            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-            public static extern bool FreeConsole();
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "AllocConsoleA", SetLastError = true)]
+            [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+            public static partial bool AllocConsole();
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "FreeConsoleA", SetLastError = true)]
+            [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+            public static partial bool FreeConsole();
         }
         public static string BuildDrives(string directory)
         {
@@ -109,14 +111,15 @@
             });
         }
 
-        // Starts a UDP bridge that proxies data to/from the QEMU process stdio when SerialTarget=Stdio (Windows only).
+        // Starts the legacy UDP bridge for a separately managed serial endpoint (Windows only).
+        // The normal Stdio target connects QEMU directly to the runner's redirected process streams.
         // Returns IDisposable to stop the bridge. Caller must start the process before calling this.
         public static IDisposable? StartUdpStdioBridge(Process process, int port = 17000, CancellationToken? externalToken = null)
         {
             // Only supported on Windows and when stdio is redirected
             var isWindows = Environment.OSVersion.Platform is PlatformID.Win32S or PlatformID.Win32Windows or PlatformID.Win32NT or PlatformID.WinCE;
             if (!isWindows) return null;
-            if (process is null) throw new ArgumentNullException(nameof(process));
+            ArgumentNullException.ThrowIfNull(process);
             var si = process.StartInfo;
             if (!(si.RedirectStandardInput && si.RedirectStandardOutput)) return null;
 
@@ -274,7 +277,8 @@
                     }
                 }
                 catch { }
-            }) { IsBackground = true, Name = "QEMU-UDP-Terminal-Reader" };
+            })
+            { IsBackground = true, Name = "QEMU-UDP-Terminal-Reader" };
 
             // Writer: Console -> UDP
             var writer = new Thread(() =>
@@ -298,7 +302,8 @@
                     }
                 }
                 catch { }
-            }) { IsBackground = true, Name = "QEMU-UDP-Terminal-Writer" };
+            })
+            { IsBackground = true, Name = "QEMU-UDP-Terminal-Writer" };
 
             reader.Start();
             writer.Start();
@@ -311,11 +316,11 @@
             });
         }
 
-        private sealed class BridgeDisposable : IDisposable
+        private sealed class BridgeDisposable(Action dispose) : IDisposable
         {
-            private readonly Action _dispose;
+            private readonly Action _dispose = dispose;
             private bool _done;
-            public BridgeDisposable(Action dispose) => _dispose = dispose;
+
             public void Dispose()
             {
                 if (_done) return; _done = true; _dispose();
@@ -386,8 +391,7 @@
             bool containsDir = Path.IsPathRooted(qemuExecutableName) || qemuExecutableName.Contains(Path.DirectorySeparatorChar) || qemuExecutableName.Contains(Path.AltDirectorySeparatorChar);
             string exeName = qemuExecutableName;
             // Determine platform-specific extension to try when one isn't provided
-            string? platformExt = null;
-            platformExt = Environment.OSVersion.Platform switch
+            string? platformExt = Environment.OSVersion.Platform switch
             {
                 PlatformID.Win32S or PlatformID.Win32Windows or PlatformID.Win32NT or PlatformID.WinCE => ".exe",
                 PlatformID.Xbox => ".xex",
@@ -487,9 +491,8 @@
                 }
                 else if (config.SerialTarget == QEMUConfig.SerialTargetType.Stdio)
                 {
-                    // forward QEMU serial to UDP so secondary console can bridge
-                    var port = config.SerialUdpPort;
-                    if (!structuredArgs.Contains("-serial")) structuredArgs += $" -serial udp:127.0.0.1:{port}";
+                    if (!structuredArgs.Contains("-serial")) structuredArgs += " -serial stdio";
+                    if (!structuredArgs.Contains("-monitor")) structuredArgs += " -monitor none";
                 }
                 else if (config.SerialTarget == QEMUConfig.SerialTargetType.File)
                 {
@@ -508,9 +511,8 @@
                 qemuArguments = SanitizeArguments(qemuArguments);
 
                 // Validate expected labels exist under the image path. Fail early with an informative message.
-                string missing;
                 var required = new[] { "SYS", "EFI", "LIBS" };
-                if (!ValidateRequiredLabels(imagePath, required, out missing))
+                if (!ValidateRequiredLabels(imagePath, required, out string missing))
                 {
                     Console.WriteLine($"Missing expected volume folders (labels): {missing}. Aborting QEMU start.");
                     return null;
@@ -597,40 +599,6 @@
                     catch { /* optional terminal setup */ }
                 }
 
-                // If using stdio, start a UDP stdio bridge and launch a secondary terminal window attached to it
-                if (config.SerialTarget == QEMUConfig.SerialTargetType.Stdio)
-                {
-                    try
-                    {
-                        var bridge = StartUdpStdioBridge(proc);
-                        var term = StartUdpTerminal();
-                        lock (s_bridgeLock)
-                        {
-                            if (bridge != null) s_activeBridges.Add(bridge);
-                            if (term != null) s_activeBridges.Add(term);
-                        }
-                        void DisposeAll()
-                        {
-                            try
-                            {
-                                lock (s_bridgeLock)
-                                {
-                                    foreach (var d in s_activeBridges.ToList())
-                                    {
-                                        try { d.Dispose(); } catch { }
-                                        s_activeBridges.Remove(d);
-                                    }
-                                }
-                            }
-                            catch { }
-                        }
-                        proc.Exited += (_, __) => DisposeAll();
-                        AppDomain.CurrentDomain.ProcessExit += (_, __) => DisposeAll();
-                        Console.CancelKeyPress += (_, __) => DisposeAll();
-                    }
-                    catch { /* optional terminal setup */ }
-                }
-
                 return proc;
             }
             catch (Exception ex)
@@ -656,8 +624,8 @@
             }
             else if (config.SerialTarget == QEMUConfig.SerialTargetType.Stdio)
             {
-                var port = config.SerialUdpPort;
-                if (!structuredArgs.Contains("-serial")) structuredArgs += $" -serial udp:127.0.0.1:{port}";
+                if (!structuredArgs.Contains("-serial")) structuredArgs += " -serial stdio";
+                if (!structuredArgs.Contains("-monitor")) structuredArgs += " -monitor none";
             }
             else if (config.SerialTarget == QEMUConfig.SerialTargetType.File)
             {
@@ -679,7 +647,7 @@
         {
             if (args is null) return string.Empty;
             // Remove newlines and control characters that would break the argument parsing
-            var filtered = new string(args.Where(c => c == '"' || (c >= ' ' && c != '\u007f')).ToArray());
+            var filtered = new string([.. args.Where(c => c is '"' or >= ' ' and not '\u007f')]);
 
             int quoteCount = filtered.Count(c => c == '"');
             if ((quoteCount & 1) == 1)

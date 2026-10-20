@@ -353,24 +353,21 @@
             // Try direct parse ignoring case
             if (Enum.TryParse<DeviceDriver>(norm, true, out var d)) return d;
             // common mappings
-            switch (s.Trim().ToLowerInvariant())
+            return s.Trim().ToLowerInvariant() switch
             {
-                case "virtio-net-pci": return DeviceDriver.VirtioNetPci;
-                case "virtio-net": return DeviceDriver.VirtioNetPci;
-                case "virtio-blk-pci": return DeviceDriver.VirtioBlkPci;
-                case "e1000": return DeviceDriver.E1000;
-                case "rtl8139": return DeviceDriver.Rtl8139;
-                case "ne2k_pci":
-                case "ne2k-pci": return DeviceDriver.Ne2k_Pci;
-                case "pcspk": return DeviceDriver.Pcspk;
-                case "qxl": return DeviceDriver.Qxl;
-                case "cirrus":
-                case "cirrus-5446": return DeviceDriver.VgaCirrus;
-                case "virtio-blk": return DeviceDriver.VirtioBlkPci;
-                case "virtio-scsi": return DeviceDriver.VirtioScsi;
-                default:
-                    return DeviceDriver.Unknown;
-            }
+                "virtio-net-pci" => DeviceDriver.VirtioNetPci,
+                "virtio-net" => DeviceDriver.VirtioNetPci,
+                "virtio-blk-pci" => DeviceDriver.VirtioBlkPci,
+                "e1000" => DeviceDriver.E1000,
+                "rtl8139" => DeviceDriver.Rtl8139,
+                "ne2k_pci" or "ne2k-pci" => DeviceDriver.Ne2k_Pci,
+                "pcspk" => DeviceDriver.Pcspk,
+                "qxl" => DeviceDriver.Qxl,
+                "cirrus" or "cirrus-5446" => DeviceDriver.VgaCirrus,
+                "virtio-blk" => DeviceDriver.VirtioBlkPci,
+                "virtio-scsi" => DeviceDriver.VirtioScsi,
+                _ => DeviceDriver.Unknown,
+            };
         }
 
         public static string DeviceDriverToString(DeviceDriver d)
@@ -493,11 +490,18 @@
         // -S (do not start CPU at startup)
         public bool HaltOnStart { get; set; } = false;
 
+        // Optional QEMU debug-console output file (-debugcon file:<path>).
+        // Null or whitespace disables the debug console.
+        public string? DebugConsoleFile { get; set; }
+
         // -nographic
         public bool NoGraphic { get; set; } = false;
 
         // -daemonize
         public bool Daemonize { get; set; } = false;
+
+        // Repeatable QEMU -global options, without the -global prefix.
+        public List<string>? GlobalOptions { get; set; }
 
         // -device and other repeatable options: keep lists for repeatable entries
         public List<string>? Devices { get; set; }
@@ -632,9 +636,6 @@
         // QEMU on Windows will use \\./pipe/<name> for bidirectional communication.
         public string SerialPipeName { get; set; } = "QemuManager";
 
-        // When SerialTarget is "Stdio" and bridged via UDP, this is the local port used
-        public int SerialUdpPort { get; set; } = 17000;
-
         // Build a command-line fragment from the strongly-typed properties and
         // the legacy AdditionalArgs string. Returns a single string suitable for
         // passing to QEMU.
@@ -657,7 +658,7 @@
                 sb.Append(option);
                 sb.Append(' ');
                 // quote if necessary
-                if (value.IndexOfAny(new char[] { ' ', '\t', '"' }) >= 0)
+                if (value.IndexOfAny([' ', '\t', '"']) >= 0)
                 {
                     var v = value.Replace("\"", "\\\"");
                     sb.Append('"'); sb.Append(v); sb.Append('"');
@@ -688,6 +689,18 @@
             }
             AppendOption("-gdb", Gdb);
             AppendFlag("-S", HaltOnStart);
+            if (!string.IsNullOrWhiteSpace(DebugConsoleFile))
+            {
+                AppendOption("-debugcon", $"file:{DebugConsoleFile.Trim()}");
+                AppendOption("-global", "isa-debugcon.iobase=0x402");
+            }
+            if (GlobalOptions != null)
+            {
+                foreach (var option in GlobalOptions)
+                {
+                    AppendOption("-global", option);
+                }
+            }
             AppendFlag("-nographic", NoGraphic);
             AppendFlag("-daemonize", Daemonize);
 
@@ -716,8 +729,9 @@
                     }
                     break;
                 case SerialTargetType.Stdio:
-                    // Route stdio via UDP to local console bridge
-                    AppendOption("-serial", $"udp:127.0.0.1:{SerialUdpPort}");
+                    // Use QemuRunner's redirected process streams for the serial console.
+                    AppendOption("-serial", "stdio");
+                    AppendOption("-monitor", "none");
                     break;
                 default:
                     break;
@@ -989,7 +1003,7 @@
                 if (!string.IsNullOrWhiteSpace(File))
                 {
                     var fileVal = File;
-                    if (fileVal.IndexOfAny(new char[] { ' ', '\t', '"' }) >= 0)
+                    if (fileVal.IndexOfAny([' ', '\t', '"']) >= 0)
                     {
                         fileVal = fileVal.Replace("\"", "\\\"");
                         sb.Append($"file=\"{fileVal}\"");

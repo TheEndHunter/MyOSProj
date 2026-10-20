@@ -28,97 +28,62 @@
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
+    <VisualStudioVersion>18.0</VisualStudioVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{93114b72-b03a-45c4-9928-f71537dfcbf1}</ProjectGuid>
     <RootNamespace>Bootloader</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+  <PropertyGroup>
     <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
+    <UefiApplication>true</UefiApplication>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+    <VCToolsVersion>
+    </VCToolsVersion>
     <CharacterSet>Unicode</CharacterSet>
+    <SpectreMitigation>Spectre</SpectreMitigation>
+  </PropertyGroup>
+  <PropertyGroup>
+    <UseOfMfc>
+    </UseOfMfc>
+  </PropertyGroup>
+  <!-- platform overrides for tool architecture and SDK flags -->
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
     <PreferredToolArchitecture>x86</PreferredToolArchitecture>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-    <PreferredToolArchitecture>x86</PreferredToolArchitecture>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <CharacterSet>Unicode</CharacterSet>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <PlatformToolset>v145</PlatformToolset>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
+  <PropertyGroup Condition="'$(Platform)'=='ARM64'">
+    <PreferredToolArchitecture>ARM64</PreferredToolArchitecture>
     <WindowsSDKDesktopARM64Support>true</WindowsSDKDesktopARM64Support>
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <CharacterSet>Unicode</CharacterSet>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
+  <PropertyGroup Label="UserMacros">
+    <QemuDebugEngineMode>GDB</QemuDebugEngineMode>
+    <QemuGdbElfPath>A:\Dev\Projects\MyOSProj\bin\x64\Debug\EFI\efi\boot\BOOTX64.efi</QemuGdbElfPath>
+    <QemuGdbTarget>127.0.0.1:4242</QemuGdbTarget>
+    <QemuGdbPath>gdb-multiarch</QemuGdbPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <WindowsSDKDesktopARM64Support>true</WindowsSDKDesktopARM64Support>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-    <SpectreMitigation>Spectre</SpectreMitigation>
-    <UseOfMfc>
-    </UseOfMfc>
-    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
-    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
-    <VCToolsVersion>
-    </VCToolsVersion>
-  </PropertyGroup>
-  <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\EFI\efi\boot\</OutDir>
     <IntDir>$(SolutionDir)binInt\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
@@ -161,7 +126,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -212,7 +177,7 @@
       <FunctionLevelLinking>
       </FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -254,7 +219,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -304,7 +269,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -355,7 +320,7 @@
       <FunctionLevelLinking>
       </FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -400,7 +365,7 @@
       <FunctionLevelLinking>
       </FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
+      <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);__USE_EFI_SYS_LIBS__;NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Configuration)$(PlatformTarget);$(Configuration);$(Platform);$(ConfigurationType);</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
@@ -453,10 +418,16 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="BootServicesHandoff.h" />
     <ClInclude Include="CRT_ENTRIES.h" />
     <ClInclude Include="Entry.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
+    </Link>
+  </ItemDefinitionGroup>
 </Project>

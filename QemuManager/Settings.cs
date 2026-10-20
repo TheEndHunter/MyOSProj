@@ -15,18 +15,16 @@ namespace QemuRunner
             OVMFConfiguration = null;
             var c = root.GetRequiredSection("Configurations");
 
-            Configurations = c.AsEnumerable()
+            Configurations = [.. c.AsEnumerable()
                 .Where(x => !string.IsNullOrWhiteSpace(x.Value))
-                .Select(x => x.Value!.ToLowerInvariant())
-                .ToList();
+                .Select(x => x.Value!.ToLowerInvariant())];
 
 
             var a = root.GetRequiredSection("Architectures");
 
-            Architectures = a.AsEnumerable()
+            Architectures = [.. a.AsEnumerable()
                 .Where(x => !string.IsNullOrWhiteSpace(x.Value))
-                .Select(x => x.Value!.ToLowerInvariant())
-                .ToList();
+                .Select(x => x.Value!.ToLowerInvariant())];
 
             var qc = root.GetRequiredSection("QEMUConfig");
 
@@ -40,7 +38,7 @@ namespace QemuRunner
 
             // Bind using the configuration binder then re-serialize/deserialise to apply options for enums robustly
             // Use configuration binder; fall back to empty list if missing
-            QemuConfigs = qc.Get<List<QEMUConfig>>() ?? new List<QEMUConfig>();
+            QemuConfigs = qc.Get<List<QEMUConfig>>() ?? [];
 
             // Prepare JsonSerializerOptions for per-item polymorphic deserialization
             var serOptions = new System.Text.Json.JsonSerializerOptions
@@ -115,77 +113,77 @@ namespace QemuRunner
                         }
                     }
 
-                // Handle polymorphic TypedNetdevs and TypedChardevs if present in configuration section
-                var typedNetdevSection = section.GetSection("TypedNetdevs");
-                if (typedNetdevSection.Exists())
-                {
-                    qemuConfig.TypedNetdevs = new List<QEMUConfig.NetdevConfigBase>();
-                    foreach (var item in typedNetdevSection.GetChildren())
+                    // Handle polymorphic TypedNetdevs and TypedChardevs if present in configuration section
+                    var typedNetdevSection = section.GetSection("TypedNetdevs");
+                    if (typedNetdevSection.Exists())
                     {
-                        try
+                        qemuConfig.TypedNetdevs = [];
+                        foreach (var item in typedNetdevSection.GetChildren())
                         {
-                            var dict = ToDictionary(item);
-                            dict.TryGetValue("$type", out var tval);
-                            var typeStr = tval as string ?? string.Empty;
-                            QEMUConfig.NetdevConfigBase? obj = null;
-                            if (typeStr.Contains("NetdevUserConfig", StringComparison.OrdinalIgnoreCase))
+                            try
                             {
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevUserConfig>(json, serOptions);
-                            }
-                            else if (typeStr.Contains("NetdevTapConfig", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevTapConfig>(json, serOptions);
-                            }
-                            else
-                            {
-                                // fallback: try to bind to generic NetdevConfig
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                var tmp = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevConfig>(json, serOptions);
-                                if (tmp != null) obj = new QEMUConfig.NetdevConfig { Id = tmp.Id, Options = tmp.Options, Type = tmp.Type } as QEMUConfig.NetdevConfigBase;
-                            }
+                                var dict = ToDictionary(item);
+                                dict.TryGetValue("$type", out var tval);
+                                var typeStr = tval as string ?? string.Empty;
+                                QEMUConfig.NetdevConfigBase? obj = null;
+                                if (typeStr.Contains("NetdevUserConfig", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevUserConfig>(json, serOptions);
+                                }
+                                else if (typeStr.Contains("NetdevTapConfig", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevTapConfig>(json, serOptions);
+                                }
+                                else
+                                {
+                                    // fallback: try to bind to generic NetdevConfig
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    var tmp = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.NetdevConfig>(json, serOptions);
+                                    if (tmp != null) obj = new QEMUConfig.NetdevConfig { Id = tmp.Id, Options = tmp.Options, Type = tmp.Type } as QEMUConfig.NetdevConfigBase;
+                                }
 
-                            if (obj != null) qemuConfig.TypedNetdevs.Add(obj);
+                                if (obj != null) qemuConfig.TypedNetdevs.Add(obj);
+                            }
+                            catch { /* ignore failures per-item */ }
                         }
-                        catch { /* ignore failures per-item */ }
                     }
-                }
 
-                var typedChardevSection = section.GetSection("TypedChardevs");
-                if (typedChardevSection.Exists())
-                {
-                    qemuConfig.TypedChardevs = new List<QEMUConfig.ChardevConfigBase>();
-                    foreach (var item in typedChardevSection.GetChildren())
+                    var typedChardevSection = section.GetSection("TypedChardevs");
+                    if (typedChardevSection.Exists())
                     {
-                        try
+                        qemuConfig.TypedChardevs = [];
+                        foreach (var item in typedChardevSection.GetChildren())
                         {
-                            var dict = ToDictionary(item);
-                            dict.TryGetValue("$type", out var tval);
-                            var typeStr = tval as string ?? string.Empty;
-                            QEMUConfig.ChardevConfigBase? obj = null;
-                            if (typeStr.Contains("ChardevPtyConfig", StringComparison.OrdinalIgnoreCase))
+                            try
                             {
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevPtyConfig>(json, serOptions);
-                            }
-                            else if (typeStr.Contains("ChardevSocketConfig", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevSocketConfig>(json, serOptions);
-                            }
-                            else
-                            {
-                                var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
-                                var tmp = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevConfig>(json, serOptions);
-                                if (tmp != null) obj = new QEMUConfig.ChardevConfig { Id = tmp.Id, Backend = tmp.Backend, Options = tmp.Options } as QEMUConfig.ChardevConfigBase;
-                            }
+                                var dict = ToDictionary(item);
+                                dict.TryGetValue("$type", out var tval);
+                                var typeStr = tval as string ?? string.Empty;
+                                QEMUConfig.ChardevConfigBase? obj = null;
+                                if (typeStr.Contains("ChardevPtyConfig", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevPtyConfig>(json, serOptions);
+                                }
+                                else if (typeStr.Contains("ChardevSocketConfig", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    obj = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevSocketConfig>(json, serOptions);
+                                }
+                                else
+                                {
+                                    var json = System.Text.Json.JsonSerializer.Serialize(dict, serOptions);
+                                    var tmp = System.Text.Json.JsonSerializer.Deserialize<QEMUConfig.ChardevConfig>(json, serOptions);
+                                    if (tmp != null) obj = new QEMUConfig.ChardevConfig { Id = tmp.Id, Backend = tmp.Backend, Options = tmp.Options } as QEMUConfig.ChardevConfigBase;
+                                }
 
-                            if (obj != null) qemuConfig.TypedChardevs.Add(obj);
+                                if (obj != null) qemuConfig.TypedChardevs.Add(obj);
+                            }
+                            catch { }
                         }
-                        catch { }
                     }
-                }
                 }
 
                 // Validate required fields

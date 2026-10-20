@@ -12,8 +12,8 @@
 namespace Efi::Services
 {
 
-    CONST UINT64 RuntimeServicesSignature = 0x56524553544e5552;
-    CONST UINT64 RuntimeServicesRevision = SpecificationVersion;
+    inline constexpr UINT64 RuntimeServicesSignature = 0x56524553544e5552;
+    inline constexpr UINT64 RuntimeServicesRevision = SpecificationVersion;
 
     typedef Status (EFIAPI* GetTimeFunc)(OUT Time* t,OUT TimeCapabilities* Capabilities OPTIONAL);
     typedef Status (EFIAPI* SetTimeFunc)(IN Time* t);
@@ -39,7 +39,7 @@ namespace Efi::Services
     //******************************************************
     // EFI_OPTIONAL_PTR
     //******************************************************
-    CONST UINTN EFI_OPTIONAL_PTR = 1;
+    inline constexpr UINTN EFI_OPTIONAL_PTR = 1;
 
 	struct RuntimeServices
 	{

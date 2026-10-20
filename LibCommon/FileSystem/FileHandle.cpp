@@ -31,17 +31,17 @@ namespace Common::FileSystem
 			return;
 		}
 
-		if (i->Size == 0)
+		if (i->FileSize == 0)
 		{
 			if (_FSDebugger != nullptr)
 			{
-				_FSDebugger->PrintErrorLine(u"FileHandle::FileHandle: i->Size == 0");
+				_FSDebugger->PrintErrorLine(u"FileHandle::FileHandle: i->FileSize == 0");
 			}
 			return;
 		}
 
 		Mode = mode;
-		Size = i->Size;
+		Size = i->FileSize;
 		Info = *i;
 		_File = file;
 		Attributes = attribs;

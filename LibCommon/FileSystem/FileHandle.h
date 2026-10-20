@@ -25,8 +25,8 @@ namespace Common::FileSystem
 	public:
 		constexpr FileHandle() : Mode(FileMode::Create), Attributes(0),Info(), Size(0),_File(nullptr){} // Default constructor
 
-		explicit FileHandle(FileHandle* handle) : Mode(handle->Mode), Attributes(handle->Attributes), Info(handle->Info), Size(handle->Info.Size), _File(handle->_File) {};
-		FileHandle(const FileHandle& handle) : Mode(handle.Mode), Attributes(handle.Attributes), Info(handle.Info), Size(handle.Info.Size), _File(handle._File) {};
+		explicit FileHandle(FileHandle* handle) : Mode(handle->Mode), Attributes(handle->Attributes), Info(handle->Info), Size(handle->Info.FileSize), _File(handle->_File) {};
+		FileHandle(const FileHandle& handle) : Mode(handle.Mode), Attributes(handle.Attributes), Info(handle.Info), Size(handle.Info.FileSize), _File(handle._File) {};
 
 		static FileHandle Create(Efi::FileProtocol* file, FileInfo* i, FileMode mode, UINT64 attribs);
 		FileMode Mode;

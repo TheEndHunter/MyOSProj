@@ -619,7 +619,7 @@ namespace Bootloader
 
 	static void Exit(SystemTable* sysTable, Handle imgHndl, Status Status = Efi::Status::Success, UINTN exitDataSize = 0, CHAR16* exitData = nullptr)
 	{
-		_CRT_TERM();
+		CRT_Terminate();
 		sysTable->BootServices->Exit(imgHndl, Status, exitDataSize, exitData);
 	}
 	static void ThrowException(SystemTable* sysTbl, Handle imgHndl, const CHAR16* errorMessage, Status status = Efi::Status::Success)

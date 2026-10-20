@@ -41,7 +41,7 @@
             {
                 foreach (var option in options.OrderBy(x => x))
                 {
-                    if (selected.Contains(option,StringComparer.CurrentCultureIgnoreCase))
+                    if (selected.Contains(option, StringComparer.CurrentCultureIgnoreCase))
                         _options.Add(new CheckboxOptions(option, true, false, i));
                     else
                         _options.Add(new CheckboxOptions(option, false, false, i));
@@ -58,7 +58,7 @@
             }
 
 
-            
+
         }
 
         private IEnumerable<CheckboxReturn> ReturnData()

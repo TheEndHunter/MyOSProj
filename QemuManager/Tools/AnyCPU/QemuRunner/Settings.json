@@ -1,0 +1,171 @@
+{
+    "$schema": "https://raw.githubusercontent.com/TheEndHunter/QemuManager/main/Schemas/Settings.schema.json",
+    "OVMFConfig": {
+        "Author": "TheEndHunter",
+        "Repo": "OVMF_BIN",
+        "OVMFBinPath": "Latest",
+        "Branch": "main"
+    },
+    "EnableLogging": true,
+    "EnableRawLogging": false,
+    "RawStdioMode": true,
+
+    "Configurations": [
+        {
+            "Name": "Debug"
+        },
+        {
+            "Name": "Release"
+        }
+    ],
+
+    "Architectures": [
+        {
+            "Name": "x86"
+        },
+        {
+            "Name": "x64"
+        },
+        {
+            "Name": "ARM"
+        },
+        {
+            "Name": "ARM64"
+        }
+    ],
+
+    "QemuConfig": [
+        {
+            "Architecture": "x86",
+            "Configuration": "release",
+            "Name": "qemu-system-i386",
+            "Machine": "q35",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "x64",
+            "Configuration": "Release",
+            "Name": "qemu-system-x86_64",
+            "Machine": "q35",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "arm",
+            "Configuration": "release",
+            "Name": "qemu-system-arm",
+            "Machine": "virt",
+            "Cpu": "cortex-a15",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "ARM64",
+            "Configuration": "release",
+            "Name": "qemu-system-aarch64",
+            "Machine": "virt",
+            "Cpu": "cortex-a710",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "x86",
+            "Configuration": "debug",
+            "Name": "qemu-system-i386",
+            "Machine": "q35",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "Gdb": "tcp::4242",
+            "HaltOnStart": true,
+            "EnableLLDB": false,
+            "LLDBConfig": {
+                "Remote": "127.0.0.1",
+                "Port": 4242,
+                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "BinaryDir": ".\\bin\\x86\\Debug\\",
+                "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTIA32.efi",
+                "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTIA32.pdb"
+            },
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "x64",
+            "Configuration": "debug",
+            "Name": "qemu-system-x86_64",
+            "Machine": "q35,smm=on",
+            "GlobalOptions": [
+                "driver=cfi.pflash01,property=secure,value=off"
+            ],
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "Gdb": "tcp::4242",
+            "HaltOnStart": true,
+            "DebugConsoleFile": "ovmf-debug.log",
+            "EnableLLDB": false,
+            "LLDBConfig": {
+                "Remote": "127.0.0.1",
+                "Port": 4242,
+                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "BinaryDir": ".\\bin\\x64\\Debug\\",
+                "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTX64.efi",
+                "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTX64.pdb"
+            },
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "arm",
+            "Configuration": "debug",
+            "Name": "qemu-system-arm",
+            "Machine": "virt",
+            "Cpu": "cortex-a15",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "Gdb": "tcp::4242",
+            "HaltOnStart": true,
+            "EnableLLDB": false,
+            "LLDBConfig": {
+                "Remote": "127.0.0.1",
+                "Port": 4242,
+                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "BinaryDir": ".\\bin\\ARM\\Debug\\",
+                "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTARM.efi",
+                "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTARM.pdb"
+            },
+            "SerialTarget": "Stdio"
+        },
+        {
+            "Architecture": "ARM64",
+            "Configuration": "debug",
+            "Name": "qemu-system-aarch64",
+            "Machine": "virt",
+            "Cpu": "cortex-a710",
+            "Accel": "Tcg",
+            "Display": "Gtk",
+            "Memory": "4096M",
+            "Gdb": "tcp::4242",
+            "HaltOnStart": true,
+            "EnableLLDB": false,
+            "LLDBConfig": {
+                "Remote": "127.0.0.1",
+                "Port": 4242,
+                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "BinaryDir": ".\\bin\\ARM64\\Debug\\",
+                "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTAA64.efi",
+                "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTAA64.pdb"
+            },
+            "SerialTarget": "Stdio"
+        }
+    ]
+}

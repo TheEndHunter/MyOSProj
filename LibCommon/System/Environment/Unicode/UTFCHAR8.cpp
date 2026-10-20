@@ -4,6 +4,30 @@ namespace Common::System::Environment
 {
 	const CHAR8 UTF<CHAR8>::NewLine[3]{ u8'\r', u8'\n',u8'\0'};
 	const CHAR8 UTF<CHAR8>::NewLineChar[2]{ u8'\r', u8'\n' };
+	const CHAR8 UTF<CHAR8>::F1[4]{ u8'\x1B', u8'O', u8'P', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F2[4]{ u8'\x1B', u8'O', u8'Q', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F3[4]{ u8'\x1B', u8'O', u8'R', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F4[4]{ u8'\x1B', u8'O', u8'S', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F5[6]{ u8'\x1B', u8'[', u8'1', u8'5', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F6[6]{ u8'\x1B', u8'[', u8'1', u8'7', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F7[6]{ u8'\x1B', u8'[', u8'1', u8'8', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F8[6]{ u8'\x1B', u8'[', u8'1', u8'9', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F9[6]{ u8'\x1B', u8'[', u8'2', u8'0', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F10[6]{ u8'\x1B', u8'[', u8'2', u8'1', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F11[6]{ u8'\x1B', u8'[', u8'2', u8'3', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F12[6]{ u8'\x1B', u8'[', u8'2', u8'4', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F13[5]{ u8'\x1B', u8'O', u8'2', u8'P', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F14[5]{ u8'\x1B', u8'O', u8'2', u8'Q', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F15[5]{ u8'\x1B', u8'O', u8'2', u8'R', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F16[5]{ u8'\x1B', u8'O', u8'2', u8'S', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F17[8]{ u8'\x1B', u8'[', u8'1', u8'5', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F18[8]{ u8'\x1B', u8'[', u8'1', u8'7', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F19[8]{ u8'\x1B', u8'[', u8'1', u8'8', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F20[8]{ u8'\x1B', u8'[', u8'1', u8'9', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F21[8]{ u8'\x1B', u8'[', u8'2', u8'0', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F22[8]{ u8'\x1B', u8'[', u8'2', u8'1', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F23[8]{ u8'\x1B', u8'[', u8'2', u8'3', u8';', u8'2', u8'~', u8'\0' };
+	const CHAR8 UTF<CHAR8>::F24[8]{ u8'\x1B', u8'[', u8'2', u8'4', u8';', u8'2', u8'~', u8'\0' };
 
 	CHAR8 _UTF8_GUIDTOSTRING[43] = { u8'{',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'-',u8'\0',u8'\0',u8'\0',u8'\0',u8'-',u8'\0',u8'\0',u8'\0',u8'\0',u8'-',u8'\0',u8'\0',u8'\0',u8'\0',u8'-',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'\0',u8'}',u8'\0' };
 	constexpr const UINT64 _UTF8_GUIDTOSTRING_LEN = sizeof(_UTF8_GUIDTOSTRING) / sizeof(CHAR8);

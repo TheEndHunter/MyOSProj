@@ -1,10 +1,12 @@
 #pragma once
 #include <TypeDefs.h>
-#include <System/MemoryManagement/EfiAllocator.h>
 #include <System/MemoryManagement/KernelAllocator.h>
-#include <System//MemoryManagement/AllocatorStatus.h>
-#include <SystemTable.h>
-#include <Debugging/Debugger.h>
+#include <System/MemoryManagement/AllocatorStatus.h>
+
+namespace Efi
+{
+	struct SystemTable;
+}
 
 namespace Common::System::MemoryManagement
 {
@@ -30,14 +32,17 @@ namespace Common::System::MemoryManagement
 		friend class EfiAllocator;
 		friend class KernelAllocator;
 	private:
+		static BOOLEAN _init;
+		static Allocator* _allocatorInstance;
+
 		Allocator(AllocatorStatus* allocStatus,AllocFunc allocFunc, AllocZeroedFunc allocZeroedFunc, AllocPageFunc allocPageFunc, AllocPageZeroedFunc allocPageZeroedFunc, FreeFunc freeFunc,FreePageFunc freePageFunc);
 	public:
-		static void SetDebugger(Debugging::Debugger* debugger);
 		Allocator();
 		static  Allocator* GetInstance();
 		static AllocatorStatus SetWithExistingAllocator(Allocator* allocator);
 		static AllocatorStatus SetEfiAllocator(Efi::SystemTable* systemTable);
-		static AllocatorStatus SetKernelAllocator(Efi::SystemTable* systemTable);
+		// Switches callbacks; call only after EFI allocations are no longer freed via this facade.
+		static AllocatorStatus SetKernelAllocator(const Efi::BootInformation* bootInformation);
 
 		VOID_PTR	Allocate(UINTN length);
 		VOID_PTR	AllocateZeroed(UINTN length);
@@ -87,14 +92,14 @@ namespace Common::System::MemoryManagement
 }
 
 /*Declare all overridable new and delete operator variants*/
-API_DLL VOID_PTR  operator new(UINTN length);
-API_DLL VOID_PTR operator new[](UINTN length);
-API_DLL VOID_PTR operator new(UINTN length, VOID_PTR ptr);
-API_DLL VOID_PTR operator new[](UINTN length, VOID_PTR ptr);
+VOID_PTR __cdecl operator new(UINTN length) noexcept(false);
+VOID_PTR __cdecl operator new[](UINTN length) noexcept(false);
+VOID_PTR __cdecl operator new(UINTN length, VOID_PTR ptr) noexcept;
+VOID_PTR __cdecl operator new[](UINTN length, VOID_PTR ptr) noexcept;
 
-API_DLL void operator delete(VOID_PTR ptr);
-API_DLL void operator delete[](VOID_PTR ptr);
-API_DLL void operator delete(VOID_PTR ptr, UINTN length);
-API_DLL void operator delete[](VOID_PTR ptr, UINTN length);
-API_DLL void operator delete(VOID_PTR ptr, VOID_PTR ptr2);
-API_DLL void operator delete[](VOID_PTR ptr, VOID_PTR ptr2);
+void __cdecl operator delete(VOID_PTR ptr) noexcept;
+void __cdecl operator delete[](VOID_PTR ptr) noexcept;
+void __cdecl operator delete(VOID_PTR ptr, UINTN length) noexcept;
+void __cdecl operator delete[](VOID_PTR ptr, UINTN length) noexcept;
+void __cdecl operator delete(VOID_PTR ptr, VOID_PTR ptr2) noexcept;
+void __cdecl operator delete[](VOID_PTR ptr, VOID_PTR ptr2) noexcept;

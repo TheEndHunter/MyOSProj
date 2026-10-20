@@ -13,6 +13,7 @@
 #include <CRT/CRT_Stubs.h>
 #include <System/Environment/KernelErrors.h>
 #include <Protocols/IO/Serial/SerialIOProtocol.h>
+#include "BootServicesHandoff.h"
 
 namespace Bootloader
 {
@@ -22,40 +23,60 @@ namespace Bootloader
     using namespace Common::FileTypes::PE;
     using namespace Efi;
 
-    typedef Common::System::Environment::KernelError(CDECL*KrnlMain)(Common::System::MemoryManagement::Allocator* efiAlloc, Common::Debugging::Debugger* debugger,RenderContext* rendererCtx, MonitorContext* monitorCtx, Common::FileSystem::ESP::ESP_FS_Context* efiSysPart, Common::FileSystem::ESP::ESP_FS_Context* sysPart, Common::FileSystem::ESP::ESP_FS_Context* libPart);
+    typedef Common::System::Environment::KernelError(CDECL*KrnlMain)(Common::System::MemoryManagement::Allocator* efiAlloc, Common::Debugging::Debugger* debugger, RenderContext* rendererCtx, MonitorContext* monitorCtx, Common::FileSystem::ESP::ESP_FS_Context* efiSysPart, Common::FileSystem::ESP::ESP_FS_Context* sysPart, Common::FileSystem::ESP::ESP_FS_Context* libPart, SystemTable* systemTable);
     
 
     extern "C" Status EFIAPI EfiMain(Handle imgHndl, SystemTable* sysTbl)
     {
         // Attempt to write an early diagnostic to any Serial IO protocol (COM) so -serial stdio can capture it
-        Efi::SerialIOProtocol* serial = nullptr;
+       /* Efi::SerialIOProtocol* serial = nullptr;
         Status serStat = sysTbl->BootServices->LocateProtocol((Efi::Guid*)&Efi::SerialIOProtocolGuid, nullptr, (void**)&serial);
+        Status writeStat = Efi::Status::Success;
         if (serStat == Efi::Status::Success && serial != nullptr)
         {
-        const CHAR8 testMsg[] = u8"*** EfiMain reached (serial test) ***\r\n";
-        // Use sizeof to get the byte length (exclude terminating NUL)
-        UINTN writeSize = sizeof(testMsg) - 1;
-        // Serial Write expects a buffer size in bytes and returns a status
-        Status writeStat = serial->Write(serial, &writeSize, (VOID*)testMsg);
-        if (writeStat != Efi::Status::Success)
+            const CHAR8 testMsg[] = u8"*** EfiMain reached (serial test) ***\r\n";
+            UINTN writeSize = sizeof(testMsg) - 1;
+            writeStat = serial->Write(serial, &writeSize, (VOID*)testMsg);
+        }*/
+        Common::System::MemoryManagement::AllocatorStatus allocatorStatus = Common::System::MemoryManagement::Allocator::SetEfiAllocator(sysTbl);
+        auto* alloc = Common::System::MemoryManagement::Allocator::GetInstance();
+        if (allocatorStatus != Common::System::MemoryManagement::AllocatorStatus::Success || alloc == nullptr || !alloc->IsInitalized())
+        {
+            sysTbl->ConOut->OutputString(sysTbl->ConOut, u"Could Not Set EFI Allocator\r\n");
+            if (allocatorStatus != Common::System::MemoryManagement::AllocatorStatus::Success)
+            {
+                return Common::System::MemoryManagement::ToEfiStatus(allocatorStatus);
+            }
+            return Efi::Status::OutOfResources;
+        }
+
+        if (CRT_Initialize() != 0)
+        {
+            PrintLine(sysTbl, u"CRT initialization failed");
+           /* if (serial != nullptr)
+            {
+                const CHAR8 errorMsg[] = u8"*** CRT initialization failed ***\r\n";
+                UINTN writeSize = sizeof(errorMsg) - 1;
+                serial->Write(serial, &writeSize, (VOID*)errorMsg);
+            }*/
+            return Efi::Status::LoadError;
+        }
+
+       /* if (serStat != Efi::Status::Success)
+        {
+            PrintWarningLine(sysTbl, u"Serial IO protocol unavailable: ", serStat);
+        }
+        else if (writeStat != Efi::Status::Success)
         {
             PrintWarningLine(sysTbl, u"Serial Write returned error: ", writeStat);
-        }
-        }
+        }*/
+
         PrintLine(sysTbl, u"*** EfiMain reached Print***");
-        CRT_Initialize();
         PrintLine(sysTbl, u"***CRT Initialized***");
         UTF<CHAR>();
         UTF<CHAR8>();
         UTF<CHAR16>();
 
-        Common::System::MemoryManagement::Allocator::SetEfiAllocator(sysTbl);
-        auto* alloc = Common::System::MemoryManagement::Allocator::GetInstance();
-
-        if (!alloc->IsInitalized())
-		{
-            ThrowException(sysTbl, imgHndl, u"Could Not Set EFI Allocator", Common::System::MemoryManagement::ToEfiStatus(alloc->LastStatus()));
-		}
         PrintLine(sysTbl, u"***Allocator Initialized***");
 
         UINT32 mm = sysTbl->ConOut->Mode->MaxMode;
@@ -111,14 +132,12 @@ namespace Bootloader
 
 
         RenderContext* render = RenderContext::Initialize(sysTbl, imgHndl);
-        MonitorContext* monitor = render->GetMonitorContext();
-
-        PrintInfoLine(sysTbl, u"Renderer Initalized");
-
         if (render == nullptr)
         {
-			ThrowException(sysTbl, imgHndl, u"Unable to initialize render context", Efi::Status::DeviceError);
+            ThrowException(sysTbl, imgHndl, u"Unable to initialize render context", Efi::Status::DeviceError);
         }
+        MonitorContext* monitor = render->GetMonitorContext();
+        PrintInfoLine(sysTbl, u"Renderer Initalized");
 
         /*
         * Select highest resolution
@@ -153,15 +172,28 @@ namespace Bootloader
         if (!monitor->SetMode(HighestResMode))
         {
 			ThrowException(sysTbl, imgHndl, u"Could Not Set Highest Resolution Mode", Efi::Status::DeviceError);
-        }
+        }/*
 
-		PrintInfoLine(sysTbl, u"Highest Resolution Mode Set");
-        WaitForAnyKey(sysTbl);
+        PrintInfoLine(sysTbl, u"Highest Resolution Mode Set");
+        PrintLine(sysTbl, u"Press any key to continue...");
+        WaitForAnyKey(sysTbl);*/
 		ClearConOut(sysTbl);
 
         sysTbl->ConOut->SetCursorPosition(sysTbl->ConOut, 0, 0);
 
         Common::Debugging::Debugger debug = Common::Debugging::Debugger(sysTbl);
+        if (debug.GetSerialStatus() == Status::Success)
+        {
+            debug.PrintInfoLine(u"Serial I/O protocol located");
+            if (debug.GetSerialStatus() != Status::Success)
+            {
+                PrintWarningLine(sysTbl, u"Serial I/O write failed", debug.GetSerialStatus());
+            }
+        }
+        else
+        {
+            debug.PrintWarningLine(u"Serial I/O protocol unavailable");
+        }
         Common::FileSystem::SetFileSystemDebugger(&debug);
         Common::FileSystem::ESP::SetESPDebugger(&debug);
 
@@ -237,6 +269,11 @@ namespace Bootloader
             //ThrowException(sysTbl, imgHndl, u"Invalid PE32 Section Header", Efi::Status::InvalidParameter);
         }
 
+        if (!krnlPE.IsDataBufferValid())
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Map or Relocate Kernel Image", Efi::Status::LoadError);
+        }
+
         UINTN imgBase;
         if (krnlPE.PE32hdr.Machine == MachineTypes::I386)
         {
@@ -303,70 +340,64 @@ namespace Bootloader
 
         
         
-		PrintLine(sysTbl, u"Press Enter to start Kernel...");
-        WaitForKey(sysTbl, u'\r');
+		/*PrintLine(sysTbl, u"Press Enter to start Kernel...");
+        WaitForKey(sysTbl, u'\r');*/
 
         // Diagnostic: dump first bytes at the computed entry point to help detect loader/mapping issues
+        //{
+        //    const void* entryPtrConst = krnlPE.GetEntryPoint();
+        //    void* entryPtr = const_cast<void*>(entryPtrConst);
+        //    UINT8* bytes = (UINT8*)entryPtr;
+        //    Bootloader::Print(sysTbl, u"Kernel Entry Point: ");
+        //    Bootloader::PrintLine(sysTbl, UTF<CHAR16>::ToHex((UINT64)(UINTN)entryPtr));
+
+        //    const UINTN DUMP_BYTES = 64;
+        //    UINTN zeroCount = 0;
+        //    for (UINTN off = 0; off < DUMP_BYTES; off += 8)
+        //    {
+        //        // print address
+        //        Print(sysTbl, UTF<CHAR16>::ToHex((UINT64)(UINTN)(bytes + off)));
+        //        Print(sysTbl, u": ");
+
+        //        UINT64 chunk = 0;
+        //        for (UINTN b = 0; b < 8; ++b)
+        //        {
+        //            UINTN idx = off + b;
+        //            UINT8 v = 0;
+        //            // avoid reading past a bogus pointer - try/catch not available; assume readable
+        //            v = bytes[idx];
+        //            chunk |= ((UINT64)v) << (b * 8);
+        //            if (v == 0) zeroCount++;
+        //        }
+
+        //        PrintLine(sysTbl, UTF<CHAR16>::ToHex(chunk));
+        //    }
+
+        //    if (zeroCount >= DUMP_BYTES)
+        //    {
+        //        // All zeros in the first region - likely mapped incorrectly
+        //        PrintErrorLine(sysTbl, u"Kernel entry region appears to be all zeros; loader may have mapped data incorrectly.", Efi::Status::LoadError);
+        //        PrintErrorLine(sysTbl, u"Aborting jump to kernel for safety.", Efi::Status::LoadError);
+        //        WaitForAnyKey(sysTbl);
+        //        Exit(sysTbl, imgHndl, Efi::Status::LoadError);
+        //    }
+        //}
+
+        Status serialOnlyStatus = debug.SetSerialOnly();
+        if (serialOnlyStatus != Status::Success)
         {
-            const void* entryPtrConst = krnlPE.GetEntryPoint();
-            void* entryPtr = const_cast<void*>(entryPtrConst);
-            UINT8* bytes = (UINT8*)entryPtr;
-            Bootloader::Print(sysTbl, u"Kernel Entry Point: ");
-            Bootloader::PrintLine(sysTbl, UTF<CHAR16>::ToHex((UINT64)(UINTN)entryPtr));
-
-            const UINTN DUMP_BYTES = 64;
-            UINTN zeroCount = 0;
-            for (UINTN off = 0; off < DUMP_BYTES; off += 8)
-            {
-                // print address
-                Print(sysTbl, UTF<CHAR16>::ToHex((UINT64)(UINTN)(bytes + off)));
-                Print(sysTbl, u": ");
-
-                UINT64 chunk = 0;
-                for (UINTN b = 0; b < 8; ++b)
-                {
-                    UINTN idx = off + b;
-                    UINT8 v = 0;
-                    // avoid reading past a bogus pointer - try/catch not available; assume readable
-                    v = bytes[idx];
-                    chunk |= ((UINT64)v) << (b * 8);
-                    if (v == 0) zeroCount++;
-                }
-
-                PrintLine(sysTbl, UTF<CHAR16>::ToHex(chunk));
-            }
-
-            if (zeroCount >= DUMP_BYTES)
-            {
-                // All zeros in the first region - likely mapped incorrectly
-                PrintErrorLine(sysTbl, u"Kernel entry region appears to be all zeros; loader may have mapped data incorrectly.", Efi::Status::LoadError);
-                PrintErrorLine(sysTbl, u"Aborting jump to kernel for safety.", Efi::Status::LoadError);
-                WaitForAnyKey(sysTbl);
-                Exit(sysTbl, imgHndl, Efi::Status::LoadError);
-            }
+            PrintWarningLine(sysTbl, u"Could not enable serial-only debugger output", serialOnlyStatus);
         }
 
         auto main = (KrnlMain)(krnlPE.GetEntryPoint());
-        Common::System::Environment::KernelError status = main(alloc,&debug,render, monitor,&efiFs,&sysFs,&libFs);
-
-        switch (status)
-        {
-        case Common::System::Environment::KernelError::Success:
-            break;
-        default:
-			Print(sysTbl, u"Kernel Error: ",ConsoleColor::_Error);
-			Print(sysTbl, UTF<CHAR16>::ToHex((UINT64)status), ConsoleColor::_Error);
-            Print(sysTbl, UTF<CHAR16>::NewLine, ConsoleColor::_Error);
-			PrintLine(sysTbl, u"Press Enter to continue...",ConsoleColor::_Error);
-            break;
-        }
+        Common::System::Environment::KernelError status = main(alloc, &debug, render, monitor, &efiFs, &sysFs, &libFs, sysTbl);
 
         render->Terminate(imgHndl, sysTbl);
 
         WaitForAnyKey(sysTbl);
         sysTbl->RuntimeServices->ResetSystem(ResetType::Shutdown, Status::Success, 0, nullptr);
 
-        _CRT_TERM();
+        CRT_Terminate();
 
 		return Efi::Status::NotStarted;
     }
