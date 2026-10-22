@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -141,7 +141,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <BufferSecurityCheck>false</BufferSecurityCheck>
@@ -153,12 +153,13 @@
       <SupportJustMyCode>false</SupportJustMyCode>
     </ClCompile>
     <Link>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
@@ -181,7 +182,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <BufferSecurityCheck>false</BufferSecurityCheck>
@@ -191,7 +192,8 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>
@@ -199,7 +201,7 @@
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <AllowIsolation>
@@ -217,7 +219,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <BufferSecurityCheck>false</BufferSecurityCheck>
@@ -229,12 +231,13 @@
       <SupportJustMyCode>false</SupportJustMyCode>
     </ClCompile>
     <Link>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
@@ -257,7 +260,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <BufferSecurityCheck>false</BufferSecurityCheck>
@@ -267,7 +270,8 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>
@@ -275,7 +279,7 @@
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <AllowIsolation>
@@ -288,7 +292,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <BasicRuntimeChecks />
@@ -303,9 +307,10 @@
     <Link>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
@@ -320,7 +325,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <ClCompile>
       <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibCommon\;$(SolutionDir)UEFI\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <BasicRuntimeChecks />
@@ -336,9 +341,10 @@
     <Link>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
-      <SubSystem>EFI Application</SubSystem>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <SubSystem>Native</SubSystem>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies />
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
@@ -354,15 +360,13 @@
     <ClCompile Include="Kernel.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\LibCommon\LibCommon.vcxproj">
-      <Project>{c23c7061-59fe-4df9-a5d5-113d3dc74b32}</Project>
-    </ProjectReference>
-    <ProjectReference Include="..\UEFI\UEFI.vcxproj">
-      <Project>{c2e4250f-7a7a-4567-8d76-5f42f610b204}</Project>
+    <ProjectReference Include="..\LibKernel\LibKernel.vcxproj">
+      <Project>{9A2A0109-2B01-4D73-9D1B-3C9D33D103A7}</Project>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Allocators.h" />
+    <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

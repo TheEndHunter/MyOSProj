@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <VisualStudioVersion>18.0</VisualStudioVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{9A2A0109-2B01-4D73-9D1B-3C9D33D103A7}</ProjectGuid>
+    <RootNamespace>LibKernel</RootNamespace>
+    <ProjectName>LibKernel</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\LIBS\</OutDir>
+    <IntDir>$(SolutionDir)binInt\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <TargetName>$(ProjectName)_$(Platform)</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <PreprocessorDefinitions>$(Configuration);$(Platform);$(ConfigurationType);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <BasicRuntimeChecks />
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <FloatingPointExceptions>false</FloatingPointExceptions>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">stdclatest</LanguageStandard_C>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">stdclatest</LanguageStandard_C>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">stdclatest</LanguageStandard_C>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">stdclatest</LanguageStandard_C>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">stdclatest</LanguageStandard_C>
+      <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|x64'">stdclatest</LanguageStandard_C>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="CRT\CRT_Stubs.h" />
+    <ClInclude Include="Debugging\Debugger.h" />
+    <ClInclude Include="FileSystem\DirectoryInfo.h" />
+    <ClInclude Include="FileSystem\ESP\ESP_FS_Context.h" />
+    <ClInclude Include="FileSystem\FileAttribute.h" />
+    <ClInclude Include="FileSystem\FileHandle.h" />
+    <ClInclude Include="FileSystem\FileInfo.h" />
+    <ClInclude Include="FileSystem\FileMode.h" />
+    <ClInclude Include="FileSystem\FileStatus.h" />
+    <ClInclude Include="FileSystem\VolumeHandle.h" />
+    <ClInclude Include="FileSystem\VolumeInfo.h" />
+    <ClInclude Include="FileTypes\ELF\ELF.h" />
+    <ClInclude Include="FileTypes\ELF\ELF32.h" />
+    <ClInclude Include="FileTypes\ELF\ELF64.h" />
+    <ClInclude Include="FileTypes\ELF\ELFCommon.h" />
+    <ClInclude Include="FileTypes\MSDOS\MSDos.h" />
+    <ClInclude Include="FileTypes\PCSF\PCSF1.h" />
+    <ClInclude Include="FileTypes\PCSF\PCSF2.h" />
+    <ClInclude Include="FileTypes\PE\PE32.h" />
+    <ClInclude Include="FileTypes\PE\PE32DataDirectory.h" />
+    <ClInclude Include="FileTypes\PE\PE32DLLCharacteristics.h" />
+    <ClInclude Include="FileTypes\PE\PE32Header.h" />
+    <ClInclude Include="FileTypes\PE\PE32OptionHeader.h" />
+    <ClInclude Include="FileTypes\PE\PE32OptionHeader32.h" />
+    <ClInclude Include="FileTypes\PE\PE32OptionHeader64.h" />
+    <ClInclude Include="FileTypes\PE\PE32SectionHeader.h" />
+    <ClInclude Include="Graphics\Colour.h" />
+    <ClInclude Include="Graphics\Font\FontManager.h" />
+    <ClInclude Include="Graphics\MonitorContext.h" />
+    <ClInclude Include="Graphics\MonitorMode.h" />
+    <ClInclude Include="Graphics\Pixel.h" />
+    <ClInclude Include="Graphics\PixelBitMask.h" />
+    <ClInclude Include="Graphics\PixelFormat.h" />
+    <ClInclude Include="Graphics\RenderContext.h" />
+    <ClInclude Include="Numerics\Math.h" />
+    <ClInclude Include="Numerics\NumberBase.h" />
+    <ClInclude Include="Numerics\Vectors.h" />
+    <ClInclude Include="System\Array.h" />
+    <ClInclude Include="System\BitMathCompat.h" />
+    <ClInclude Include="System\Boot\BootInformation.h" />
+    <ClInclude Include="System\Console.h" />
+    <ClInclude Include="System\Environment\IsChar.h" />
+    <ClInclude Include="System\Environment\KernelErrors.h" />
+    <ClInclude Include="System\Environment\String.h" />
+    <ClInclude Include="System\Environment\StringComparisonMode.h" />
+    <ClInclude Include="System\Environment\StringCulture.h" />
+    <ClInclude Include="System\Environment\Unicode.h" />
+    <ClInclude Include="System\Environment\Unicode\GenerateCaseFolding.generated.h" />
+    <ClInclude Include="System\Environment\Unicode\UnicodeCaseFolding.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFCHAR.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFCHAR16.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFCHAR32.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFCHAR8.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFHelpers.h" />
+    <ClInclude Include="System\Environment\Unicode\UTFTemplate.h" />
+    <ClInclude Include="System\Graphics\KernelGraphics.h" />
+    <ClInclude Include="System\IO\BlockDevice.h" />
+    <ClInclude Include="System\IO\Drivers\AtaPio.h" />
+    <ClInclude Include="System\IO\FileSystems\FAT.h" />
+    <ClInclude Include="System\IO\Partitions\GPT.h" />
+    <ClInclude Include="System\IO\Partitions\MBR.h" />
+    <ClInclude Include="System\MemoryManagement\Allocator.h" />
+    <ClInclude Include="System\MemoryManagement\AllocatorStatus.h" />
+    <ClInclude Include="System\MemoryManagement\GDT\GDT.h" />
+    <ClInclude Include="System\MemoryManagement\GDT\X64\GDTX64.h" />
+    <ClInclude Include="System\MemoryManagement\GDT\X86\GDTX86.h" />
+    <ClInclude Include="System\MemoryManagement\KernelAllocator.h" />
+    <ClInclude Include="System\MemoryManagement\MemFuncs.h" />
+    <ClInclude Include="System\Memory\PageAllocator.h" />
+    <ClInclude Include="System\Optional.h" />
+    <ClInclude Include="TypeDefs.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Debugging\Debugger.cpp" />
+    <ClCompile Include="CRT\CRT_Stubs.cpp" />
+    <ClCompile Include="FileSystem\DirectoryInfo.cpp" />
+    <ClCompile Include="FileSystem\ESP\ESP_FS_Context.cpp" />
+    <ClCompile Include="FileSystem\FileInfo.cpp" />
+    <ClCompile Include="FileSystem\VolumeHandle.cpp" />
+    <ClCompile Include="FileSystem\VolumeInfo.cpp" />
+    <ClCompile Include="FileTypes\ELF\ELF.cpp" />
+    <ClCompile Include="FileTypes\ELF\ELF32.cpp" />
+    <ClCompile Include="FileTypes\ELF\ELF64.cpp" />
+    <ClCompile Include="FileTypes\MSDOS\MSDos.cpp" />
+    <ClCompile Include="FileTypes\PCSF\PCSF1.cpp" />
+    <ClCompile Include="FileTypes\PCSF\PCSF2.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32DataDirectory.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32Header.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32OptionHeader.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32OptionHeader32.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32OptionHeader64.cpp" />
+    <ClCompile Include="FileTypes\PE\PE32SectionHeader.cpp" />
+    <ClCompile Include="Graphics\Font\FontManager.cpp" />
+    <ClCompile Include="Graphics\MonitorContext.cpp" />
+    <ClCompile Include="Graphics\MonitorMode.cpp" />
+    <ClCompile Include="Graphics\Pixel.cpp" />
+    <ClCompile Include="Graphics\PixelBitMask.cpp" />
+    <ClCompile Include="Graphics\RenderContext.cpp" />
+    <ClCompile Include="Kernel.cpp" />
+    <ClCompile Include="Numerics\Vectors.cpp" />
+    <ClCompile Include="System\Console.cpp" />
+    <ClCompile Include="System\Environment\String.cpp" />
+    <ClCompile Include="System\Environment\Unicode\UTFCHAR.cpp" />
+    <ClCompile Include="System\Environment\Unicode\UTFCHAR16.cpp" />
+    <ClCompile Include="System\Environment\Unicode\UTFCHAR32.cpp" />
+    <ClCompile Include="System\IO\Drivers\AtaPio.cpp" />
+    <ClCompile Include="System\MemoryManagement\GDT\GDT.cpp" />
+    <ClCompile Include="FileSystem\FileHandle.cpp" />
+    <ClCompile Include="System\IO\FileSystems\FAT.cpp" />
+    <ClCompile Include="System\MemoryManagement\Allocator.cpp" />
+    <ClCompile Include="System\MemoryManagement\KernelAllocator.cpp" />
+    <ClCompile Include="System\MemoryManagement\MemFuncs.cpp" />
+    <ClCompile Include="System\Environment\Unicode.cpp" />
+    <ClCompile Include="System\Graphics\KernelGraphics.cpp" />
+    <ClCompile Include="System\Memory\PageAllocator.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="CRT\StackProbeARM64.asm" />
+    <None Include="CRT\StackProbeRISCV.asm" />
+    <None Include="CRT\StackProbeX64.asm" />
+    <None Include="CRT\StackProbeX86.asm" />
+    <None Include="System\MemoryManagement\GDT\X64\GDTLoadX64.asm" />
+    <None Include="System\MemoryManagement\GDT\X86\GDTLoadX86.asm" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

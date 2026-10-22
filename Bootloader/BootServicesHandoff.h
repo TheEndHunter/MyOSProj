@@ -1,88 +1,93 @@
 #pragma once
 
-#include <BootInformation.h>
+#include <System/Boot/BootInformation.h>
+#include <MemoryType.h>
+#include <Protocols/Configuration/ConfigurationTable.h>
 #include <SystemTable.h>
 
 namespace Bootloader::Handoff
 {
-	// On success, Boot Services have ended. The returned record and memory map are
-	// allocated as LoaderData and remain owned by the kernel handoff. Do not call
-	// from the current boot path until the kernel no longer depends on Boot Services.
+	namespace
+	{
+		BOOLEAN IsGuidEqual(const Efi::Guid& left, const Efi::Guid& right)
+		{
+			if (left.Data1 != right.Data1 || left.Data2 != right.Data2 || left.Data3 != right.Data3)
+				return FALSE;
+			for (UINTN index = 0; index < 8; ++index)
+			{
+				if (left.Data4[index] != right.Data4[index]) return FALSE;
+			}
+			return TRUE;
+		}
+
+		UINT64 FindAcpiRootPointer(const Efi::SystemTable* systemTable)
+		{
+			if (systemTable == nullptr || systemTable->ConfigurationTable == nullptr)
+				return 0;
+
+			for (UINTN index = 0; index < systemTable->NumberOfTableEntries; ++index)
+			{
+				const Efi::ConfigurationTable& entry = systemTable->ConfigurationTable[index];
+				if (IsGuidEqual(entry.VendorGuid, Efi::AcpiTableGuid))
+					return reinterpret_cast<UINT64>(entry.VendorTable);
+			}
+			for (UINTN index = 0; index < systemTable->NumberOfTableEntries; ++index)
+			{
+				const Efi::ConfigurationTable& entry = systemTable->ConfigurationTable[index];
+				if (IsGuidEqual(entry.VendorGuid, Efi::ACPI_TABLE_GUID))
+					return reinterpret_cast<UINT64>(entry.VendorTable);
+			}
+			return 0;
+		}
+	}
+
+	inline UINT64 GetAcpiRootPointer(const Efi::SystemTable* systemTable)
+	{
+		return FindAcpiRootPointer(systemTable);
+	}
+
+	// Produces a firmware-independent record. Call only when the kernel is ready to
+	// stop using Boot Services; this helper itself does not invoke the kernel.
 	inline Efi::Status ExitBootServices(
 		Efi::Handle imageHandle,
 		Efi::SystemTable* systemTable,
-		const Efi::BootInformation& handoffDetails,
-		Efi::BootInformation** bootInformation)
+		const Common::System::Boot::BootInformation& handoffDetails,
+		Common::System::Boot::BootInformation** bootInformation)
 	{
 		constexpr UINTN memoryMapSlackDescriptors = 8;
 		constexpr UINTN maximumExitAttempts = 16;
 
 		if (bootInformation == nullptr)
-		{
 			return Efi::Status::InvalidParameter;
-		}
 		*bootInformation = nullptr;
 
 		if (systemTable == nullptr || systemTable->BootServices == nullptr || imageHandle == nullptr)
-		{
 			return Efi::Status::InvalidParameter;
-		}
 
 		Efi::Services::BootServices* services = systemTable->BootServices;
-		if (services->GetMemoryMap == nullptr || services->ExitBootServices == nullptr ||
-			services->AllocatePool == nullptr || services->FreePool == nullptr)
-		{
+		if (services->GetMemoryMap == nullptr || services->ExitBootServices == nullptr || services->AllocatePool == nullptr || services->FreePool == nullptr)
 			return Efi::Status::Unsupported;
-		}
-
 		if (systemTable->NumberOfTableEntries != 0 && systemTable->ConfigurationTable == nullptr)
-		{
 			return Efi::Status::InvalidParameter;
-		}
-		if (systemTable->NumberOfTableEntries > static_cast<UINTN>(-1) / sizeof(Efi::ConfigurationTable))
-		{
-			return Efi::Status::BadBufferSize;
-		}
 
 		VOID_PTR informationBuffer = nullptr;
-		Efi::Status status = services->AllocatePool(Efi::MemoryType::LoaderData, sizeof(Efi::BootInformation), &informationBuffer);
-		if (status != Efi::Status::Success)
-		{
-			return status;
-		}
-		if (informationBuffer == nullptr)
-		{
-			return Efi::Status::OutOfResources;
-		}
+		Efi::Status status = services->AllocatePool(Efi::MemoryType::LoaderData, sizeof(Common::System::Boot::BootInformation), &informationBuffer);
+		if (status != Efi::Status::Success || informationBuffer == nullptr)
+			return status == Efi::Status::Success ? Efi::Status::OutOfResources : status;
 
-		Efi::BootInformation* info = static_cast<Efi::BootInformation*>(informationBuffer);
-		*info = {};
-		info->Version = Efi::BootInformationVersion;
-		info->Size = sizeof(Efi::BootInformation);
-		info->Framebuffer = handoffDetails.Framebuffer;
-		info->KernelImageBase = handoffDetails.KernelImageBase;
-		info->KernelImageSize = handoffDetails.KernelImageSize;
-		info->KernelEntryPoint = handoffDetails.KernelEntryPoint;
-		info->RuntimeServices = systemTable->RuntimeServices;
-		info->ConfigurationTableCount = systemTable->NumberOfTableEntries;
-
-		if (info->ConfigurationTableCount != 0)
+		VOID_PTR mapBuffer = nullptr;
+		const auto releaseAllocations = [&]
 		{
-			const UINTN tableBytes = info->ConfigurationTableCount * sizeof(Efi::ConfigurationTable);
-			VOID_PTR tableBuffer = nullptr;
-			status = services->AllocatePool(Efi::MemoryType::LoaderData, tableBytes, &tableBuffer);
-			if (status != Efi::Status::Success || tableBuffer == nullptr)
-			{
-				services->FreePool(informationBuffer);
-				return status == Efi::Status::Success ? Efi::Status::OutOfResources : status;
-			}
+			if (mapBuffer != nullptr) services->FreePool(mapBuffer);
+			services->FreePool(informationBuffer);
+		};
 
-			info->ConfigurationTables = static_cast<Efi::ConfigurationTable*>(tableBuffer);
-			for (UINTN index = 0; index < info->ConfigurationTableCount; ++index)
-			{
-				info->ConfigurationTables[index] = systemTable->ConfigurationTable[index];
-			}
-		}
+		auto* info = static_cast<Common::System::Boot::BootInformation*>(informationBuffer);
+		*info = handoffDetails;
+		info->Version = Common::System::Boot::BootInformationVersion;
+		info->Size = sizeof(Common::System::Boot::BootInformation);
+		if (info->AcpiRootPointer == 0)
+			info->AcpiRootPointer = FindAcpiRootPointer(systemTable);
 
 		UINTN requiredSize = 0;
 		UINTN mapKey = 0;
@@ -91,54 +96,30 @@ namespace Bootloader::Handoff
 		status = services->GetMemoryMap(&requiredSize, nullptr, &mapKey, &descriptorSize, &descriptorVersion);
 		if (status != Efi::Status::BufferTooSmall || descriptorSize < sizeof(Efi::MemoryDescriptor))
 		{
-			if (info->ConfigurationTables != nullptr)
-			{
-				services->FreePool(info->ConfigurationTables);
-			}
-			services->FreePool(informationBuffer);
-			if (status == Efi::Status::Success)
-			{
-				return Efi::Status::CompromisedData;
-			}
-			return status == Efi::Status::BufferTooSmall ? Efi::Status::IncompatibleVersion : status;
+			releaseAllocations();
+			return status == Efi::Status::Success ? Efi::Status::CompromisedData : status;
 		}
-
 		if (descriptorSize > static_cast<UINTN>(-1) / memoryMapSlackDescriptors)
 		{
-			if (info->ConfigurationTables != nullptr)
-			{
-				services->FreePool(info->ConfigurationTables);
-			}
-			services->FreePool(informationBuffer);
+			releaseAllocations();
 			return Efi::Status::BadBufferSize;
 		}
+
 		const UINTN slack = descriptorSize * memoryMapSlackDescriptors;
 		if (requiredSize > static_cast<UINTN>(-1) - slack)
 		{
-			if (info->ConfigurationTables != nullptr)
-			{
-				services->FreePool(info->ConfigurationTables);
-			}
-			services->FreePool(informationBuffer);
+			releaseAllocations();
 			return Efi::Status::BadBufferSize;
 		}
-
-		UINTN mapCapacity = requiredSize + slack;
-		VOID_PTR mapBuffer = nullptr;
+		const UINTN mapCapacity = requiredSize + slack;
 		status = services->AllocatePool(Efi::MemoryType::LoaderData, mapCapacity, &mapBuffer);
 		if (status != Efi::Status::Success || mapBuffer == nullptr)
 		{
-			if (info->ConfigurationTables != nullptr)
-			{
-				services->FreePool(info->ConfigurationTables);
-			}
-			services->FreePool(informationBuffer);
+			releaseAllocations();
 			return status == Efi::Status::Success ? Efi::Status::OutOfResources : status;
 		}
 
-		BOOLEAN exitAttempted = FALSE;
-		UINTN exitAttempts = 0;
-		while (exitAttempts < maximumExitAttempts)
+		for (UINTN attempt = 0; attempt < maximumExitAttempts; ++attempt)
 		{
 			UINTN mapSize = mapCapacity;
 			status = services->GetMemoryMap(
@@ -147,100 +128,50 @@ namespace Bootloader::Handoff
 				&mapKey,
 				&descriptorSize,
 				&descriptorVersion);
-
-			if (status == Efi::Status::BufferTooSmall)
-			{
-				if (exitAttempted)
-				{
-					return status;
-				}
-				if (descriptorSize < sizeof(Efi::MemoryDescriptor) ||
-					descriptorSize > static_cast<UINTN>(-1) / memoryMapSlackDescriptors)
-				{
-					services->FreePool(mapBuffer);
-					if (info->ConfigurationTables != nullptr)
-					{
-						services->FreePool(info->ConfigurationTables);
-					}
-					services->FreePool(informationBuffer);
-					return Efi::Status::CompromisedData;
-				}
-
-				const UINTN largerSlack = descriptorSize * memoryMapSlackDescriptors;
-				if (mapSize > static_cast<UINTN>(-1) - largerSlack)
-				{
-					services->FreePool(mapBuffer);
-					if (info->ConfigurationTables != nullptr)
-					{
-						services->FreePool(info->ConfigurationTables);
-					}
-					services->FreePool(informationBuffer);
-					return Efi::Status::BadBufferSize;
-				}
-
-				services->FreePool(mapBuffer);
-				mapBuffer = nullptr;
-				mapCapacity = mapSize + largerSlack;
-				status = services->AllocatePool(Efi::MemoryType::LoaderData, mapCapacity, &mapBuffer);
-				if (status != Efi::Status::Success || mapBuffer == nullptr)
-				{
-					if (info->ConfigurationTables != nullptr)
-					{
-						services->FreePool(info->ConfigurationTables);
-					}
-					services->FreePool(informationBuffer);
-					return status == Efi::Status::Success ? Efi::Status::OutOfResources : status;
-				}
-				continue;
-			}
-
 			if (status != Efi::Status::Success)
 			{
-				if (!exitAttempted)
-				{
-					services->FreePool(mapBuffer);
-					if (info->ConfigurationTables != nullptr)
-					{
-						services->FreePool(info->ConfigurationTables);
-					}
-					services->FreePool(informationBuffer);
-				}
+				releaseAllocations();
 				return status;
 			}
 			if (descriptorSize < sizeof(Efi::MemoryDescriptor) || mapSize > mapCapacity || mapSize % descriptorSize != 0)
 			{
-				if (!exitAttempted)
-				{
-					services->FreePool(mapBuffer);
-					if (info->ConfigurationTables != nullptr)
-					{
-					services->FreePool(info->ConfigurationTables);
-					}
-					services->FreePool(informationBuffer);
-				}
+				releaseAllocations();
 				return Efi::Status::CompromisedData;
 			}
 
-			info->MemoryMap = static_cast<Efi::MemoryDescriptor*>(mapBuffer);
-			info->MemoryMapSize = mapSize;
-			info->MemoryDescriptorSize = descriptorSize;
-			info->MemoryDescriptorVersion = descriptorVersion;
-			info->MemoryMapKey = mapKey;
+			const UINTN regionCount = mapSize / descriptorSize;
+			const UINT8* descriptorBytes = static_cast<const UINT8*>(mapBuffer);
+			auto* regions = static_cast<Common::System::Boot::MemoryRegion*>(mapBuffer);
+			for (UINTN index = 0; index < regionCount; ++index)
+			{
+				const auto* descriptor = reinterpret_cast<const Efi::MemoryDescriptor*>(descriptorBytes + index * descriptorSize);
+				const UINT64 baseAddress = reinterpret_cast<UINTN>(descriptor->PhysicalStart);
+				const UINT64 pageCount = descriptor->NumberOfPages;
+				const BOOLEAN isUsable = descriptor->Type == static_cast<UINT32>(Efi::MemoryType::ConventionalMemory)
+					&& (static_cast<UINT64>(descriptor->Attribute) & static_cast<UINT64>(Efi::MemoryAttributes::Runtime)) == 0;
+				regions[index] = {
+					baseAddress,
+					pageCount,
+					isUsable ? Common::System::Boot::MemoryRegionType::Usable : Common::System::Boot::MemoryRegionType::Reserved
+				};
+			}
 
-			exitAttempted = TRUE;
-			++exitAttempts;
+			info->MemoryMap = regions;
+			info->MemoryRegionCount = regionCount;
 			status = services->ExitBootServices(imageHandle, mapKey);
 			if (status == Efi::Status::Success)
 			{
 				*bootInformation = info;
-				return Efi::Status::Success;
+				return status;
 			}
 			if (status != Efi::Status::InvalidParameter)
 			{
+				releaseAllocations();
 				return status;
 			}
 		}
 
+		releaseAllocations();
 		return Efi::Status::NotReady;
 	}
 }

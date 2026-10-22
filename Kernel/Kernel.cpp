@@ -1,137 +1,110 @@
-// Kernel.cpp : This file contains the 'EfiMain' function. Program execution begins and ends there.
+// Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
 //
 #include "TypeDefs.h"
+#include <System/Boot/BootInformation.h>
 #include <Graphics/RenderContext.h>
-#include <Graphics/MonitorContext.h>
-#include <FileSystem/ESP/ESP_FS_Context.h>
 #include <System/Console.h>
-#include <Graphics/Font/FontManager.h>
 #include <System/MemoryManagement/Allocator.h>
-#include <System/MemoryManagement/KernelAllocator.h>
-#include <CRT/CRT_Stubs.h>
-
-#include <System/Environment/KernelErrors.h>
-
+#include <System/IO/Drivers/AtaPio.h>
+#include <System/IO/FileSystems/FAT.h>
 
 namespace kernel
 {
-	using namespace Common::Graphics;
-
-	const CHAR16* fontFile = u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf";
-
-	Common::System::Environment::KernelError CDECL KrnlMain(Common::System::MemoryManagement::Allocator* efiAlloc, Common::Debugging::Debugger* debugger, RenderContext* rendererCtx, MonitorContext* monitorCtx, Common::FileSystem::ESP::ESP_FS_Context* efiSysPart, Common::FileSystem::ESP::ESP_FS_Context* sysPart, Common::FileSystem::ESP::ESP_FS_Context* libPart, Efi::SystemTable* systemTable)
+	void CDECL KrnlMain(const Common::System::Boot::BootInformation* bootInformation)
 	{
-		debugger->PrintInfoLine(u"Kernel entry reached");
-		if (CRT_Initialize() != 0)
+		if (bootInformation == nullptr ||
+			bootInformation->Version != Common::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Common::System::Boot::BootInformation))
+			return;
+
+		if (Common::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation) != Common::System::MemoryManagement::AllocatorStatus::Success)
+			return;
+
+		Common::Graphics::RenderContext* renderContext = Common::Graphics::RenderContext::Initialize(bootInformation);
+
+		if (renderContext == nullptr || !renderContext->IsInitialized())
+			return;
+		renderContext->ClearScreen(Common::Graphics::Colour(16, 32, 48));
+		renderContext->DrawFilledRectangle(200, 200, 200, 200, 10,
+			Common::Graphics::Colours::White, Common::Graphics::Colours::Red);
+		renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Common::Graphics::Colours::Magenta);
+
+
+
+		Common::System::Console console;
+		if (console.Initialize(renderContext, Common::System::ConsoleColour::Blue, Common::System::ConsoleColour::White) != Common::System::Console::Status::Success)
+			return;
+
+		constexpr CHAR8 startupMessage[] = u8"RenderContext, Common PSF1 font, and UTF-8 console ready.\r\n";
+		console.WriteUtf8(startupMessage, sizeof(startupMessage) - 1);
+		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
+		console.WriteUtf8(utf8Message, sizeof(utf8Message) - 1);
+		constexpr CHAR16 utf16Message[] = u"UTF-16 text: caf\u00E9 and \U0001F642\r\n";
+		console.WriteUtf16(utf16Message, (sizeof(utf16Message) / sizeof(CHAR16)) - 1);
+		constexpr UINT32 utf32Message[] = { 'U', 'T', 'F', '-', '3', '2', ':', ' ', 0x03C0, ' ', 0x1F642 };
+		console.WriteUtf32(utf32Message, sizeof(utf32Message) / sizeof(UINT32));
+
+		Kernel::IO::Drivers::AtaPioController::Initialize();
+		if (Kernel::IO::Drivers::AtaPioController::GetDeviceCount() == 0)
 		{
-			return Common::System::Environment::KernelError::CrtInitializationFailed;
-		}
-		debugger->PrintInfoLine(u"CRT initialized");
-
-		debugger->PrintInfoLine(u"Attaching bootloader allocator");
-		if (Common::System::MemoryManagement::Allocator::SetWithExistingAllocator(efiAlloc) != Common::System::MemoryManagement::AllocatorStatus::Success)
-		{
-			debugger->PrintCriticalLine(u"Unable to use existing Allocator");
-			return Common::System::Environment::KernelError::AllocatorNotSet;
-		}
-
-		auto alloc = Common::System::MemoryManagement::Allocator::GetInstance();
-
-		if (alloc != efiAlloc)
-		{
-			debugger->PrintCriticalLine(u"allocator does not match!");
-			return Common::System::Environment::KernelError::AllocatorNotMatched;
-		}
-
-		if (!alloc->IsInitalized())
-		{
-			debugger->PrintCriticalLine(u"Allocator is not initalized!");
-			return Common::System::Environment::KernelError::AllocatorNotInitialized;
-		}
-		debugger->PrintInfoLine(u"Kernel allocator ready");
-		new int(0); // Force the allocator to be initalized
-
-		Common::FileSystem::SetFileSystemDebugger(debugger);
-		Common::FileSystem::ESP::SetESPDebugger(debugger);
-		Common::Graphics::Font::SetFontDebugLogger(debugger);
-		Common::Graphics::Font::PCSF::PCSF1::LoadDebugger(debugger);
-		debugger->PrintInfoLine(u"Allocator Set");
-
-		debugger->PrintInfoLine(u"Opening LIBS volume");
-		if (!libPart->OpenVolume())
-		{
-			return Common::System::Environment::KernelError::VolumeOpenFailed;
-		}
-		debugger->PrintInfoLine(u"LIBS volume opened");
-
-		rendererCtx->ClearScreen(Colours::Bisque);
-		debugger->PrintInfoLine(u"Framebuffer cleared");
-		rendererCtx->DrawRectangle(200, 200, 200, 200, Colours::Red);
-		rendererCtx->DrawRectangle(210, 210, 180, 180, Colours::Green);
-		rendererCtx->DrawRectangle(220, 220, 160, 160, Colours::Blue);
-		rendererCtx->DrawRectangle(230, 230, 140, 140, Colours::White);
-		debugger->PrintInfoLine(u"Test rectangles drawn");
-
-		BOOLEAN b = Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(u"ss");
-		debugger->PrintDebug(u"ss is NullEmptyOrWhiteSpace: ");
-		debugger->PrintDebugLine(Common::System::Environment::UTF<CHAR16>::ToString(b));
-
-		BOOLEAN b1 = Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(u"  \\");
-		debugger->PrintDebug(u"'  \\' is NullEmptyOrWhiteSpace: ");
-		debugger->PrintDebugLine(Common::System::Environment::UTF<CHAR16>::ToString(b1));
-
-
-
-		if (!libPart->FileExists(fontFile))
-		{
-			debugger->PrintCritical(u"Font file does not exist");
-			debugger->PrintCriticalLine(fontFile);
-			debugger->WaitForKey();
-			return Common::System::Environment::KernelError::FontInvalid;
-		}
-		debugger->PrintInfoLine(u"Font file found");
-		
-		Common::Graphics::Font::PCSF::PCSF1* font1 = Common::Graphics::Font::FontManager::LoadPSF1Font(libPart, fontFile);
-
-		if (font1 == nullptr)
-		{
-			debugger->PrintCritical(u"Font unable to load: ");
-			debugger->PrintCriticalLine(Common::System::Environment::UTF<CHAR16>::ToString(libPart->LastStatus));
-			debugger->WaitForKey();
-			return Common::System::Environment::KernelError::FontPtrNull;
-		}
-		debugger->PrintInfoLine(u"Font loaded");
-
-		if (!font1->IsValid())
-		{
-			return Common::System::Environment::KernelError::FontInvalid;
+			constexpr CHAR8 noDiskMessage[] = "\r\nNo ATA PIO block devices found.\r\n";
+			console.WriteUtf8(noDiskMessage, sizeof(noDiskMessage) - 1);
+			return;
 		}
 
-		Common::System::Console console = Common::System::Console(rendererCtx, Common::System::ConsoleColour::LightCyan, Common::System::ConsoleColour::Black, font1, systemTable);
-		debugger->PrintInfoLine(u"Rendering Hello, World! on the framebuffer");
-		console.ClearScreen();
-
-		console.WriteLine(u"Hello, World!");
-
-		Efi::InputKey key;
-		
-		while(key != Efi::KEYS::Escape)
+		Kernel::IO::BlockDevice* bootDisk = Kernel::IO::Drivers::AtaPioController::GetDevice(0);
+		UINT8 sectorZero[512];
+		const Kernel::IO::BlockIoStatus readStatus = bootDisk->ReadBlocks(0, 1, sectorZero);
+		if (readStatus == Kernel::IO::BlockIoStatus::Success)
 		{
-			const Efi::Status inputStatus = console.ReadKeyStroke(key);
-
-			if (inputStatus != Efi::Status::Success)
+			constexpr CHAR8 diskReadyMessage[] = "\r\nATA PIO block read succeeded; sector 0 signature: ";
+			console.WriteUtf8(diskReadyMessage, sizeof(diskReadyMessage) - 1);
+			if (sectorZero[510] == 0x55 && sectorZero[511] == 0xAA)
 			{
-				debugger->PrintCriticalLine(u"Console key input failed");
-				debugger->PrintCriticalLine(Common::System::Environment::UTF<CHAR16>::ToString(inputStatus));
-				return Common::System::Environment::KernelError::InputReadFailed;
+				constexpr CHAR8 validSignatureMessage[] = "0xAA55\r\n";
+				console.WriteUtf8(validSignatureMessage, sizeof(validSignatureMessage) - 1);
 			}
-			console.Write(u"Key pressed: ");
-			console.Write(key.UnicodeChar);
-			console.Write(u" Key (scancode): ");
-			console.WriteLine(Common::System::Environment::UTF<CHAR16>::ToHex(key.ScanCode));
-		}
+			else
+			{
+				constexpr CHAR8 invalidSignatureMessage[] = "not an MBR/VBR signature\r\n";
+				console.WriteUtf8(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
+			}
 
-		return Common::System::Environment::KernelError::Success;
+			for (UINTN deviceIndex = 0; deviceIndex < Kernel::IO::Drivers::AtaPioController::GetDeviceCount(); ++deviceIndex)
+			{
+				Kernel::IO::BlockDevice* device = Kernel::IO::Drivers::AtaPioController::GetDevice(deviceIndex);
+				if (device == nullptr)
+					continue;
+				Common::System::IO::FileSystems::FAT::FATVolume volume;
+				if (Common::System::IO::FileSystems::FAT::FATVolume::MountFirstRecognizedVolume(*device, &volume) != Kernel::IO::BlockIoStatus::Success)
+					continue;
+
+				constexpr CHAR8 mountMessage[] = "Mounted read-only filesystem: ";
+				console.WriteUtf8(mountMessage, sizeof(mountMessage) - 1);
+				const auto fileSystemType = volume.GetType();
+				if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::FAT16)
+				{
+					constexpr CHAR8 typeMessage[] = "FAT16\r\n";
+					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
+				}
+				else if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::FAT32)
+				{
+					constexpr CHAR8 typeMessage[] = "FAT32\r\n";
+					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
+				}
+				else if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::ExFAT)
+				{
+					constexpr CHAR8 typeMessage[] = "exFAT\r\n";
+					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
+				}
+			}
+		}
+		else
+		{
+			constexpr CHAR8 diskReadFailedMessage[] = "\r\nATA PIO block read failed.\r\n";
+			console.WriteUtf8(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+		}
+		
 	}
 }
 

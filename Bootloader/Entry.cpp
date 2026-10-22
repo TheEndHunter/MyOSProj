@@ -23,7 +23,7 @@ namespace Bootloader
     using namespace Common::FileTypes::PE;
     using namespace Efi;
 
-    typedef Common::System::Environment::KernelError(CDECL*KrnlMain)(Common::System::MemoryManagement::Allocator* efiAlloc, Common::Debugging::Debugger* debugger, RenderContext* rendererCtx, MonitorContext* monitorCtx, Common::FileSystem::ESP::ESP_FS_Context* efiSysPart, Common::FileSystem::ESP::ESP_FS_Context* sysPart, Common::FileSystem::ESP::ESP_FS_Context* libPart, SystemTable* systemTable);
+    typedef void(CDECL*KrnlMain)(const Common::System::Boot::BootInformation* bootInformation);
     
 
     extern "C" Status EFIAPI EfiMain(Handle imgHndl, SystemTable* sysTbl)
@@ -389,17 +389,80 @@ namespace Bootloader
             PrintWarningLine(sysTbl, u"Could not enable serial-only debugger output", serialOnlyStatus);
         }
 
+        if (!libFs.OpenVolume())
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Open LIBS Volume", libFs.LastStatus);
+            return libFs.LastStatus;
+        }
+
+        Common::FileSystem::FileInfo fontInfo = libFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
+        if (fontInfo == Common::FileSystem::Empty_FileInfo || fontInfo.FileSize == 0 ||
+            fontInfo.FileSize > static_cast<UINT64>(static_cast<UINTN>(-1)))
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", libFs.LastStatus);
+            return libFs.LastStatus;
+        }
+
+        const UINTN fontSize = static_cast<UINTN>(fontInfo.FileSize);
+        VOID_PTR fontData = alloc->Allocate(fontSize);
+        if (fontData == nullptr)
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Allocate Kernel Font Buffer", Status::OutOfResources);
+            return Status::OutOfResources;
+        }
+
+        Common::FileSystem::FileHandle fontHandle = libFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Common::FileSystem::FileMode::Read, Common::FileSystem::FileAttribute::ReadOnly);
+        if (libFs.LastStatus != Status::Success || !fontHandle.IsValid())
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", libFs.LastStatus);
+            return libFs.LastStatus;
+        }
+
+        UINTN fontBytesRead = fontSize;
+        Status fontReadStatus = fontHandle.Read(&fontBytesRead, fontData);
+        fontHandle.Close();
+        if (fontReadStatus != Status::Success || fontBytesRead != fontSize)
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Read Kernel Font", fontReadStatus);
+            return fontReadStatus;
+        }
+
+        Common::System::Boot::BootInformation bootInformation{};
+        bootInformation.Version = Common::System::Boot::BootInformationVersion;
+        bootInformation.Size = sizeof(bootInformation);
+        bootInformation.AcpiRootPointer = Handoff::GetAcpiRootPointer(sysTbl);
+        bootInformation.FontData = static_cast<const UINT8*>(fontData);
+        bootInformation.FontSize = fontSize;
+        bootInformation.Framebuffer.BaseAddress = reinterpret_cast<UINT64>(monitor->GetFrameBuffer());
+        bootInformation.Framebuffer.Size = monitor->GetFrameBufferSize();
+        bootInformation.Framebuffer.Width = monitor->GetHorizontalResolution();
+        bootInformation.Framebuffer.Height = monitor->GetVerticalResolution();
+        bootInformation.Framebuffer.PixelsPerScanLine = monitor->GetPixelsPerScanLine();
+        bootInformation.Framebuffer.PixelFormat = static_cast<UINT32>(monitor->GetPixelFormat());
+        const Common::Graphics::PixelBitMask pixelBitMask = monitor->GetPixelBitMask();
+        bootInformation.Framebuffer.RedMask = pixelBitMask.RedMask;
+        bootInformation.Framebuffer.GreenMask = pixelBitMask.GreenMask;
+        bootInformation.Framebuffer.BlueMask = pixelBitMask.BlueMask;
+        bootInformation.Framebuffer.ReservedMask = pixelBitMask.AlphaMask;
+        bootInformation.KernelImageBase = reinterpret_cast<UINT64>(krnlPE.DataBuffer);
+        bootInformation.KernelImageSize = krnlPE.SizeOfDataBuffer;
+        bootInformation.KernelEntryPoint = reinterpret_cast<UINT64>(krnlPE.GetEntryPoint());
+
+        Common::System::Boot::BootInformation* handoffInformation = nullptr;
+        Status handoffStatus = Handoff::ExitBootServices(imgHndl, sysTbl, bootInformation, &handoffInformation);
+        if (handoffStatus != Status::Success || handoffInformation == nullptr)
+        {
+            if (handoffStatus == Status::Success)
+                handoffStatus = Status::LoadError;
+            ThrowException(sysTbl, imgHndl, u"Could Not Exit Boot Services", handoffStatus);
+            return handoffStatus;
+        }
+
         auto main = (KrnlMain)(krnlPE.GetEntryPoint());
-        Common::System::Environment::KernelError status = main(alloc, &debug, render, monitor, &efiFs, &sysFs, &libFs, sysTbl);
-
-        render->Terminate(imgHndl, sysTbl);
-
-        WaitForAnyKey(sysTbl);
-        sysTbl->RuntimeServices->ResetSystem(ResetType::Shutdown, Status::Success, 0, nullptr);
-
-        CRT_Terminate();
-
-		return Efi::Status::NotStarted;
+        main(handoffInformation);
+        for (;;)
+        {
+        }
     }
 }
 

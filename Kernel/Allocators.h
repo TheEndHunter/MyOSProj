@@ -1,5 +1,6 @@
 #pragma once
-
+#include <TypeDefs.h>
+#include <System/MemoryManagement/Allocator.h>
 
 VOID_PTR operator new(UINTN length)
 {
