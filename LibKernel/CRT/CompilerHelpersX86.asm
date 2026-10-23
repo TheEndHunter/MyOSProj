@@ -1,0 +1,162 @@
+.386
+.model flat
+.code
+
+PUBLIC __allshl
+PUBLIC __aullshr
+PUBLIC __allmul
+PUBLIC __aulldiv
+PUBLIC __aullrem
+
+__allshl PROC
+    cmp cl, 64
+    jae allshl_zero
+    cmp cl, 32
+    jae allshl_high
+    shld edx, eax, cl
+    shl eax, cl
+    ret
+allshl_high:
+    sub cl, 32
+    mov edx, eax
+    xor eax, eax
+    shl edx, cl
+    ret
+allshl_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+__allshl ENDP
+
+__aullshr PROC
+    cmp cl, 64
+    jae aullshr_zero
+    cmp cl, 32
+    jae aullshr_high
+    shrd eax, edx, cl
+    shr edx, cl
+    ret
+aullshr_high:
+    sub cl, 32
+    mov eax, edx
+    xor edx, edx
+    shr eax, cl
+    ret
+aullshr_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+__aullshr ENDP
+
+__allmul PROC
+    mov ecx, dword ptr [esp + 12]
+    mov eax, dword ptr [esp + 4]
+    mul ecx
+    mov ecx, dword ptr [esp + 8]
+    imul ecx, dword ptr [esp + 12]
+    add edx, ecx
+    mov ecx, dword ptr [esp + 4]
+    imul ecx, dword ptr [esp + 16]
+    add edx, ecx
+    ret
+__allmul ENDP
+
+__aulldiv PROC
+    push ebx
+    push esi
+    push edi
+    push ebp
+    sub esp, 8
+    mov eax, dword ptr [esp + 28]
+    mov edx, dword ptr [esp + 32]
+    mov ebx, dword ptr [esp + 36]
+    mov ebp, dword ptr [esp + 40]
+    xor esi, esi
+    xor edi, edi
+    mov ecx, 64
+
+divide_loop:
+    mov dword ptr [esp + 4], 0
+    shl eax, 1
+    rcl edx, 1
+    setc byte ptr [esp + 4]
+    shl esi, 1
+    rcl edi, 1
+    setc byte ptr [esp]
+    or esi, dword ptr [esp + 4]
+    cmp byte ptr [esp], 0
+    jne divide_subtract
+    cmp edi, ebp
+    ja divide_subtract
+    jb divide_next
+    cmp esi, ebx
+    jb divide_next
+
+divide_subtract:
+    sub esi, ebx
+    sbb edi, ebp
+    or eax, 1
+
+divide_next:
+    dec ecx
+    jnz divide_loop
+
+    add esp, 8
+    pop ebp
+    pop edi
+    pop esi
+    pop ebx
+    ret
+__aulldiv ENDP
+
+__aullrem PROC
+    push ebx
+    push esi
+    push edi
+    push ebp
+    sub esp, 8
+    mov eax, dword ptr [esp + 28]
+    mov edx, dword ptr [esp + 32]
+    mov ebx, dword ptr [esp + 36]
+    mov ebp, dword ptr [esp + 40]
+    xor esi, esi
+    xor edi, edi
+    mov ecx, 64
+
+remainder_loop:
+    mov dword ptr [esp + 4], 0
+    shl eax, 1
+    rcl edx, 1
+    setc byte ptr [esp + 4]
+    shl esi, 1
+    rcl edi, 1
+    setc byte ptr [esp]
+    or esi, dword ptr [esp + 4]
+    cmp byte ptr [esp], 0
+    jne remainder_subtract
+    cmp edi, ebp
+    ja remainder_subtract
+    jb remainder_next
+    cmp esi, ebx
+    jb remainder_next
+
+remainder_subtract:
+    sub esi, ebx
+    sbb edi, ebp
+    or eax, 1
+
+remainder_next:
+    dec ecx
+    jnz remainder_loop
+
+    mov eax, esi
+    mov edx, edi
+    add esp, 8
+    pop ebp
+    pop edi
+    pop esi
+    pop ebx
+    ret
+__aullrem ENDP
+
+END

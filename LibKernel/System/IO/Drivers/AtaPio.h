@@ -33,7 +33,7 @@ namespace Kernel::IO::Drivers
 	public:
 		static constexpr UINTN MaxDevices = 4;
 
-		static void Initialize();
+		static BlockIoStatus Initialize();
 		static UINTN GetDeviceCount();
 		static BlockDevice* GetDevice(UINTN index);
 	};

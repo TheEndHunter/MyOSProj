@@ -82,6 +82,12 @@
     <MSVCPreviewEnabled>true</MSVCPreviewEnabled>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" Condition="'$(Platform)' == 'ARM64'">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.props" />
+  </ImportGroup>
+  <ImportGroup Label="ExtensionSettings" Condition="'$(Platform)' == 'Win32' Or '$(Platform)' == 'x64'">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
   <PropertyGroup>
     <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\LIBS\</OutDir>
     <IntDir>$(SolutionDir)binInt\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
@@ -149,6 +155,7 @@
     <ClInclude Include="System\Array.h" />
     <ClInclude Include="System\BitMathCompat.h" />
     <ClInclude Include="System\Boot\BootInformation.h" />
+    <ClInclude Include="System\Boot\DeviceTree.h" />
     <ClInclude Include="System\Console.h" />
     <ClInclude Include="System\Environment\IsChar.h" />
     <ClInclude Include="System\Environment\KernelErrors.h" />
@@ -165,11 +172,16 @@
     <ClInclude Include="System\Environment\Unicode\UTFHelpers.h" />
     <ClInclude Include="System\Environment\Unicode\UTFTemplate.h" />
     <ClInclude Include="System\Graphics\KernelGraphics.h" />
+    <ClInclude Include="System\Interrupts\InterruptArchitecture.h" />
     <ClInclude Include="System\IO\BlockDevice.h" />
+    <ClInclude Include="System\IO\Drivers\Ahci.h" />
     <ClInclude Include="System\IO\Drivers\AtaPio.h" />
+    <ClInclude Include="System\IO\Drivers\PS2Keyboard.h" />
     <ClInclude Include="System\IO\FileSystems\FAT.h" />
     <ClInclude Include="System\IO\Partitions\GPT.h" />
     <ClInclude Include="System\IO\Partitions\MBR.h" />
+    <ClInclude Include="System\IO\PciEcam.h" />
+    <ClInclude Include="System\Interrupts\InterruptDispatcher.h" />
     <ClInclude Include="System\MemoryManagement\Allocator.h" />
     <ClInclude Include="System\MemoryManagement\AllocatorStatus.h" />
     <ClInclude Include="System\MemoryManagement\GDT\GDT.h" />
@@ -210,12 +222,18 @@
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
+    <ClCompile Include="System\Boot\DeviceTree.cpp" />
     <ClCompile Include="System\Console.cpp" />
     <ClCompile Include="System\Environment\String.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR16.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR32.cpp" />
+    <ClCompile Include="System\Interrupts\InterruptArchitecture.cpp" />
+    <ClCompile Include="System\IO\Drivers\Ahci.cpp" />
     <ClCompile Include="System\IO\Drivers\AtaPio.cpp" />
+    <ClCompile Include="System\IO\Drivers\PS2Keyboard.cpp" />
+    <ClCompile Include="System\IO\PciEcam.cpp" />
+    <ClCompile Include="System\Interrupts\InterruptDispatcher.cpp" />
     <ClCompile Include="System\MemoryManagement\GDT\GDT.cpp" />
     <ClCompile Include="FileSystem\FileHandle.cpp" />
     <ClCompile Include="System\IO\FileSystems\FAT.cpp" />
@@ -227,12 +245,27 @@
     <ClCompile Include="System\Memory\PageAllocator.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="CRT\StackProbeARM64.asm" />
     <None Include="CRT\StackProbeRISCV.asm" />
-    <None Include="CRT\StackProbeX64.asm" />
-    <None Include="CRT\StackProbeX86.asm" />
-    <None Include="System\MemoryManagement\GDT\X64\GDTLoadX64.asm" />
-    <None Include="System\MemoryManagement\GDT\X86\GDTLoadX86.asm" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Platform)' == 'Win32'">
+    <MASM Include="System\MemoryManagement\GDT\X86\GDTLoadX86.asm" />
+    <MASM Include="CRT\StackProbeX86.asm" />
+    <MASM Include="CRT\CompilerHelpersX86.asm" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Platform)' == 'x64'">
+    <MASM Include="System\MemoryManagement\GDT\X64\GDTLoadX64.asm" />
+    <MASM Include="CRT\StackProbeX64.asm" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup Condition="'$(Platform)' == 'ARM64'">
+    <Marmasm Include="CRT\StackProbeARM64.asm" />
+  </ItemGroup>
+  <ItemGroup>
+    <MASM Include="System\Interrupts\InterruptStubsX64.asm" Condition="'$(Platform)' == 'x64'" />
+    <MASM Include="System\Interrupts\InterruptStubsX86.asm" Condition="'$(Platform)' == 'Win32'" />
+  </ItemGroup>
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" Condition="'$(Platform)' == 'Win32' Or '$(Platform)' == 'x64'" />
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.targets" Condition="'$(Platform)' == 'ARM64'" />
+  </ImportGroup>
 </Project>

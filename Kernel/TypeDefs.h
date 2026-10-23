@@ -1,6 +1,16 @@
 #pragma once
 
-#if defined(_WIN64) || defined(_M_X64) || defined(_M_ARM64) || defined(__x86_64__) || defined(__aarch64__)
+#if defined(_M_IX86) || defined(__i386__) || defined(x86)
+#define KERNEL_ARCH_X86 1
+#elif defined(_M_X64) || defined(__x86_64__) || defined(x64)
+#define KERNEL_ARCH_X64 1
+#elif defined(_M_ARM64) || defined(__aarch64__) || defined(ARM64)
+#define KERNEL_ARCH_ARM64 1
+#elif defined(_M_RISCV64) || defined(RISCV64) || (defined(__riscv) && __riscv_xlen == 64)
+#define KERNEL_ARCH_RISCV64 1
+#endif
+
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64) || defined(KERNEL_ARCH_RISCV64) || defined(_WIN64)
 #define BITS_64
 #else
 #define BITS_32

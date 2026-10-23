@@ -1,20 +1,23 @@
 #include "AtaPio.h"
 
+#if defined(_MSC_VER) && (defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64))
 #include <intrin.h>
+#endif
 
 namespace Kernel::IO::Drivers
 {
+#if defined(_MSC_VER) && (defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64))
 	namespace
 	{
+		AtaPioDevice s_devices[AtaPioController::MaxDevices];
+		UINTN s_deviceCount = 0;
+
 		constexpr UINT16 SectorSize = 512;
 		constexpr UINT8 StatusError = 0x01;
 		constexpr UINT8 StatusDeviceFault = 0x20;
 		constexpr UINT8 StatusDataRequest = 0x08;
 		constexpr UINT8 StatusBusy = 0x80;
 		constexpr UINT32 PollLimit = 1000000;
-
-		AtaPioDevice s_devices[AtaPioController::MaxDevices];
-		UINTN s_deviceCount = 0;
 
 		void Delay400ns(UINT16 controlBase)
 		{
@@ -217,7 +220,7 @@ namespace Kernel::IO::Drivers
 		return IsPresent() ? &m_blockDevice : nullptr;
 	}
 
-	void AtaPioController::Initialize()
+	BlockIoStatus AtaPioController::Initialize()
 	{
 		static constexpr UINT16 ioBases[2] = { 0x1F0, 0x170 };
 		static constexpr UINT16 controlBases[2] = { 0x3F6, 0x376 };
@@ -230,6 +233,7 @@ namespace Kernel::IO::Drivers
 					++s_deviceCount;
 			}
 		}
+		return BlockIoStatus::Success;
 	}
 
 	UINTN AtaPioController::GetDeviceCount()
@@ -243,4 +247,62 @@ namespace Kernel::IO::Drivers
 			return nullptr;
 		return s_devices[index].GetBlockDevice();
 	}
+#else
+	const BlockDeviceOperations AtaPioDevice::s_operations =
+	{
+		&AtaPioDevice::ReadOperation,
+		&AtaPioDevice::WriteOperation,
+		&AtaPioDevice::FlushOperation
+	};
+
+	BOOLEAN AtaPioDevice::Probe(UINT16, UINT16, UINT8)
+	{
+		return FALSE;
+	}
+
+	BlockIoStatus AtaPioDevice::Read(UINT64, UINTN, void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BlockIoStatus AtaPioDevice::ReadOperation(void*, UINT64, UINTN, void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BlockIoStatus AtaPioDevice::WriteOperation(void*, UINT64, UINTN, const void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BlockIoStatus AtaPioDevice::FlushOperation(void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BOOLEAN AtaPioDevice::IsPresent() const
+	{
+		return FALSE;
+	}
+
+	BlockDevice* AtaPioDevice::GetBlockDevice()
+	{
+		return nullptr;
+	}
+
+	BlockIoStatus AtaPioController::Initialize()
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	UINTN AtaPioController::GetDeviceCount()
+	{
+		return 0;
+	}
+
+	BlockDevice* AtaPioController::GetDevice(UINTN)
+	{
+		return nullptr;
+	}
+#endif
 }

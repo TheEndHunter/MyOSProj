@@ -247,15 +247,6 @@ namespace Common::FileSystem::ESP
 			}
 			_cwd = _root;
 			_isVolumeOpen = true;
-			if (GetVolumeInfo() == Empty_VolInfo)
-			{
-				return false;
-			}
-
-			if (GetDirectoryInfo() == Empty_DirectoryInfo)
-			{
-				return false;
-			}
 		}
 
 		return true;

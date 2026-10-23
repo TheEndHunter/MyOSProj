@@ -24,6 +24,34 @@ namespace Bootloader
     using namespace Efi;
 
     typedef void(CDECL*KrnlMain)(const Common::System::Boot::BootInformation* bootInformation);
+
+    Status ConnectDeviceControllers(SystemTable* systemTable, Handle imageHandle)
+    {
+        if (systemTable == nullptr || systemTable->BootServices == nullptr || imageHandle == nullptr)
+            return Status::InvalidParameter;
+
+        Handle* handles = nullptr;
+        UINTN handleCount = 0;
+        Status status = systemTable->BootServices->LocateHandleBuffer(
+            LocateSearchType::AllHandles, nullptr, nullptr, &handleCount, &handles);
+        if (status != Status::Success)
+            return status;
+
+        Status firstConnectionError = Status::Success;
+        for (UINTN index = 0; index < handleCount; ++index)
+        {
+            status = systemTable->BootServices->ConnectController(handles[index], nullptr, nullptr, TRUE);
+            if (status == Status::Success || status == Status::AlreadyStarted || status == Status::NotFound || status == Status::Unsupported)
+                continue;
+
+            if (firstConnectionError == Status::Success)
+                firstConnectionError = status;
+        }
+
+        if (handles != nullptr)
+            systemTable->BootServices->FreePool(handles);
+        return firstConnectionError;
+    }
     
 
     extern "C" Status EFIAPI EfiMain(Handle imgHndl, SystemTable* sysTbl)
@@ -197,6 +225,13 @@ namespace Bootloader
         Common::FileSystem::SetFileSystemDebugger(&debug);
         Common::FileSystem::ESP::SetESPDebugger(&debug);
 
+        Status connectionStatus = ConnectDeviceControllers(sysTbl, imgHndl);
+        if (connectionStatus != Status::Success)
+        {
+            debug.PrintWarningLine(u"Some device controllers could not be connected");
+            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(connectionStatus)));
+        }
+
         UINTN fsCount = ESP::ESP_FS_Context::QueryFSCount(sysTbl, imgHndl);
 
         if (fsCount == 0)
@@ -218,16 +253,28 @@ namespace Bootloader
 
 		PrintInfoLine(sysTbl, u"Got SYS File System");
 
-        sysFs.OpenVolume();
+        debug.PrintInfoLine(u"Opening SYS volume");
+        if (!sysFs.OpenVolume())
+        {
+            debug.PrintErrorLine(u"Could not open SYS volume");
+            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(sysFs.LastStatus)));
+            ThrowException(sysTbl, imgHndl, u"Could Not Open SYS File System", sysFs.LastStatus);
+            return sysFs.LastStatus;
+        }
 
         PrintInfoLine(sysTbl,u"Finding Kernel...");
+        debug.PrintInfoLine(u"Locating Kernel.bin on SYS volume");
 
         Common::FileSystem::FileInfo kernel = sysFs.GetFileInfo(u"Kernel.bin");
 
         if (sysFs.LastStatus != Efi::Status::Success)
         {
+            debug.PrintErrorLine(u"Could not query Kernel.bin on SYS volume");
+            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(sysFs.LastStatus)));
             ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel ", sysFs.LastStatus);
         }
+
+        debug.PrintInfoLine(u"Kernel.bin metadata loaded");
 
         if (kernel == Empty_FileInfo)
         {
@@ -419,18 +466,23 @@ namespace Bootloader
         }
 
         UINTN fontBytesRead = fontSize;
+        debug.PrintInfoLine(u"Reading kernel font data");
         Status fontReadStatus = fontHandle.Read(&fontBytesRead, fontData);
         fontHandle.Close();
         if (fontReadStatus != Status::Success || fontBytesRead != fontSize)
         {
+            debug.PrintErrorLine(u"Could not read complete kernel font data");
+            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(fontReadStatus)));
             ThrowException(sysTbl, imgHndl, u"Could Not Read Kernel Font", fontReadStatus);
             return fontReadStatus;
         }
+        debug.PrintInfoLine(u"Kernel font data read");
 
         Common::System::Boot::BootInformation bootInformation{};
         bootInformation.Version = Common::System::Boot::BootInformationVersion;
         bootInformation.Size = sizeof(bootInformation);
         bootInformation.AcpiRootPointer = Handoff::GetAcpiRootPointer(sysTbl);
+        bootInformation.DeviceTreeAddress = Handoff::GetDeviceTreeAddress(sysTbl);
         bootInformation.FontData = static_cast<const UINT8*>(fontData);
         bootInformation.FontSize = fontSize;
         bootInformation.Framebuffer.BaseAddress = reinterpret_cast<UINT64>(monitor->GetFrameBuffer());
@@ -449,6 +501,11 @@ namespace Bootloader
         bootInformation.KernelEntryPoint = reinterpret_cast<UINT64>(krnlPE.GetEntryPoint());
 
         Common::System::Boot::BootInformation* handoffInformation = nullptr;
+        debug.PrintInfoLine(u"Kernel image base");
+        debug.PrintInfoLine(UTF<CHAR16>::ToHex(bootInformation.KernelImageBase));
+        debug.PrintInfoLine(u"Kernel entry point");
+        debug.PrintInfoLine(UTF<CHAR16>::ToHex(bootInformation.KernelEntryPoint));
+        debug.PrintInfoLine(u"Exiting UEFI boot services");
         Status handoffStatus = Handoff::ExitBootServices(imgHndl, sysTbl, bootInformation, &handoffInformation);
         if (handoffStatus != Status::Success || handoffInformation == nullptr)
         {
@@ -458,7 +515,7 @@ namespace Bootloader
             return handoffStatus;
         }
 
-        auto main = (KrnlMain)(krnlPE.GetEntryPoint());
+        auto main = reinterpret_cast<KrnlMain>(handoffInformation->KernelEntryPoint);
         main(handoffInformation);
         for (;;)
         {

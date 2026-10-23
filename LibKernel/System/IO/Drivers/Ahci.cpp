@@ -1,0 +1,572 @@
+#include <System/IO/Drivers/Ahci.h>
+#include <System/IO/PciEcam.h>
+#include <System/Memory/PageAllocator.h>
+#include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/InterruptDispatcher.h>
+
+extern "C" void CDECL MemoryFence();
+
+namespace
+{
+	using Kernel::IO::BlockDevice;
+	using Kernel::IO::BlockIoStatus;
+	using Kernel::IO::Drivers::AhciController;
+	using Kernel::IO::Pci::PciDeviceIdentity;
+	using Kernel::IO::Pci::PciEcam;
+	using Kernel::IO::Pci::PciEcamRegion;
+
+	constexpr UINTN MaximumControllers = 8;
+	constexpr UINTN MaximumDevices = 128;
+	constexpr UINTN MaximumDmaPages = 64;
+	constexpr UINTN MaximumSectorsPerCommand = 64;
+	constexpr UINT8 AhciInterruptVector = 47;
+	constexpr UINT32 HbaGlobalInterruptStatus = 0x08;
+	constexpr UINT32 HbaPortsImplemented = 0x0C;
+	constexpr UINT32 HbaPortBase = 0x100;
+	constexpr UINT32 HbaPortStride = 0x80;
+	constexpr UINT32 PortInterruptStatus = 0x10;
+	constexpr UINT32 PortInterruptEnable = 0x14;
+	constexpr UINT32 PortCommandIssue = 0x38;
+	constexpr UINT32 PortCommand = 0x18;
+	constexpr UINT32 PortTaskFileData = 0x20;
+	constexpr UINT32 PortSignature = 0x24;
+	constexpr UINT32 PortSataStatus = 0x28;
+	constexpr UINT32 HbaGlobalHostControl = 0x04;
+	constexpr UINT32 HbaCapabilities = 0x00;
+	constexpr UINT32 PortInterruptTaskFileError = 1U << 30;
+	constexpr UINT32 PortTaskFileError = 1U;
+	constexpr UINT32 PortTaskFileBusy = 1U << 7;
+	constexpr UINT32 PortTaskFileDataRequest = 1U << 3;
+	constexpr UINT32 PortCommandStart = 1U;
+	constexpr UINT32 PortCommandFisReceiveEnable = 1U << 4;
+	constexpr UINT32 PortCommandFisReceiveRunning = 1U << 14;
+	constexpr UINT32 PortCommandListRunning = 1U << 15;
+	constexpr UINT32 HbaControlInterruptEnable = 1U << 1;
+	constexpr UINT32 HbaControlAhciEnable = 1U << 31;
+	constexpr UINT32 HbaCapability64Bit = 1U << 31;
+	constexpr UINT8 FisRegisterHostToDevice = 0x27;
+	constexpr UINT8 AtaIdentify = 0xEC;
+	constexpr UINT8 AtaReadDmaExt = 0x25;
+	constexpr UINT8 AtaWriteDmaExt = 0x35;
+	constexpr UINT8 AtaFlushCacheExt = 0xEA;
+	constexpr UINT64 WaitLimit = 0x2000000;
+
+	struct CommandHeader
+	{
+		UINT16 Flags;
+		UINT16 PrdtLength;
+		UINT32 PrdByteCount;
+		UINT32 CommandTableBase;
+		UINT32 CommandTableBaseUpper;
+		UINT32 Reserved[4];
+	};
+
+	struct PrdtEntry
+	{
+		UINT32 DataBase;
+		UINT32 DataBaseUpper;
+		UINT32 Reserved;
+		UINT32 ByteCountAndInterrupt;
+	};
+
+	struct CommandTable
+	{
+		UINT8 CommandFis[64];
+		UINT8 AtapiCommand[16];
+		UINT8 Reserved[48];
+		PrdtEntry Prdt[1];
+	};
+
+	struct RegisterFis
+	{
+		UINT8 Type;
+		UINT8 PortAndFlags;
+		UINT8 Command;
+		UINT8 FeatureLow;
+		UINT8 Lba0;
+		UINT8 Lba1;
+		UINT8 Lba2;
+		UINT8 Device;
+		UINT8 Lba3;
+		UINT8 Lba4;
+		UINT8 Lba5;
+		UINT8 FeatureHigh;
+		UINT8 CountLow;
+		UINT8 CountHigh;
+		UINT8 IsochronousCommand;
+		UINT8 Control;
+		UINT8 Reserved[4];
+	};
+
+	static_assert(sizeof(CommandHeader) == 32);
+	static_assert(sizeof(PrdtEntry) == 16);
+	static_assert(sizeof(RegisterFis) == 20);
+
+	struct Controller;
+	struct Port
+	{
+		Controller* Owner = nullptr;
+		volatile UINT32* Registers = nullptr;
+		CommandHeader* CommandList = nullptr;
+		VOID_PTR ReceivedFis = nullptr;
+		CommandTable* Table = nullptr;
+		UINT64 BlockCount = 0;
+		UINT32 BlockSize = 512;
+		BOOLEAN Present = FALSE;
+		volatile UINT32 LastInterruptStatus = 0;
+		BlockDevice Device{};
+	};
+
+	struct Controller
+	{
+		volatile UINT32* Registers = nullptr;
+		VOID_PTR TransferBuffer = nullptr;
+		UINTN TransferPages = 0;
+		BOOLEAN Supports64BitDma = FALSE;
+		BOOLEAN MsiEnabled = FALSE;
+		UINT32 PortsImplemented = 0;
+		Port Ports[32]{};
+	};
+
+	Controller Controllers[MaximumControllers]{};
+	UINTN ControllerCount = 0;
+	UINTN DeviceCount = 0;
+	UINTN InterruptDrivenControllerCount = 0;
+	BOOLEAN InitializationAttempted = FALSE;
+	BOOLEAN InterruptHandlerRegistered = FALSE;
+	BOOLEAN TransferInProgress = FALSE;
+
+	UINT32 ReadRegister(volatile UINT32* base, UINT32 offset)
+	{
+		return base[offset / sizeof(UINT32)];
+	}
+
+	void WriteRegister(volatile UINT32* base, UINT32 offset, UINT32 value)
+	{
+		base[offset / sizeof(UINT32)] = value;
+	}
+
+	BOOLEAN IsDmaAddressSupported(const Controller& controller, const VOID_PTR address)
+	{
+		return controller.Supports64BitDma || reinterpret_cast<UINTN>(address) <= 0xFFFFFFFFU;
+	}
+
+	BOOLEAN WaitForMask(volatile UINT32* base, UINT32 offset, UINT32 mask, BOOLEAN set)
+	{
+		for (UINT64 attempt = 0; attempt < WaitLimit; ++attempt)
+		{
+			const BOOLEAN isSet = (ReadRegister(base, offset) & mask) != 0;
+			if (isSet == set) return TRUE;
+		}
+		return FALSE;
+	}
+
+	BOOLEAN ConfigureMsi(const PciEcamRegion& region, const PciDeviceIdentity& device, UINT64 messageAddress, UINT32 messageData)
+	{
+		UINT32 commandStatus = 0;
+		if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, 0x04, &commandStatus) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return FALSE;
+		const UINT16 status = static_cast<UINT16>(commandStatus >> 16);
+		if ((status & (1U << 4)) == 0) return FALSE;
+
+		UINT32 capabilities = 0;
+		if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, 0x34, &capabilities) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return FALSE;
+		UINT8 capability = static_cast<UINT8>(capabilities & 0xFC);
+		for (UINTN visited = 0; capability >= 0x40 && capability <= 0xFC && visited < 48; ++visited)
+		{
+			UINT32 header = 0;
+			if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, capability, &header) != Kernel::IO::Pci::PciEcamStatus::Success)
+				return FALSE;
+			if (static_cast<UINT8>(header) == 0x05)
+			{
+				UINT16 control = static_cast<UINT16>(header >> 16);
+				const BOOLEAN address64Bit = (control & (1U << 7)) != 0;
+				const UINT16 dataOffset = static_cast<UINT16>(capability + (address64Bit ? 12 : 8));
+				if (PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, capability + 4, static_cast<UINT32>(messageAddress)) != Kernel::IO::Pci::PciEcamStatus::Success)
+					return FALSE;
+				if (address64Bit && PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, capability + 8, static_cast<UINT32>(messageAddress >> 32)) != Kernel::IO::Pci::PciEcamStatus::Success)
+					return FALSE;
+				UINT32 dataWord = 0;
+				const UINT16 alignedDataOffset = static_cast<UINT16>(dataOffset & ~3U);
+				if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, alignedDataOffset, &dataWord) != Kernel::IO::Pci::PciEcamStatus::Success)
+					return FALSE;
+				const UINTN dataShift = (dataOffset & 2U) * 8;
+				dataWord = (dataWord & ~(0xFFFFU << dataShift)) | ((messageData & 0xFFFFU) << dataShift);
+				if (PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, alignedDataOffset, dataWord) != Kernel::IO::Pci::PciEcamStatus::Success)
+					return FALSE;
+
+				if ((control & (1U << 8)) != 0)
+				{
+					const UINT16 maskOffset = static_cast<UINT16>(capability + (address64Bit ? 16 : 12));
+					UINT32 mask = 0;
+					if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, maskOffset, &mask) != Kernel::IO::Pci::PciEcamStatus::Success ||
+						PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, maskOffset, mask & ~1U) != Kernel::IO::Pci::PciEcamStatus::Success)
+						return FALSE;
+				}
+				control = static_cast<UINT16>((control & ~(7U << 4)) | 1U);
+				header = (header & 0x0000FFFFU) | (static_cast<UINT32>(control) << 16);
+				if (PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, capability, header) != Kernel::IO::Pci::PciEcamStatus::Success)
+					return FALSE;
+
+				const UINT16 updatedCommand = static_cast<UINT16>(commandStatus) | (1U << 1) | (1U << 2) | (1U << 10);
+				return PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, 0x04, updatedCommand) == Kernel::IO::Pci::PciEcamStatus::Success;
+			}
+			capability = static_cast<UINT8>((header >> 8) & 0xFC);
+		}
+		return FALSE;
+	}
+
+	BOOLEAN StopPort(Port& port)
+	{
+		UINT32 command = ReadRegister(port.Registers, PortCommand);
+		command &= ~PortCommandStart;
+		WriteRegister(port.Registers, PortCommand, command);
+		if (!WaitForMask(port.Registers, PortCommand, PortCommandListRunning, FALSE)) return FALSE;
+		command = ReadRegister(port.Registers, PortCommand) & ~PortCommandFisReceiveEnable;
+		WriteRegister(port.Registers, PortCommand, command);
+		return WaitForMask(port.Registers, PortCommand, PortCommandFisReceiveRunning, FALSE);
+	}
+
+	void StartPort(Port& port)
+	{
+		UINT32 command = ReadRegister(port.Registers, PortCommand);
+		WriteRegister(port.Registers, PortCommand, command | PortCommandFisReceiveEnable);
+		WriteRegister(port.Registers, PortCommand, command | PortCommandFisReceiveEnable | PortCommandStart);
+	}
+
+	BOOLEAN RunCommand(Port& port, UINT8 command, UINT64 lba, UINT16 sectorCount, BOOLEAN write, VOID_PTR buffer, UINTN byteCount)
+	{
+		if (port.Owner->TransferBuffer == nullptr || byteCount > MaximumDmaPages * 4096 || (byteCount != 0 && buffer == nullptr))
+			return FALSE;
+		if (!WaitForMask(port.Registers, PortTaskFileData, PortTaskFileBusy | PortTaskFileDataRequest, FALSE))
+			return FALSE;
+
+		port.LastInterruptStatus = 0;
+		port.CommandList[0] = {};
+		port.Table[0] = {};
+		port.CommandList[0].Flags = static_cast<UINT16>(5 | (write ? 1U << 6 : 0));
+		port.CommandList[0].PrdtLength = byteCount == 0 ? 0 : 1;
+		port.CommandList[0].CommandTableBase = static_cast<UINT32>(reinterpret_cast<UINTN>(port.Table));
+		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(static_cast<UINT64>(reinterpret_cast<UINTN>(port.Table)) >> 32);
+
+		auto* fis = reinterpret_cast<RegisterFis*>(port.Table->CommandFis);
+		fis->Type = FisRegisterHostToDevice;
+		fis->PortAndFlags = 1U << 7;
+		fis->Command = command;
+		fis->Device = command == AtaIdentify ? 0 : 1U << 6;
+		fis->Lba0 = static_cast<UINT8>(lba);
+		fis->Lba1 = static_cast<UINT8>(lba >> 8);
+		fis->Lba2 = static_cast<UINT8>(lba >> 16);
+		fis->Lba3 = static_cast<UINT8>(lba >> 24);
+		fis->Lba4 = static_cast<UINT8>(lba >> 32);
+		fis->Lba5 = static_cast<UINT8>(lba >> 40);
+		fis->CountLow = static_cast<UINT8>(sectorCount);
+		fis->CountHigh = static_cast<UINT8>(sectorCount >> 8);
+
+		if (byteCount != 0)
+		{
+			if (write)
+			{
+				const auto* source = static_cast<const UINT8*>(buffer);
+				auto* destination = static_cast<UINT8*>(port.Owner->TransferBuffer);
+				for (UINTN index = 0; index < byteCount; ++index) destination[index] = source[index];
+			}
+			const UINTN dmaAddress = reinterpret_cast<UINTN>(port.Owner->TransferBuffer);
+			if (!IsDmaAddressSupported(*port.Owner, port.Owner->TransferBuffer)) return FALSE;
+			port.Table->Prdt[0] = {
+				static_cast<UINT32>(dmaAddress),
+				static_cast<UINT32>(static_cast<UINT64>(dmaAddress) >> 32),
+				0,
+				static_cast<UINT32>((byteCount - 1) | (1U << 31))
+			};
+		}
+
+		WriteRegister(port.Registers, PortInterruptStatus, 0xFFFFFFFFU);
+		const UINT32 pendingGlobalInterrupts = ReadRegister(port.Owner->Registers, HbaGlobalInterruptStatus);
+		if (pendingGlobalInterrupts != 0)
+			WriteRegister(port.Owner->Registers, HbaGlobalInterruptStatus, pendingGlobalInterrupts);
+		MemoryFence();
+		WriteRegister(port.Registers, PortCommandIssue, 1);
+		BOOLEAN completed = FALSE;
+		for (UINT64 attempt = 0; attempt < WaitLimit; ++attempt)
+		{
+			if ((ReadRegister(port.Registers, PortCommandIssue) & 1U) == 0 &&
+				(!port.Owner->MsiEnabled || port.LastInterruptStatus != 0))
+			{
+				completed = TRUE;
+				break;
+			}
+			if (attempt + 1 == WaitLimit) return FALSE;
+		}
+		if (!completed) return FALSE;
+		MemoryFence();
+
+		const UINT32 interruptStatus = ReadRegister(port.Registers, PortInterruptStatus);
+		if (((interruptStatus | port.LastInterruptStatus) & PortInterruptTaskFileError) != 0 ||
+			(ReadRegister(port.Registers, PortTaskFileData) & PortTaskFileError) != 0)
+			return FALSE;
+
+		if (byteCount != 0 && !write)
+		{
+			const auto* source = static_cast<const UINT8*>(port.Owner->TransferBuffer);
+			auto* destination = static_cast<UINT8*>(buffer);
+			for (UINTN index = 0; index < byteCount; ++index) destination[index] = source[index];
+		}
+		return TRUE;
+	}
+
+	BlockIoStatus ReadPort(void* context, UINT64 firstBlock, UINTN blockCount, void* buffer)
+	{
+		auto& port = *static_cast<Port*>(context);
+		if (TransferInProgress) return BlockIoStatus::NotReady;
+		TransferInProgress = TRUE;
+		BlockIoStatus result = BlockIoStatus::Success;
+		auto* destination = static_cast<UINT8*>(buffer);
+		while (blockCount != 0)
+		{
+			const UINT16 count = static_cast<UINT16>(blockCount > MaximumSectorsPerCommand ? MaximumSectorsPerCommand : blockCount);
+			const UINTN bytes = static_cast<UINTN>(count) * port.BlockSize;
+			if (!RunCommand(port, AtaReadDmaExt, firstBlock, count, FALSE, destination, bytes))
+			{
+				result = BlockIoStatus::IoError;
+				break;
+			}
+			firstBlock += count;
+			blockCount -= count;
+			destination += bytes;
+		}
+		TransferInProgress = FALSE;
+		return result;
+	}
+
+	BlockIoStatus WritePort(void* context, UINT64 firstBlock, UINTN blockCount, const void* buffer)
+	{
+		auto& port = *static_cast<Port*>(context);
+		if (TransferInProgress) return BlockIoStatus::NotReady;
+		TransferInProgress = TRUE;
+		BlockIoStatus result = BlockIoStatus::Success;
+		const auto* source = static_cast<const UINT8*>(buffer);
+		while (blockCount != 0)
+		{
+			const UINT16 count = static_cast<UINT16>(blockCount > MaximumSectorsPerCommand ? MaximumSectorsPerCommand : blockCount);
+			const UINTN bytes = static_cast<UINTN>(count) * port.BlockSize;
+			if (!RunCommand(port, AtaWriteDmaExt, firstBlock, count, TRUE, const_cast<UINT8*>(source), bytes))
+			{
+				result = BlockIoStatus::IoError;
+				break;
+			}
+			firstBlock += count;
+			blockCount -= count;
+			source += bytes;
+		}
+		TransferInProgress = FALSE;
+		return result;
+	}
+
+	BlockIoStatus FlushPort(void* context)
+	{
+		auto& port = *static_cast<Port*>(context);
+		return RunCommand(port, AtaFlushCacheExt, 0, 0, FALSE, nullptr, 0) ? BlockIoStatus::Success : BlockIoStatus::IoError;
+	}
+
+	const Kernel::IO::BlockDeviceOperations DeviceOperations = { ReadPort, WritePort, FlushPort };
+
+	BOOLEAN InitializePort(Controller& controller, UINTN index)
+	{
+		auto& port = controller.Ports[index];
+		port.Owner = &controller;
+		port.Registers = reinterpret_cast<volatile UINT32*>(reinterpret_cast<UINT8*>(const_cast<UINT32*>(controller.Registers)) + HbaPortBase + index * HbaPortStride);
+		const UINT32 sataStatus = ReadRegister(port.Registers, PortSataStatus);
+		if ((sataStatus & 0x0F) != 3 || ((sataStatus >> 8) & 0x0F) != 1 || ReadRegister(port.Registers, PortSignature) != 0x00000101)
+			return FALSE;
+		if (!StopPort(port)) return FALSE;
+
+		port.CommandList = static_cast<CommandHeader*>(Kernel::Memory::PageAllocator::AllocatePagesZeroed(1));
+		port.ReceivedFis = Kernel::Memory::PageAllocator::AllocatePagesZeroed(1);
+		port.Table = static_cast<CommandTable*>(Kernel::Memory::PageAllocator::AllocatePagesZeroed(1));
+		if (port.CommandList == nullptr || port.ReceivedFis == nullptr || port.Table == nullptr)
+			return FALSE;
+		if (!controller.Supports64BitDma &&
+			(!IsDmaAddressSupported(controller, port.CommandList) || !IsDmaAddressSupported(controller, port.ReceivedFis) || !IsDmaAddressSupported(controller, port.Table)))
+			return FALSE;
+
+		const UINTN commandListAddress = reinterpret_cast<UINTN>(port.CommandList);
+		const UINTN fisAddress = reinterpret_cast<UINTN>(port.ReceivedFis);
+		WriteRegister(port.Registers, 0x00, static_cast<UINT32>(commandListAddress));
+		WriteRegister(port.Registers, 0x04, static_cast<UINT32>(static_cast<UINT64>(commandListAddress) >> 32));
+		WriteRegister(port.Registers, 0x08, static_cast<UINT32>(fisAddress));
+		WriteRegister(port.Registers, 0x0C, static_cast<UINT32>(static_cast<UINT64>(fisAddress) >> 32));
+		port.CommandList[0].CommandTableBase = static_cast<UINT32>(reinterpret_cast<UINTN>(port.Table));
+		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(static_cast<UINT64>(reinterpret_cast<UINTN>(port.Table)) >> 32);
+		StartPort(port);
+
+		UINT16* identify = static_cast<UINT16*>(controller.TransferBuffer);
+		if (!RunCommand(port, AtaIdentify, 0, 1, FALSE, identify, 512)) return FALSE;
+		if ((identify[83] & (1U << 10)) == 0) return FALSE;
+		port.BlockCount = static_cast<UINT64>(identify[100]) |
+			(static_cast<UINT64>(identify[101]) << 16) |
+			(static_cast<UINT64>(identify[102]) << 32) |
+			(static_cast<UINT64>(identify[103]) << 48);
+		if (port.BlockCount == 0) return FALSE;
+
+		if ((identify[106] & 0xC000) == 0x4000 && (identify[106] & (1U << 12)) != 0)
+		{
+			const UINT32 logicalSectorWords = static_cast<UINT32>(identify[117]) | (static_cast<UINT32>(identify[118]) << 16);
+			if (logicalSectorWords < 256 || logicalSectorWords > 2048) return FALSE;
+			port.BlockSize = logicalSectorWords * 2;
+		}
+		port.Present = TRUE;
+		port.Device = { &port, &DeviceOperations, port.BlockCount, port.BlockSize, FALSE };
+		return TRUE;
+	}
+
+	BOOLEAN InitializeController(
+		Controller& controller,
+		const PciEcamRegion& region,
+		const PciDeviceIdentity& device)
+	{
+		UINT32 commandStatus = 0;
+		if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, 0x04, &commandStatus) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return FALSE;
+		const UINT16 pciCommand = static_cast<UINT16>(commandStatus) | (1U << 1) | (1U << 2);
+		if (PciEcam::WriteConfig32(region, device.Bus, device.Device, device.Function, 0x04, pciCommand) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return FALSE;
+
+		UINT32 bar = 0;
+		if (PciEcam::ReadConfig32(region, device.Bus, device.Device, device.Function, 0x24, &bar) != Kernel::IO::Pci::PciEcamStatus::Success ||
+			(bar & 1) != 0 || (bar & 0x6) != 0 || (bar & 0xFFFFFFF0U) == 0)
+			return FALSE;
+		const UINT64 barAddress = bar & 0xFFFFFFF0U;
+		if (barAddress > static_cast<UINT64>(static_cast<UINTN>(-1))) return FALSE;
+
+		controller.Registers = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(barAddress));
+		controller.Supports64BitDma = (ReadRegister(controller.Registers, HbaCapabilities) & HbaCapability64Bit) != 0;
+		controller.PortsImplemented = ReadRegister(controller.Registers, HbaPortsImplemented);
+		if (controller.PortsImplemented == 0) return FALSE;
+
+		UINT32 control = ReadRegister(controller.Registers, HbaGlobalHostControl);
+		control &= ~HbaControlInterruptEnable;
+		WriteRegister(controller.Registers, HbaGlobalHostControl, control);
+		for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+			if ((controller.PortsImplemented & (1U << portIndex)) != 0)
+			{
+				auto& port = controller.Ports[portIndex];
+				port.Owner = &controller;
+				port.Registers = reinterpret_cast<volatile UINT32*>(reinterpret_cast<UINT8*>(const_cast<UINT32*>(controller.Registers)) + HbaPortBase + portIndex * HbaPortStride);
+				if (!StopPort(port)) return FALSE;
+			}
+		WriteRegister(controller.Registers, HbaGlobalHostControl, control | HbaControlAhciEnable);
+
+		controller.TransferPages = MaximumDmaPages;
+		controller.TransferBuffer = Kernel::Memory::PageAllocator::AllocatePagesZeroed(controller.TransferPages);
+		if (controller.TransferBuffer == nullptr || !IsDmaAddressSupported(controller, controller.TransferBuffer)) return FALSE;
+
+		const UINTN devicesBefore = DeviceCount;
+		for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+			if ((controller.PortsImplemented & (1U << portIndex)) != 0 && InitializePort(controller, portIndex))
+				++DeviceCount;
+
+		if (DeviceCount == devicesBefore) return FALSE;
+
+		UINT64 messageAddress = 0;
+		UINT32 messageData = 0;
+		if (Kernel::System::Interrupts::InterruptArchitecture::GetPciMsiMessage(AhciInterruptVector, &messageAddress, &messageData) ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+		{
+			if (!InterruptHandlerRegistered)
+			{
+				const auto status = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
+					AhciInterruptVector,
+					[](UINTN, VOID_PTR, VOID_PTR) {
+						for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
+							for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+							{
+								auto& current = Controllers[controllerIndex];
+								if ((current.PortsImplemented & (1U << portIndex)) == 0) continue;
+								const UINT32 portStatus = ReadRegister(current.Ports[portIndex].Registers, PortInterruptStatus);
+								if (portStatus != 0)
+								{
+									current.Ports[portIndex].LastInterruptStatus |= portStatus;
+									WriteRegister(current.Ports[portIndex].Registers, PortInterruptStatus, portStatus);
+								}
+							}
+						for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
+						{
+							auto& current = Controllers[controllerIndex];
+							const UINT32 status = ReadRegister(current.Registers, HbaGlobalInterruptStatus);
+							if (status != 0) WriteRegister(current.Registers, HbaGlobalInterruptStatus, status);
+						}
+					}, nullptr);
+				InterruptHandlerRegistered = status == Kernel::System::Interrupts::InterruptStatus::Success;
+			}
+			if (InterruptHandlerRegistered && ConfigureMsi(region, device, messageAddress, messageData))
+			{
+				controller.MsiEnabled = TRUE;
+				++InterruptDrivenControllerCount;
+				for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+					if ((controller.PortsImplemented & (1U << portIndex)) != 0)
+						WriteRegister(controller.Ports[portIndex].Registers, PortInterruptEnable, PortInterruptTaskFileError | 1U);
+				WriteRegister(controller.Registers, HbaGlobalHostControl, HbaControlAhciEnable | HbaControlInterruptEnable);
+			}
+		}
+		return TRUE;
+	}
+}
+
+namespace Kernel::IO::Drivers
+{
+	BlockIoStatus AhciController::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	{
+		if (InitializationAttempted) return DeviceCount == 0 ? BlockIoStatus::NotFound : BlockIoStatus::Success;
+		InitializationAttempted = TRUE;
+#if !defined(KERNEL_ARCH_X86) && !defined(KERNEL_ARCH_X64)
+		(void)bootInformation;
+		return BlockIoStatus::Unsupported;
+#else
+		PciEcamRegion regions[32]{};
+		UINTN regionCount = 0;
+		if (PciEcam::DiscoverRegions(bootInformation, regions, 32, &regionCount) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return BlockIoStatus::NotFound;
+		PciDeviceIdentity devices[MaximumDevices]{};
+		UINTN pciDeviceCount = 0;
+		if (PciEcam::EnumerateDevices(regions, regionCount, devices, MaximumDevices, &pciDeviceCount) != Kernel::IO::Pci::PciEcamStatus::Success)
+			return BlockIoStatus::NotFound;
+
+		for (UINTN deviceIndex = 0; deviceIndex < pciDeviceCount && ControllerCount < MaximumControllers; ++deviceIndex)
+		{
+			const auto& device = devices[deviceIndex];
+			if (device.ClassCode != 0x01 || device.Subclass != 0x06 || device.ProgrammingInterface != 0x01) continue;
+			for (UINTN regionIndex = 0; regionIndex < regionCount; ++regionIndex)
+			{
+				const auto& region = regions[regionIndex];
+				if (region.Segment != device.Segment || device.Bus < region.StartBus || device.Bus > region.EndBus) continue;
+				auto& controller = Controllers[ControllerCount];
+				if (InitializeController(controller, region, device)) ++ControllerCount;
+				break;
+			}
+		}
+		return DeviceCount == 0 ? BlockIoStatus::NotFound : BlockIoStatus::Success;
+#endif
+	}
+
+	UINTN AhciController::GetDeviceCount()
+	{
+		return DeviceCount;
+	}
+
+	BlockDevice* AhciController::GetDevice(UINTN index)
+	{
+		if (index >= DeviceCount) return nullptr;
+		for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
+			for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+				if (Controllers[controllerIndex].Ports[portIndex].Present && index-- == 0)
+					return &Controllers[controllerIndex].Ports[portIndex].Device;
+		return nullptr;
+	}
+
+	BOOLEAN AhciController::UsesHardwareInterrupts()
+	{
+		return InterruptDrivenControllerCount != 0;
+	}
+}

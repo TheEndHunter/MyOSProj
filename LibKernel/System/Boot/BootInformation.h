@@ -5,7 +5,7 @@
 namespace Common::System::Boot
 {
 	// Shared data contract; firmware services and protocol pointers are not part of it.
-	inline constexpr UINT32 BootInformationVersion = 3;
+	inline constexpr UINT32 BootInformationVersion = 4;
 
 	enum class MemoryRegionType : UINT32
 	{
@@ -47,5 +47,6 @@ namespace Common::System::Boot
 		UINT64 KernelImageBase;
 		UINTN KernelImageSize;
 		UINT64 KernelEntryPoint;
+		UINT64 DeviceTreeAddress;
 	};
 }

@@ -1,4 +1,5 @@
 #include <Debugging/Debugger.h>
+#include <System/IO/Drivers/PS2Keyboard.h>
 
 namespace Common::Debugging
 {
@@ -45,13 +46,36 @@ namespace Common::Debugging
 	Common::System::Console::Status Debugger::PrintError(const CHAR16* message) const { return PrintTagged(u"[ERROR] ", message, FALSE); }
 	Common::System::Console::Status Debugger::PrintCritical(const CHAR16* message) const { return PrintTagged(u"[CRITICAL] ", message, FALSE); }
 
-	Common::System::Environment::KernelError Debugger::WaitForKey(CHAR16) const
+	Common::System::Environment::KernelError Debugger::WaitForKey(CHAR16 key) const
 	{
-		return Common::System::Environment::KernelError::InputReadFailed;
+		if (Kernel::IO::Drivers::PS2Keyboard::Initialize() != Kernel::IO::Drivers::PS2KeyboardStatus::Success)
+			return Common::System::Environment::KernelError::InputReadFailed;
+
+		for (;;)
+		{
+			CHAR16 pressedKey = 0;
+			const auto status = Kernel::IO::Drivers::PS2Keyboard::ReadKey(&pressedKey);
+			if (status == Kernel::IO::Drivers::PS2KeyboardStatus::Success && pressedKey == key)
+				return Common::System::Environment::KernelError::Success;
+			if (status != Kernel::IO::Drivers::PS2KeyboardStatus::Success &&
+				status != Kernel::IO::Drivers::PS2KeyboardStatus::NoKeyAvailable)
+				return Common::System::Environment::KernelError::InputReadFailed;
+		}
 	}
 
 	Common::System::Environment::KernelError Debugger::WaitForKey() const
 	{
-		return Common::System::Environment::KernelError::InputReadFailed;
+		if (Kernel::IO::Drivers::PS2Keyboard::Initialize() != Kernel::IO::Drivers::PS2KeyboardStatus::Success)
+			return Common::System::Environment::KernelError::InputReadFailed;
+
+		for (;;)
+		{
+			CHAR16 pressedKey = 0;
+			const auto status = Kernel::IO::Drivers::PS2Keyboard::ReadKey(&pressedKey);
+			if (status == Kernel::IO::Drivers::PS2KeyboardStatus::Success)
+				return Common::System::Environment::KernelError::Success;
+			if (status != Kernel::IO::Drivers::PS2KeyboardStatus::NoKeyAvailable)
+				return Common::System::Environment::KernelError::InputReadFailed;
+		}
 	}
 }

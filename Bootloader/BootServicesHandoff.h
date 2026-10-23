@@ -39,11 +39,30 @@ namespace Bootloader::Handoff
 			}
 			return 0;
 		}
+
+		UINT64 FindDeviceTreeAddress(const Efi::SystemTable* systemTable)
+		{
+			if (systemTable == nullptr || systemTable->ConfigurationTable == nullptr)
+				return 0;
+
+			for (UINTN index = 0; index < systemTable->NumberOfTableEntries; ++index)
+			{
+				const Efi::ConfigurationTable& entry = systemTable->ConfigurationTable[index];
+				if (IsGuidEqual(entry.VendorGuid, Efi::DtbTableGuid))
+					return reinterpret_cast<UINT64>(entry.VendorTable);
+			}
+			return 0;
+		}
 	}
 
 	inline UINT64 GetAcpiRootPointer(const Efi::SystemTable* systemTable)
 	{
 		return FindAcpiRootPointer(systemTable);
+	}
+
+	inline UINT64 GetDeviceTreeAddress(const Efi::SystemTable* systemTable)
+	{
+		return FindDeviceTreeAddress(systemTable);
 	}
 
 	// Produces a firmware-independent record. Call only when the kernel is ready to
@@ -88,6 +107,8 @@ namespace Bootloader::Handoff
 		info->Size = sizeof(Common::System::Boot::BootInformation);
 		if (info->AcpiRootPointer == 0)
 			info->AcpiRootPointer = FindAcpiRootPointer(systemTable);
+		if (info->DeviceTreeAddress == 0)
+			info->DeviceTreeAddress = FindDeviceTreeAddress(systemTable);
 
 		UINTN requiredSize = 0;
 		UINTN mapKey = 0;

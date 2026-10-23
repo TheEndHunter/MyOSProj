@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <System/MemoryManagement/GDT/GDT.h>
 
-#if defined(x86)
+#if defined(KERNEL_ARCH_X86)
 namespace Common::System::MemoryManagement::GDT::Architecture::X86
 {
 	GDTStatus Initialize();

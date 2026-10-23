@@ -1,8 +1,10 @@
 public _chkstk
+public __chkstk
 .model flat
 .code
 
 _chkstk proc
+__chkstk label near
     push    ecx             ; Save ECX
     lea     ecx, [esp + 8]  ; Get original ESP before the call
     

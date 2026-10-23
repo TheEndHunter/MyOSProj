@@ -1,14 +1,14 @@
 #include <System/MemoryManagement/GDT/GDT.h>
 
-#if defined(x64)
+#if defined(KERNEL_ARCH_X64)
 #include <System/MemoryManagement/GDT/X64/GDTX64.h>
-#elif defined(x86)
+#elif defined(KERNEL_ARCH_X86)
 #include <System/MemoryManagement/GDT/X86/GDTX86.h>
 #endif
 
 namespace Common::System::MemoryManagement::GDT
 {
-#if defined(x64)
+#if defined(KERNEL_ARCH_X64)
 	GDTStatus Initialize()
 	{
 		return Architecture::X64::Initialize();
@@ -38,7 +38,7 @@ namespace Common::System::MemoryManagement::GDT
 	{
 		return Architecture::X64::IsLoaded();
 	}
-#elif defined(x86)
+#elif defined(KERNEL_ARCH_X86)
 	GDTStatus Initialize()
 	{
 		return Architecture::X86::Initialize();
