@@ -2,7 +2,7 @@
 #include <System/Environment/Unicode/UTFCHAR.h>
 
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
 	const CHAR UTF<CHAR>::NewLine[3]{ '\r', '\n','\0'};
 	const CHAR UTF<CHAR>::NewLineChar[2]{ '\r', '\n'};
@@ -434,19 +434,19 @@ void UTF<CHAR>::Free(CHAR* str)
             return _CSTR_ABORTED; // fallback string for unknown status
         }
         }
-	const CHAR* UTF<CHAR>::ToString(const Common::System::MemoryManagement::AllocatorStatus status)
+	const CHAR* UTF<CHAR>::ToString(const Boot::System::MemoryManagement::AllocatorStatus status)
 	{
 		switch (status)
 		{
-		case Common::System::MemoryManagement::AllocatorStatus::Success:
+		case Boot::System::MemoryManagement::AllocatorStatus::Success:
 			return _CSTR_ALLOC_STATUS_SUCCESS;
-		case Common::System::MemoryManagement::AllocatorStatus::InvalidParameters:
+		case Boot::System::MemoryManagement::AllocatorStatus::InvalidParameters:
 			return _CSTR_ALLOC_STATUS_INVALID_PARAMETER;
-		case Common::System::MemoryManagement::AllocatorStatus::NotEnoughMemory:
+		case Boot::System::MemoryManagement::AllocatorStatus::NotEnoughMemory:
 			return _CSTR_ALLOC_STATUS_NOT_ENOUGH_MEMORY;
-		case Common::System::MemoryManagement::AllocatorStatus::NotEnoughPages:
+		case Boot::System::MemoryManagement::AllocatorStatus::NotEnoughPages:
 			return _CSTR_ALLOC_STATUS_NOT_ENOUGH_PAGES;
-		case Common::System::MemoryManagement::AllocatorStatus::AccessDenied:
+		case Boot::System::MemoryManagement::AllocatorStatus::AccessDenied:
 			return _CSTR_ALLOC_STATUS_ACCESS_DENIED;
 		default:
 			return _CSTR_ALLOC_STATUS_UNKNOWN;
@@ -692,11 +692,11 @@ void UTF<CHAR>::Free(CHAR* str)
 		return len;
 	}
 
-	Common::System::Optional<UINT64> UTF<CHAR>::IndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex, StringCulture culture)
+	Boot::System::Optional<UINT64> UTF<CHAR>::IndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex, StringCulture culture)
 	{
 		if (str == nullptr || value == nullptr)
 		{
-			return Common::System::Optional<UINT64>();
+			return Boot::System::Optional<UINT64>();
 		}
 
 		UINT64 strLength = Length(str);
@@ -704,7 +704,7 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		if (startIndex >= strLength || valueLength == 0 || strLength < valueLength)
 		{
-			return Common::System::Optional<UINT64>();
+			return Boot::System::Optional<UINT64>();
 		}
 
 		for (UINT64 idx = startIndex; idx <= strLength - valueLength; ++idx)
@@ -721,23 +721,23 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			if (match)
 			{
-				return Common::System::Optional<UINT64>(idx);
+				return Boot::System::Optional<UINT64>(idx);
 			}
 		}
-		return Common::System::Optional<UINT64>();
+		return Boot::System::Optional<UINT64>();
 	}
 
-	Common::System::Optional<UINT64> UTF<CHAR>::IndexOf(const CHAR* str, const CHAR value, UINT64 startIndex, StringCulture culture)
+	Boot::System::Optional<UINT64> UTF<CHAR>::IndexOf(const CHAR* str, const CHAR value, UINT64 startIndex, StringCulture culture)
 	{
 		CHAR tmp[2] = { value, '\0' };
 		return IndexOf(str, &tmp[0], startIndex, culture);
 	}
 
-	Common::System::Optional<UINT64> UTF<CHAR>::LastIndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex, StringCulture culture)
+	Boot::System::Optional<UINT64> UTF<CHAR>::LastIndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex, StringCulture culture)
 	{
 		if (str == nullptr || value == nullptr)
 		{
-			return Common::System::Optional<UINT64>();
+			return Boot::System::Optional<UINT64>();
 		}
 
 		UINT64 strLength = Length(str);
@@ -745,7 +745,7 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		if (valueLength == 0 || strLength < valueLength)
 		{
-			return Common::System::Optional<UINT64>();
+			return Boot::System::Optional<UINT64>();
 		}
 
 		UINT64 start = (startIndex == 0 || startIndex > strLength - valueLength) ? (strLength - valueLength) : startIndex;
@@ -762,18 +762,18 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			if (match)
 			{
-				return Common::System::Optional<UINT64>((UINT64)idx);
+				return Boot::System::Optional<UINT64>((UINT64)idx);
 			}
 		}
-		return Common::System::Optional<UINT64>();
+		return Boot::System::Optional<UINT64>();
 	}
 
 	BOOLEAN UTF<CHAR>::Compare(const CHAR* l, const CHAR* r, StringCulture culture)
 	{		
 		/*Check for isNullOrEmpty and Lengths, if they don't match, return FALSE*/
 
-		Common::System::Optional<UINT64> lLenOpt = Length(l);
-		Common::System::Optional<UINT64> rLenOpt = Length(r);
+		Boot::System::Optional<UINT64> lLenOpt = Length(l);
+		Boot::System::Optional<UINT64> rLenOpt = Length(r);
 		UINT64 lLength = lLenOpt.HasValue() ? lLenOpt.GetValue() : 0;
 		UINT64 rLength = rLenOpt.HasValue() ? rLenOpt.GetValue() : 0;
 
@@ -792,9 +792,9 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			/*Binary Comparison of string*/
 
@@ -807,9 +807,9 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			/*Binary Comparison, Ignoring Case of string*/
 
@@ -868,9 +868,9 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -881,9 +881,9 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -935,9 +935,9 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < valueLength; index++)
@@ -949,9 +949,9 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < valueLength; index++)
@@ -1006,9 +1006,9 @@ void UTF<CHAR>::Free(CHAR* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			UINT64 index = 0;
 		for (UINT64 index = 0; index <= strLength - valueLength; index++)
@@ -1033,9 +1033,9 @@ void UTF<CHAR>::Free(CHAR* str)
 			}
 			return FALSE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			UINT64 index = 0;
 		for (UINT64 index = 0; index <= strLength - valueLength; index++)
@@ -1267,9 +1267,9 @@ void UTF<CHAR>::Free(CHAR* str)
 		return result;
 	}
 
-    Common::System::Optional<UINT64> UTF<CHAR>::FromUTF16String(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize)
+    Boot::System::Optional<UINT64> UTF<CHAR>::FromUTF16String(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 srcLen = UTF<CHAR16>::Length(src);
         UINT64 needed = 0;
         for (UINT64 i = 0; i < srcLen; ++i)
@@ -1289,7 +1289,7 @@ void UTF<CHAR>::Free(CHAR* str)
             else if (w1 < 0x800) needed += 2;
             else needed += 3;
         }
-        if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < needed + 1) return Boot::System::Optional<UINT64>();
         UINT64 out = 0;
         for (UINT64 i = 0; i < srcLen; ++i)
         {
@@ -1336,12 +1336,12 @@ void UTF<CHAR>::Free(CHAR* str)
             }
         }
         outBuffer[out] = '\0';
-        return Common::System::Optional<UINT64>(out);
+        return Boot::System::Optional<UINT64>(out);
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR>::FromUTF8String(const CHAR8* src, CHAR* outBuffer, UINT64 outBufferSize)
+    Boot::System::Optional<UINT64> UTF<CHAR>::FromUTF8String(const CHAR8* src, CHAR* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 srcLen = UTF<CHAR8>::Length(src);
         UINT64 needed = 0;
         for (UINT64 i = 0; i < srcLen; )
@@ -1353,7 +1353,7 @@ void UTF<CHAR>::Free(CHAR* str)
             else if ((c & 0xF8) == 0xF0 && i + 3 < srcLen) { needed += 4; i += 4; }
             else { needed += 3; i += 1; }
         }
-        if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < needed + 1) return Boot::System::Optional<UINT64>();
         UINT64 out = 0;
         for (UINT64 i = 0; i < srcLen; )
         {
@@ -1365,7 +1365,7 @@ void UTF<CHAR>::Free(CHAR* str)
             outBuffer[out++] = (CHAR)0xEF; outBuffer[out++] = (CHAR)0xBF; outBuffer[out++] = (CHAR)0xBD; i += 1;
         }
         outBuffer[out] = '\0';
-        return Common::System::Optional<UINT64>(out);
+        return Boot::System::Optional<UINT64>(out);
     }
 	CHAR* UTF<CHAR>::FromUTF8String(const CHAR8* str)
 	{

@@ -3,7 +3,7 @@
 #include <SystemTable.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 	class Allocator;
 

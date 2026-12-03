@@ -1,6 +1,6 @@
 #include "PE32.h"
 
-namespace Common::FileTypes::PE
+namespace Kernel::FileTypes::PE
 {
 	struct BaseRelocationBlock
 	{
@@ -35,7 +35,7 @@ namespace Common::FileTypes::PE
 			return FALSE;
 		}
 
-		if (handle->SetPosition(offset) != Common::FileSystem::FileStatus::Success)
+		if (handle->SetPosition(offset) != Kernel::FileSystem::FileStatus::Success)
 		{
 			return FALSE;
 		}
@@ -201,14 +201,14 @@ namespace Common::FileTypes::PE
 			return;
 		}
 
-		if (handle->SetPosition(optionalHeaderOffset) != Common::FileSystem::FileStatus::Success)
+		if (handle->SetPosition(optionalHeaderOffset) != Kernel::FileSystem::FileStatus::Success)
 		{
 			return;
 		}
 		OptHdrCommon = PE32OptionHeader(handle);
 		if (isPE32Plus)
 		{
-			if (handle->SetPosition(optionalHeaderOffset + sizeof(OptHdrCommon)) != Common::FileSystem::FileStatus::Success)
+			if (handle->SetPosition(optionalHeaderOffset + sizeof(OptHdrCommon)) != Kernel::FileSystem::FileStatus::Success)
 			{
 				return;
 			}
@@ -221,7 +221,7 @@ namespace Common::FileTypes::PE
 		}
 		else
 		{
-			if (handle->SetPosition(optionalHeaderOffset + sizeof(OptHdrCommon)) != Common::FileSystem::FileStatus::Success)
+			if (handle->SetPosition(optionalHeaderOffset + sizeof(OptHdrCommon)) != Kernel::FileSystem::FileStatus::Success)
 			{
 				return;
 			}

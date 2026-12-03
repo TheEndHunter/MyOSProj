@@ -4,7 +4,7 @@
 #include <Debugging/Debugger.h>
 
 
-namespace Common::Graphics::Font::PCSF
+namespace Kernel::Graphics::Font::PCSF
 {
     const UINT8 PSF1_MAGIC[2] = { (UINT8)0x36, (UINT8)0x04 };
 
@@ -38,7 +38,7 @@ namespace Common::Graphics::Font::PCSF
 	{
 	public:
 		PCSF1Hdr();
-		PCSF1Hdr(Common::FileSystem::FileHandle* handle);
+		PCSF1Hdr(Kernel::FileSystem::FileHandle* handle);
 
 		UINT8 Magic[2];
 
@@ -58,7 +58,7 @@ namespace Common::Graphics::Font::PCSF
 		static void LoadDebugger(Debugging::Debugger* debugger);
 	public:
 		PCSF1();
-		PCSF1(Common::FileSystem::FileHandle* handle);
+		PCSF1(Kernel::FileSystem::FileHandle* handle);
 		PCSF1(const UINT8* data, UINTN size);
 		~PCSF1();
 		PCSF1(const PCSF1&) = delete;

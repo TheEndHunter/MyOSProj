@@ -17,13 +17,13 @@
 
 namespace Bootloader
 {
-    using namespace Common::FileSystem;
-    using namespace Common::System::Environment;
-    using namespace Common::Graphics;
-    using namespace Common::FileTypes::PE;
+    using namespace Boot::FileSystem;
+    using namespace Boot::System::Environment;
+    using namespace Boot::Graphics;
+    using namespace Boot::FileTypes::PE;
     using namespace Efi;
 
-    typedef void(CDECL*KrnlMain)(const Common::System::Boot::BootInformation* bootInformation);
+    typedef void(CDECL*KrnlMain)(const Boot::BootInformation* bootInformation);
 
     Status ConnectDeviceControllers(SystemTable* systemTable, Handle imageHandle)
     {
@@ -66,14 +66,14 @@ namespace Bootloader
             UINTN writeSize = sizeof(testMsg) - 1;
             writeStat = serial->Write(serial, &writeSize, (VOID*)testMsg);
         }*/
-        Common::System::MemoryManagement::AllocatorStatus allocatorStatus = Common::System::MemoryManagement::Allocator::SetEfiAllocator(sysTbl);
-        auto* alloc = Common::System::MemoryManagement::Allocator::GetInstance();
-        if (allocatorStatus != Common::System::MemoryManagement::AllocatorStatus::Success || alloc == nullptr || !alloc->IsInitalized())
+        Boot::System::MemoryManagement::AllocatorStatus allocatorStatus = Boot::System::MemoryManagement::Allocator::SetEfiAllocator(sysTbl);
+        auto* alloc = Boot::System::MemoryManagement::Allocator::GetInstance();
+        if (allocatorStatus != Boot::System::MemoryManagement::AllocatorStatus::Success || alloc == nullptr || !alloc->IsInitalized())
         {
             sysTbl->ConOut->OutputString(sysTbl->ConOut, u"Could Not Set EFI Allocator\r\n");
-            if (allocatorStatus != Common::System::MemoryManagement::AllocatorStatus::Success)
+            if (allocatorStatus != Boot::System::MemoryManagement::AllocatorStatus::Success)
             {
-                return Common::System::MemoryManagement::ToEfiStatus(allocatorStatus);
+                return Boot::System::MemoryManagement::ToEfiStatus(allocatorStatus);
             }
             return Efi::Status::OutOfResources;
         }
@@ -171,33 +171,65 @@ namespace Bootloader
         * Select highest resolution
         */
 
-        UINT32 modes = monitor->GetMaxMode();
-
-        UINTN modeInfoSize = sizeof(GraphicsOutputModeInformation);
-
-        UINTN maxH = 1280;
-        UINTN maxV = 720;
-        UINT32 HighestResMode = 0;
-
         MonitorMode* info = nullptr;
 
+        UINT32 modes = monitor->GetMaxMode();
+        UINT32 highestResMode = 0;
+        UINT64 maxArea = 0;
+
+        // Define your target aspect ratio (e.g., 16:9)
+        const UINT64 targetNum = 16;
+        const UINT64 targetDen = 9;
+
+        bool foundExactAspectRatio = false;
+
+        // Pass 1: Look for the highest resolution matching the target aspect ratio
         for (UINT32 i = 0; i < modes; i++)
         {
             info = monitor->GetMode(i);
-            if (info == nullptr) continue;
-            if (info->VerticalResolution == 0) continue;
+            if (info == nullptr || info->VerticalResolution == 0) continue;
 
-            // choose the mode with the largest area (width * height)
-            UINT64 area = (UINT64)info->HorizontalResolution * (UINT64)info->VerticalResolution;
-            if (area > (UINT64)maxH * (UINT64)maxV)
+            UINT64 w = info->HorizontalResolution;
+            UINT64 h = info->VerticalResolution;
+
+            // Check aspect ratio using cross-multiplication (w * targetDen == h * targetNum)
+            if (w * targetDen == h * targetNum)
             {
-                maxH = info->HorizontalResolution;
-                maxV = info->VerticalResolution;
-                HighestResMode = i;
+                UINT64 area = w * h;
+                if (area > maxArea)
+                {
+                    maxArea = area;
+                    highestResMode = i;
+                    foundExactAspectRatio = true;
+                }
             }
         }
-        
-        if (!monitor->SetMode(HighestResMode))
+
+        // Pass 2 (Fallback): If no mode matches the exact aspect ratio, 
+        // fall back to finding the absolute highest resolution available.
+        if (!foundExactAspectRatio)
+        {
+            maxArea = 0;
+            for (UINT32 i = 0; i < modes; i++)
+            {
+                info = monitor->GetMode(i);
+                if (info == nullptr || info->VerticalResolution == 0) continue;
+
+                UINT64 area = (UINT64)info->HorizontalResolution * (UINT64)info->VerticalResolution;
+                if (area > maxArea)
+                {
+                    maxArea = area;
+                    highestResMode = i;
+                }
+            }
+        }
+
+        // Optional: Retrieve final dimensions if needed after the loop
+        // info = monitor->GetMode(highestResMode);
+        // UINT64 maxH = info->HorizontalResolution;
+        // UINT64 maxV = info->VerticalResolution;
+
+        if (!monitor->SetMode(highestResMode))
         {
 			ThrowException(sysTbl, imgHndl, u"Could Not Set Highest Resolution Mode", Efi::Status::DeviceError);
         }/*
@@ -209,7 +241,7 @@ namespace Bootloader
 
         sysTbl->ConOut->SetCursorPosition(sysTbl->ConOut, 0, 0);
 
-        Common::Debugging::Debugger debug = Common::Debugging::Debugger(sysTbl);
+        Boot::Debugging::Debugger debug = Boot::Debugging::Debugger(sysTbl);
         if (debug.GetSerialStatus() == Status::Success)
         {
             debug.PrintInfoLine(u"Serial I/O protocol located");
@@ -222,8 +254,8 @@ namespace Bootloader
         {
             debug.PrintWarningLine(u"Serial I/O protocol unavailable");
         }
-        Common::FileSystem::SetFileSystemDebugger(&debug);
-        Common::FileSystem::ESP::SetESPDebugger(&debug);
+        Boot::FileSystem::SetFileSystemDebugger(&debug);
+        Boot::FileSystem::ESP::SetESPDebugger(&debug);
 
         Status connectionStatus = ConnectDeviceControllers(sysTbl, imgHndl);
         if (connectionStatus != Status::Success)
@@ -265,7 +297,7 @@ namespace Bootloader
         PrintInfoLine(sysTbl,u"Finding Kernel...");
         debug.PrintInfoLine(u"Locating Kernel.bin on SYS volume");
 
-        Common::FileSystem::FileInfo kernel = sysFs.GetFileInfo(u"Kernel.bin");
+        Boot::FileSystem::FileInfo kernel = sysFs.GetFileInfo(u"Kernel.bin");
 
         if (sysFs.LastStatus != Efi::Status::Success)
         {
@@ -281,7 +313,7 @@ namespace Bootloader
 			ThrowException(sysTbl, imgHndl, u"Kernel Not Found", Efi::Status::NotFound);
         }
 
-        Common::FileSystem::FileHandle kernelHandle = sysFs.OpenFile(&kernel, Common::FileSystem::FileMode::Read, kernel.Attribute);
+        Boot::FileSystem::FileHandle kernelHandle = sysFs.OpenFile(&kernel, Boot::FileSystem::FileMode::Read, kernel.Attribute);
 
         if (sysFs.LastStatus != Efi::Status::Success)
         {
@@ -312,7 +344,7 @@ namespace Bootloader
             PrintErrorLine(sysTbl, u"Invalid PE32 Section Header", Efi::Status::InvalidParameter);
             Print(sysTbl, UTF<CHAR16>::ToString(alloc->LastStatus()), Efi::ConsoleColor::_Error);
             WaitForAnyKey(sysTbl);
-            Exit(sysTbl, imgHndl, Common::System::MemoryManagement::ToEfiStatus(alloc->LastStatus()),0,nullptr);
+            Exit(sysTbl, imgHndl, Boot::System::MemoryManagement::ToEfiStatus(alloc->LastStatus()),0,nullptr);
             //ThrowException(sysTbl, imgHndl, u"Invalid PE32 Section Header", Efi::Status::InvalidParameter);
         }
 
@@ -442,8 +474,8 @@ namespace Bootloader
             return libFs.LastStatus;
         }
 
-        Common::FileSystem::FileInfo fontInfo = libFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
-        if (fontInfo == Common::FileSystem::Empty_FileInfo || fontInfo.FileSize == 0 ||
+        Boot::FileSystem::FileInfo fontInfo = libFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
+        if (fontInfo == Boot::FileSystem::Empty_FileInfo || fontInfo.FileSize == 0 ||
             fontInfo.FileSize > static_cast<UINT64>(static_cast<UINTN>(-1)))
         {
             ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", libFs.LastStatus);
@@ -458,7 +490,7 @@ namespace Bootloader
             return Status::OutOfResources;
         }
 
-        Common::FileSystem::FileHandle fontHandle = libFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Common::FileSystem::FileMode::Read, Common::FileSystem::FileAttribute::ReadOnly);
+        Boot::FileSystem::FileHandle fontHandle = libFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Boot::FileSystem::FileMode::Read, Boot::FileSystem::FileAttribute::ReadOnly);
         if (libFs.LastStatus != Status::Success || !fontHandle.IsValid())
         {
             ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", libFs.LastStatus);
@@ -478,8 +510,8 @@ namespace Bootloader
         }
         debug.PrintInfoLine(u"Kernel font data read");
 
-        Common::System::Boot::BootInformation bootInformation{};
-        bootInformation.Version = Common::System::Boot::BootInformationVersion;
+        Boot::BootInformation bootInformation{};
+        bootInformation.Version = Boot::BootInformationVersion;
         bootInformation.Size = sizeof(bootInformation);
         bootInformation.AcpiRootPointer = Handoff::GetAcpiRootPointer(sysTbl);
         bootInformation.DeviceTreeAddress = Handoff::GetDeviceTreeAddress(sysTbl);
@@ -491,7 +523,7 @@ namespace Bootloader
         bootInformation.Framebuffer.Height = monitor->GetVerticalResolution();
         bootInformation.Framebuffer.PixelsPerScanLine = monitor->GetPixelsPerScanLine();
         bootInformation.Framebuffer.PixelFormat = static_cast<UINT32>(monitor->GetPixelFormat());
-        const Common::Graphics::PixelBitMask pixelBitMask = monitor->GetPixelBitMask();
+        const Boot::Graphics::PixelBitMask pixelBitMask = monitor->GetPixelBitMask();
         bootInformation.Framebuffer.RedMask = pixelBitMask.RedMask;
         bootInformation.Framebuffer.GreenMask = pixelBitMask.GreenMask;
         bootInformation.Framebuffer.BlueMask = pixelBitMask.BlueMask;
@@ -500,7 +532,7 @@ namespace Bootloader
         bootInformation.KernelImageSize = krnlPE.SizeOfDataBuffer;
         bootInformation.KernelEntryPoint = reinterpret_cast<UINT64>(krnlPE.GetEntryPoint());
 
-        Common::System::Boot::BootInformation* handoffInformation = nullptr;
+        Boot::BootInformation* handoffInformation = nullptr;
         debug.PrintInfoLine(u"Kernel image base");
         debug.PrintInfoLine(UTF<CHAR16>::ToHex(bootInformation.KernelImageBase));
         debug.PrintInfoLine(u"Kernel entry point");

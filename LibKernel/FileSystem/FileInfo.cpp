@@ -1,9 +1,9 @@
 #include "FileInfo.h"
 #include <System/IO/FileSystems/FAT.h>
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
-	FileInfo FileInfo::Create(const Common::System::IO::FileSystems::FAT::FATDirectoryEntry& entry, const CHAR16* fileName)
+	FileInfo FileInfo::Create(const Kernel::System::IO::FileSystems::FAT::FATDirectoryEntry& entry, const CHAR16* fileName)
 	{
 		FileInfo info{};
 		info.Size = sizeof(FileInfo);

@@ -1,7 +1,7 @@
 #pragma once
 #include "TypeDefs.h"
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
 	enum StringComparisonMode
 	{

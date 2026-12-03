@@ -3,12 +3,12 @@
 #include <System/IO/BlockDevice.h>
 #include <FileSystem/VolumeInfo.h>
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Kernel::System::IO::FileSystems::FAT
 {
 	class FATVolume;
 }
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
     struct VolumeHandle
     {
@@ -18,7 +18,7 @@ namespace Common::FileSystem
         VolumeInfo Info{};
 
         static VolumeHandle Create(Kernel::IO::BlockDevice* device, UINT64 firstBlock, UINT64 blockCount);
-        Kernel::IO::BlockIoStatus Mount(Common::System::IO::FileSystems::FAT::FATVolume* volume) const;
+        Kernel::IO::BlockIoStatus Mount(Kernel::System::IO::FileSystems::FAT::FATVolume* volume) const;
 
         BOOLEAN IsValid() const
         {

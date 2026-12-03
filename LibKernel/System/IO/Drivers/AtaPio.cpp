@@ -66,6 +66,16 @@ namespace Kernel::IO::Drivers
 				destination[i * 2 + 1] = static_cast<UINT8>(word >> 8);
 			}
 		}
+
+		void WriteSectorData(UINT16 ioBase, const UINT8* source)
+		{
+			for (UINTN i = 0; i < SectorSize / sizeof(UINT16); ++i)
+			{
+				const UINT16 word = static_cast<UINT16>(source[i * 2]) |
+					(static_cast<UINT16>(source[i * 2 + 1]) << 8);
+				__outword(ioBase, word);
+			}
+		}
 	}
 
 	const BlockDeviceOperations AtaPioDevice::s_operations =
@@ -122,7 +132,7 @@ namespace Kernel::IO::Drivers
 		m_blockDevice.Operations = &s_operations;
 		m_blockDevice.BlockCount = m_supportsLba48 ? lba48Sectors : lba28Sectors;
 		m_blockDevice.BlockSize = SectorSize;
-		m_blockDevice.IsReadOnly = TRUE;
+		m_blockDevice.IsReadOnly = FALSE;
 		return TRUE;
 	}
 
@@ -193,6 +203,93 @@ namespace Kernel::IO::Drivers
 		return BlockIoStatus::Success;
 	}
 
+	BlockIoStatus AtaPioDevice::Write(UINT64 firstBlock, UINTN blockCount, const void* buffer)
+	{
+		if (buffer == nullptr || blockCount == 0)
+			return BlockIoStatus::InvalidParameters;
+
+		const UINT8* input = static_cast<const UINT8*>(buffer);
+		UINT64 currentBlock = firstBlock;
+		UINTN remaining = blockCount;
+
+		while (remaining != 0)
+		{
+			UINT16 chunk = static_cast<UINT16>(remaining > 255 ? 255 : remaining);
+			if (!m_supportsLba48)
+			{
+				if (currentBlock > 0x0FFFFFFF)
+					return BlockIoStatus::OutOfRange;
+				const UINT64 blocksUntilLba28Limit = 0x10000000ULL - currentBlock;
+				if (chunk > blocksUntilLba28Limit)
+					chunk = static_cast<UINT16>(blocksUntilLba28Limit);
+			}
+			else if (currentBlock > 0xFFFFFFFFFFFFULL)
+			{
+				return BlockIoStatus::OutOfRange;
+			}
+
+			if (!WaitNotBusy(m_ioBase))
+				return BlockIoStatus::IoError;
+
+			if (m_supportsLba48)
+			{
+				__outbyte(m_ioBase + 6, static_cast<UINT8>(0x40 | (m_drive << 4)));
+				Delay400ns(m_controlBase);
+				__outbyte(m_ioBase + 2, 0);
+				__outbyte(m_ioBase + 3, static_cast<UINT8>(currentBlock >> 24));
+				__outbyte(m_ioBase + 4, static_cast<UINT8>(currentBlock >> 32));
+				__outbyte(m_ioBase + 5, static_cast<UINT8>(currentBlock >> 40));
+				__outbyte(m_ioBase + 2, static_cast<UINT8>(chunk));
+				__outbyte(m_ioBase + 3, static_cast<UINT8>(currentBlock));
+				__outbyte(m_ioBase + 4, static_cast<UINT8>(currentBlock >> 8));
+				__outbyte(m_ioBase + 5, static_cast<UINT8>(currentBlock >> 16));
+				__outbyte(m_ioBase + 7, 0x34); // WRITE SECTORS EXT
+			}
+			else
+			{
+				__outbyte(m_ioBase + 6, static_cast<UINT8>(0xE0 | (m_drive << 4) | ((currentBlock >> 24) & 0x0F)));
+				Delay400ns(m_controlBase);
+				__outbyte(m_ioBase + 2, static_cast<UINT8>(chunk));
+				__outbyte(m_ioBase + 3, static_cast<UINT8>(currentBlock));
+				__outbyte(m_ioBase + 4, static_cast<UINT8>(currentBlock >> 8));
+				__outbyte(m_ioBase + 5, static_cast<UINT8>(currentBlock >> 16));
+				__outbyte(m_ioBase + 7, 0x30); // WRITE SECTORS
+			}
+
+			for (UINT16 sector = 0; sector < chunk; ++sector)
+			{
+				const BlockIoStatus waitStatus = WaitForData(m_ioBase);
+				if (waitStatus != BlockIoStatus::Success)
+					return waitStatus;
+				WriteSectorData(m_ioBase, input);
+				input += SectorSize;
+				++currentBlock;
+				--remaining;
+			}
+		}
+
+		return Flush();
+	}
+
+	BlockIoStatus AtaPioDevice::Flush()
+	{
+		if (!WaitNotBusy(m_ioBase))
+			return BlockIoStatus::IoError;
+
+		__outbyte(m_ioBase + 6, static_cast<UINT8>(0xE0 | (m_drive << 4)));
+		Delay400ns(m_controlBase);
+		__outbyte(m_ioBase + 7, m_supportsLba48 ? 0xEA : 0xE7); // FLUSH CACHE EXT / FLUSH CACHE
+
+		if (!WaitNotBusy(m_ioBase))
+			return BlockIoStatus::IoError;
+
+		const UINT8 status = __inbyte(m_ioBase + 7);
+		if ((status & (StatusError | StatusDeviceFault)) != 0)
+			return BlockIoStatus::IoError;
+
+		return BlockIoStatus::Success;
+	}
+
 	BlockIoStatus AtaPioDevice::ReadOperation(void* context, UINT64 firstBlock, UINTN blockCount, void* buffer)
 	{
 		if (context == nullptr)
@@ -200,14 +297,18 @@ namespace Kernel::IO::Drivers
 		return static_cast<AtaPioDevice*>(context)->Read(firstBlock, blockCount, buffer);
 	}
 
-	BlockIoStatus AtaPioDevice::WriteOperation(void*, UINT64, UINTN, const void*)
+	BlockIoStatus AtaPioDevice::WriteOperation(void* context, UINT64 firstBlock, UINTN blockCount, const void* buffer)
 	{
-		return BlockIoStatus::ReadOnly;
+		if (context == nullptr)
+			return BlockIoStatus::NotReady;
+		return static_cast<AtaPioDevice*>(context)->Write(firstBlock, blockCount, buffer);
 	}
 
-	BlockIoStatus AtaPioDevice::FlushOperation(void*)
+	BlockIoStatus AtaPioDevice::FlushOperation(void* context)
 	{
-		return BlockIoStatus::Unsupported;
+		if (context == nullptr)
+			return BlockIoStatus::NotReady;
+		return static_cast<AtaPioDevice*>(context)->Flush();
 	}
 
 	BOOLEAN AtaPioDevice::IsPresent() const
@@ -261,6 +362,16 @@ namespace Kernel::IO::Drivers
 	}
 
 	BlockIoStatus AtaPioDevice::Read(UINT64, UINTN, void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BlockIoStatus AtaPioDevice::Write(UINT64, UINTN, const void*)
+	{
+		return BlockIoStatus::Unsupported;
+	}
+
+	BlockIoStatus AtaPioDevice::Flush()
 	{
 		return BlockIoStatus::Unsupported;
 	}

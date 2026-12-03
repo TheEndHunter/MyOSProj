@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <Protocols/IO/Media/FileAttributes.h>
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	enum FileAttribute : UINT64
 	{

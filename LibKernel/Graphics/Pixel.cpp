@@ -1,6 +1,6 @@
 #include <Graphics/Pixel.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	Pixel1Bpp::Pixel1Bpp()
 	{

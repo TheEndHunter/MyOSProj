@@ -9,7 +9,7 @@
 #include <SystemTable.h>
 #include <Handle.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	struct RenderContext
 	{

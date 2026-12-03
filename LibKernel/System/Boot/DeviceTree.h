@@ -2,7 +2,7 @@
 
 #include <TypeDefs.h>
 
-namespace Common::System::Boot
+namespace Kernel::System::Boot
 {
 	struct DeviceTreePciEcamRegion
 	{

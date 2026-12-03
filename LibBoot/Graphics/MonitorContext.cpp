@@ -1,7 +1,7 @@
 #include "MonitorContext.h"
 #include <System\MemoryManagement\Allocator.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	MonitorContext::MonitorContext()
 	{
@@ -24,27 +24,32 @@ namespace Common::Graphics
 		if (maxMode == 0)
 		{
 			return;
-		};
+		}
 
 		currentModeNumber = ptr->Mode->Mode;
-		currentMode = nullptr;
 
-		auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+		auto allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 		modes = allocator->AllocateZeroedArray<MonitorMode>(maxMode);
 
 		if (modes == nullptr)
 		{
 			maxMode = 0;
 			return;
-		};
-
-		for (UINT32 i = 0; i < maxMode; i++)
-		{			
-			ptr->SetMode(ptr, i);
-
-			new(&modes[i]) MonitorMode(ptr->Mode);
 		}
-		ptr->SetMode(ptr, currentModeNumber);
+
+		// Loop through all modes and query them safely without switching video modes
+		for (UINT32 i = 0; i < maxMode; i++)
+		{
+			UINTN infoSize = 0;
+			Efi::GraphicsOutputModeInformation* modeInfo = nullptr;
+
+			// QueryMode fetches the details for mode 'i' instantly
+			if (ptr->QueryMode(ptr, i, &infoSize, &modeInfo) == Efi::Status::Success)
+			{
+				new(&modes[i]) MonitorMode(modeInfo, ptr->Mode->FrameBufferBase);
+			}
+		}
+
 		currentMode = &modes[currentModeNumber];
 	}
 
@@ -58,16 +63,19 @@ namespace Common::Graphics
 		return &modes[modeNumber];
 	}
 
+	// Inside SetMode:
 	BOOLEAN MonitorContext::SetMode(UINT32 modeNumber)
 	{
 		Efi::Status s = protocol->SetMode(protocol, modeNumber);
-		
-		if(s != Efi::Status::Success)
+
+		if (s != Efi::Status::Success)
 		{
 			return FALSE;
 		}
 		currentModeNumber = modeNumber;
 		currentMode = &modes[modeNumber];
+		currentMode->FrameBufferBase = protocol->Mode->FrameBufferBase;
+		currentMode->FrameBufferSize = protocol->Mode->FrameBufferSize;
 
 		return TRUE;
 	}

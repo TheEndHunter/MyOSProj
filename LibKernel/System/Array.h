@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System
+namespace Kernel::System
 {
 	template<typename Type>
 	struct Array

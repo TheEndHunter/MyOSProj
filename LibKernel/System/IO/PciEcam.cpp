@@ -43,6 +43,13 @@ namespace
 		return TRUE;
 	}
 
+	BOOLEAN HasSignature(const UINT8* bytes, const CHAR* signature, UINTN length)
+	{
+		for (UINTN index = 0; index < length; ++index)
+			if (bytes[index] != static_cast<UINT8>(signature[index])) return FALSE;
+		return TRUE;
+	}
+
 	Kernel::IO::Pci::PciEcamStatus AppendMcfgRegions(
 		const UINT8* table,
 		Kernel::IO::Pci::PciEcamRegion* regions,
@@ -142,7 +149,7 @@ namespace
 namespace Kernel::IO::Pci
 {
 	PciEcamStatus PciEcam::DiscoverRegions(
-		const Common::System::Boot::BootInformation* bootInformation,
+		const Kernel::System::Boot::BootInformation* bootInformation,
 		PciEcamRegion* regions,
 		UINTN regionCapacity,
 		UINTN* regionCount)
@@ -150,8 +157,8 @@ namespace Kernel::IO::Pci
 		if (regionCount == nullptr || (regionCapacity != 0 && regions == nullptr)) return PciEcamStatus::InvalidParameters;
 		*regionCount = 0;
 		if (bootInformation == nullptr ||
-			bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation))
+			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
 			return PciEcamStatus::InvalidBootInformation;
 
 		PciEcamRegion localRegions[MaximumEcamRegions]{};
@@ -166,9 +173,9 @@ namespace Kernel::IO::Pci
 		}
 		if (acpiStatus != PciEcamStatus::NoHostBridge) return acpiStatus;
 
-		Common::System::Boot::DeviceTreePciEcamRegion treeRegions[MaximumEcamRegions]{};
+		Kernel::System::Boot::DeviceTreePciEcamRegion treeRegions[MaximumEcamRegions]{};
 		UINTN treeCount = 0;
-		if (bootInformation->DeviceTreeAddress != 0 && !Common::System::Boot::FindDeviceTreePciEcamRegions(
+		if (bootInformation->DeviceTreeAddress != 0 && !Kernel::System::Boot::FindDeviceTreePciEcamRegions(
 			bootInformation->DeviceTreeAddress, treeRegions, MaximumEcamRegions, &treeCount))
 			return PciEcamStatus::InvalidDeviceTree;
 		if (treeCount == 0) return PciEcamStatus::NoHostBridge;

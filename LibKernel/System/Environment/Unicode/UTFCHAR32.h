@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <System/Environment/Unicode/UTFTemplate.h>
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
     template<>
     class UTF<CHAR32>
@@ -45,9 +45,9 @@ namespace Common::System::Environment
         static CHAR32* FromUTF16String(const CHAR16* str);
         static CHAR32* FromCString(const CHAR* str);
 
-        static Common::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR32* outBuffer, UINT64 outBufferSize);
-        static Common::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR32* outBuffer, UINT64 outBufferSize);
-        static Common::System::Optional<UINT64> FromCString(const CHAR* src, CHAR32* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR32* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR32* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromCString(const CHAR* src, CHAR32* outBuffer, UINT64 outBufferSize);
 
         static UINT64 Length(const CHAR32* str);
         static BOOLEAN Compare(const CHAR32* l, const CHAR32* r, StringCulture culture);
@@ -58,10 +58,10 @@ namespace Common::System::Environment
         static BOOLEAN IsNullOrWhiteSpace(const CHAR32* str);
         static BOOLEAN IsNullEmptyOrWhiteSpace(const CHAR32* str);
 
-        static Common::System::Optional<UINT64> IndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture);
-        static Common::System::Optional<UINT64> IndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture);
-        static Common::System::Optional<UINT64> LastIndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture);
-        static Common::System::Optional<UINT64> LastIndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture);
+        static Kernel::System::Optional<UINT64> IndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture);
+        static Kernel::System::Optional<UINT64> IndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture);
 
         static CHAR32** Split(const CHAR32* str, const CHAR32* separator, OUT UINT64* count);
         static CHAR32** Split(const CHAR32* str, const CHAR32 separator, OUT UINT64* count);

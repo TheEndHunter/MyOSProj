@@ -1,7 +1,7 @@
 #include <FileTypes/PCSF/PCSF2.h>
 #include<System/MemoryManagement/Allocator.h>
 
-namespace Common::Graphics::Font::PCSF
+namespace Boot::Graphics::Font::PCSF
 {
 	PCSF2::PCSF2()
 	{
@@ -10,7 +10,7 @@ namespace Common::Graphics::Font::PCSF
 		Glyphs._8 = nullptr;
 	}
 
-	PCSF2::PCSF2(Common::FileSystem::FileHandle* handle)
+	PCSF2::PCSF2(Boot::FileSystem::FileHandle* handle)
 	{
 		Header = PCSF2Hdr(handle);
 		Glyphs = { 0 };
@@ -38,7 +38,7 @@ namespace Common::Graphics::Font::PCSF
 		Width = 0;
 	}
 
-	PCSF2Hdr::PCSF2Hdr(Common::FileSystem::FileHandle* handle)
+	PCSF2Hdr::PCSF2Hdr(Boot::FileSystem::FileHandle* handle)
 	{
 		handle->SetPosition(0UL);
 		handle->Read<UINT8>(Magic, 4);

@@ -6,7 +6,7 @@
 #include <System/MemoryManagement/GDT/X86/GDTX86.h>
 #endif
 
-namespace Common::System::MemoryManagement::GDT
+namespace Boot::System::MemoryManagement::GDT
 {
 #if defined(x64)
 	GDTStatus Initialize()

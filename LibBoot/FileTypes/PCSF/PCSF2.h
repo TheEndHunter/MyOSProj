@@ -2,7 +2,7 @@
 #include <Typedefs.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::Graphics::Font::PCSF
+namespace Boot::Graphics::Font::PCSF
 {
     const UINT8 PCSF2_MAGIC[4] = { (UINT8)0x72, (UINT8)0xb5, (UINT8)0x4a, (UINT8)0x86 };
 
@@ -20,7 +20,7 @@ namespace Common::Graphics::Font::PCSF
 	{
 	public:
 		PCSF2Hdr();
-		PCSF2Hdr(Common::FileSystem::FileHandle* handle);
+		PCSF2Hdr(Boot::FileSystem::FileHandle* handle);
 
 		UINT8 Magic[4];
 		UINT32 Version;
@@ -39,7 +39,7 @@ namespace Common::Graphics::Font::PCSF
 	{
 	public:
 		PCSF2();
-		PCSF2(Common::FileSystem::FileHandle* handle);
+		PCSF2(Boot::FileSystem::FileHandle* handle);
 
 		PCSF2Hdr Header;
 		BOOLEAN IsValid();

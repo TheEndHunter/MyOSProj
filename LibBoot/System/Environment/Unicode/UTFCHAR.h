@@ -3,7 +3,7 @@
 #include <System/Optional.h>
 #include <System/Environment/Unicode/UTFTemplate.h>
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
 	template<>
 	struct UTF<CHAR>
@@ -54,7 +54,7 @@ namespace Common::System::Environment
 
 		static CHAR* ToString(const Efi::Guid guid);
 		static const CHAR* ToString(const Efi::Status status);
-		static const CHAR* ToString(const Common::System::MemoryManagement::AllocatorStatus status);
+		static const CHAR* ToString(const Boot::System::MemoryManagement::AllocatorStatus status);
 		static CHAR* ToString(const INT16 value);
 		static CHAR* ToString(const INT32 value);
 		static CHAR* ToString(const INT64 value);
@@ -68,10 +68,10 @@ namespace Common::System::Environment
 		static const CHAR* ToString(const BOOLEAN boolean);
 
         static UINT64 Length(const CHAR* str);
-		static Common::System::Optional<UINT64> IndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-		static Common::System::Optional<UINT64> IndexOf(const CHAR* str, const CHAR value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-		static Common::System::Optional<UINT64> LastIndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-		static Common::System::Optional<UINT64> LastIndexOf(const CHAR* str, const CHAR value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+		static Boot::System::Optional<UINT64> IndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+		static Boot::System::Optional<UINT64> IndexOf(const CHAR* str, const CHAR value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+		static Boot::System::Optional<UINT64> LastIndexOf(const CHAR* str, const CHAR* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+		static Boot::System::Optional<UINT64> LastIndexOf(const CHAR* str, const CHAR value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
 		static BOOLEAN Compare(const CHAR* l, const CHAR* r, StringCulture culture = InvariantCulture);
 		static BOOLEAN StartsWith(const CHAR* str, const CHAR* value, StringCulture culture = InvariantCulture);
 		static BOOLEAN EndsWith(const CHAR* str, const CHAR* value, StringCulture culture = InvariantCulture);
@@ -87,8 +87,8 @@ namespace Common::System::Environment
 	/// Buffer overload returns Optional(length) and writes to caller-provided buffer.
 	static CHAR* FromUTF8String(const CHAR8* str);
 
-	static Common::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize);
-	static Common::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR* outBuffer, UINT64 outBufferSize);
+	static Boot::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize);
+	static Boot::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR* outBuffer, UINT64 outBufferSize);
 
 	static void FreeSplit(CHAR** arr, UINT64 count);
 	static void Free(CHAR* str);

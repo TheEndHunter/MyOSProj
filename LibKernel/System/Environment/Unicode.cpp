@@ -2,7 +2,7 @@
 
 namespace Kernel::System::Environment
 {
-	BOOLEAN Unicode::IsScalarValue(UINT32 codePoint)
+	BOOLEAN Unicode::IsScalarValue(CHAR32 codePoint)
 	{
 		return codePoint <= 0x10FFFF && (codePoint < 0xD800 || codePoint > 0xDFFF);
 	}
@@ -83,7 +83,7 @@ namespace Kernel::System::Environment
 		return { first, 1, TRUE };
 	}
 
-	UnicodeDecodeResult Unicode::DecodeUtf32(const UINT32* text, UINTN length)
+	UnicodeDecodeResult Unicode::DecodeUtf32(const CHAR32* text, UINTN length)
 	{
 		if (text == nullptr || length == 0)
 			return { UnicodeReplacementCharacter, 0, FALSE };

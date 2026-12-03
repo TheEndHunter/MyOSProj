@@ -4,7 +4,7 @@
 #include <System/Optional.h>
 #include "UnicodeCaseFolding.h"
 
-namespace Common::System::Environment::UTFHelpers
+namespace Kernel::System::Environment::UTFHelpers
 {
     template<typename CharT>
     inline UINT64 Length(const CharT* str)
@@ -41,7 +41,7 @@ namespace Common::System::Environment::UTFHelpers
         if (cp >= 0x0391 && cp <= 0x03A9) return (CharT)(cp + 0x20);
         if (cp >= 0x0410 && cp <= 0x042F) return (CharT)(cp + 0x20);
         // Otherwise consult the data-driven folding table (placeholder)
-        UINT32 folded = Common::System::Environment::Unicode::FoldCodePoint(cp);
+        UINT32 folded = Kernel::System::Environment::Unicode::FoldCodePoint(cp);
         return (CharT)folded;
     }
 
@@ -56,14 +56,14 @@ namespace Common::System::Environment::UTFHelpers
 
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = 0; i < lLen; ++i) if (l[i] != r[i]) return FALSE;
             return TRUE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = 0; i < lLen; ++i)
             {
                 // Use case folding helper for canonical comparison. Currently implements ASCII fold; extend for full Unicode.
@@ -87,14 +87,14 @@ namespace Common::System::Environment::UTFHelpers
         if (sLen < vLen) return FALSE;
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = 0; i < vLen; ++i) if (str[i] != value[i]) return FALSE;
             return TRUE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = 0; i < vLen; ++i)
             {
                 CharT a = CaseFold<CharT>(str[i]); CharT b = CaseFold<CharT>(value[i]);
@@ -115,14 +115,14 @@ namespace Common::System::Environment::UTFHelpers
         if (sLen < vLen) return FALSE;
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = 0; i < vLen; ++i) if (str[sLen - vLen + i] != value[i]) return FALSE;
             return TRUE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = 0; i < vLen; ++i)
             {
                 CharT a = CaseFold<CharT>(str[sLen - vLen + i]); CharT b = CaseFold<CharT>(value[i]);
@@ -143,9 +143,9 @@ namespace Common::System::Environment::UTFHelpers
         if (sLen < vLen) return FALSE;
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = 0; i <= sLen - vLen; ++i)
             {
                 if (str[i] == value[0])
@@ -156,9 +156,9 @@ namespace Common::System::Environment::UTFHelpers
                 }
             }
             return FALSE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = 0; i <= sLen - vLen; ++i)
             {
                 CharT a = CaseFold<CharT>(str[i]); CharT b = CaseFold<CharT>(value[0]);
@@ -192,30 +192,30 @@ namespace Common::System::Environment::UTFHelpers
     }
 
     template<typename CharT>
-    inline Common::System::Optional<UINT64> IndexOf(const CharT* str, const CharT* value, UINT64 startIndex, StringCulture culture)
+    inline Kernel::System::Optional<UINT64> IndexOf(const CharT* str, const CharT* value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr || value == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr || value == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 sLen = Length(str); UINT64 vLen = Length(value);
-        if (startIndex >= sLen) return Common::System::Optional<UINT64>();
-        if (vLen == 0) return Common::System::Optional<UINT64>(startIndex);
+        if (startIndex >= sLen) return Kernel::System::Optional<UINT64>();
+        if (vLen == 0) return Kernel::System::Optional<UINT64>(startIndex);
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = startIndex; i <= sLen - vLen; ++i)
             {
                 if (str[i] == value[0])
                 {
                     BOOLEAN match = TRUE;
                     for (UINT64 j = 0; j < vLen; ++j) if (str[i+j] != value[j]) { match = FALSE; break; }
-                    if (match) return Common::System::Optional<UINT64>(i);
+                    if (match) return Kernel::System::Optional<UINT64>(i);
                 }
             }
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+            return Kernel::System::Optional<UINT64>();
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = startIndex; i <= sLen - vLen; ++i)
             {
                 CharT a = CaseFold<CharT>(str[i]); CharT b = CaseFold<CharT>(value[0]);
@@ -227,70 +227,70 @@ namespace Common::System::Environment::UTFHelpers
                         CharT aa = CaseFold<CharT>(str[i+j]); CharT bb = CaseFold<CharT>(value[j]);
                         if (aa != bb) { match = FALSE; break; }
                     }
-                    if (match) return Common::System::Optional<UINT64>(i);
+                    if (match) return Kernel::System::Optional<UINT64>(i);
                 }
             }
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         default:
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         }
     }
 
     template<typename CharT>
-    inline Common::System::Optional<UINT64> IndexOf(const CharT* str, const CharT value, UINT64 startIndex, StringCulture culture)
+    inline Kernel::System::Optional<UINT64> IndexOf(const CharT* str, const CharT value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 sLen = Length(str);
-        if (startIndex >= sLen) return Common::System::Optional<UINT64>();
+        if (startIndex >= sLen) return Kernel::System::Optional<UINT64>();
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
-            for (UINT64 i = startIndex; i < sLen; ++i) if (str[i] == value) return Common::System::Optional<UINT64>(i);
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
+            for (UINT64 i = startIndex; i < sLen; ++i) if (str[i] == value) return Kernel::System::Optional<UINT64>(i);
+            return Kernel::System::Optional<UINT64>();
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             {
                 CharT rb = value; if (rb >= (CharT)'a' && rb <= (CharT)'z') rb = (CharT)(rb - 32);
                 for (UINT64 i = startIndex; i < sLen; ++i)
                 {
                     CharT a = str[i]; if (a >= (CharT)'a' && a <= (CharT)'z') a = (CharT)(a - 32);
-                    if (a == rb) return Common::System::Optional<UINT64>(i);
+                    if (a == rb) return Kernel::System::Optional<UINT64>(i);
                 }
-                return Common::System::Optional<UINT64>();
+                return Kernel::System::Optional<UINT64>();
             }
         default:
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         }
     }
 
     template<typename CharT>
-    inline Common::System::Optional<UINT64> LastIndexOf(const CharT* str, const CharT* value, UINT64 startIndex, StringCulture culture)
+    inline Kernel::System::Optional<UINT64> LastIndexOf(const CharT* str, const CharT* value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr || value == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr || value == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 sLen = Length(str); UINT64 vLen = Length(value);
-        if (sLen < vLen) return Common::System::Optional<UINT64>();
-        if (startIndex >= sLen) return Common::System::Optional<UINT64>();
+        if (sLen < vLen) return Kernel::System::Optional<UINT64>();
+        if (startIndex >= sLen) return Kernel::System::Optional<UINT64>();
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
             for (UINT64 i = startIndex; i <= sLen - vLen; ++i)
             {
                 if (str[i] == value[0])
                 {
                     BOOLEAN match = TRUE;
                     for (UINT64 j = 0; j < vLen; ++j) if (str[i+j] != value[j]) { match = FALSE; break; }
-                    if (match) return Common::System::Optional<UINT64>(i);
+                    if (match) return Kernel::System::Optional<UINT64>(i);
                 }
             }
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+            return Kernel::System::Optional<UINT64>();
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             for (UINT64 i = startIndex; i <= sLen - vLen; ++i)
             {
                 CharT a = CaseFold<CharT>(str[i]); CharT b = CaseFold<CharT>(value[0]);
@@ -302,42 +302,42 @@ namespace Common::System::Environment::UTFHelpers
                         CharT aa = CaseFold<CharT>(str[i+j]); CharT bb = CaseFold<CharT>(value[j]);
                         if (aa != bb) { match = FALSE; break; }
                     }
-                    if (match) return Common::System::Optional<UINT64>(i);
+                    if (match) return Kernel::System::Optional<UINT64>(i);
                 }
             }
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         default:
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         }
     }
 
     template<typename CharT>
-    inline Common::System::Optional<UINT64> LastIndexOf(const CharT* str, const CharT value, UINT64 startIndex, StringCulture culture)
+    inline Kernel::System::Optional<UINT64> LastIndexOf(const CharT* str, const CharT value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 sLen = Length(str);
-        if (startIndex >= sLen) return Common::System::Optional<UINT64>();
+        if (startIndex >= sLen) return Kernel::System::Optional<UINT64>();
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
-            for (UINT64 i = startIndex; i < sLen; ++i) if (str[i] == value) return Common::System::Optional<UINT64>(i);
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Kernel::System::Environment::InvariantCulture:
+        case Kernel::System::Environment::CurrentCulture:
+        case Kernel::System::Environment::Ordinal:
+            for (UINT64 i = startIndex; i < sLen; ++i) if (str[i] == value) return Kernel::System::Optional<UINT64>(i);
+            return Kernel::System::Optional<UINT64>();
+        case Kernel::System::Environment::InvariantCultureIgnoreCase:
+        case Kernel::System::Environment::CurrentCultureIgnoreCase:
+        case Kernel::System::Environment::OrdinalIgnoreCase:
             {
                 CharT rb = value; if (rb >= (CharT)'a' && rb <= (CharT)'z') rb = (CharT)(rb - 32);
                 for (UINT64 i = startIndex; i < sLen; ++i)
                 {
                     CharT a = str[i]; if (a >= (CharT)'a' && a <= (CharT)'z') a = (CharT)(a - 32);
-                    if (a == rb) return Common::System::Optional<UINT64>(i);
+                    if (a == rb) return Kernel::System::Optional<UINT64>(i);
                 }
-                return Common::System::Optional<UINT64>();
+                return Kernel::System::Optional<UINT64>();
             }
         default:
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
         }
     }
 

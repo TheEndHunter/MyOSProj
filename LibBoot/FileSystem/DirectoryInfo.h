@@ -4,12 +4,12 @@
 #include <Protocols/IO/Media/FileProtocol.h>
 #include <Protocols/IO/Media/FileInfo.h>
 
-namespace Common::FileSystem::ESP
+namespace Boot::FileSystem::ESP
 {
 	class ESP_FS_Context;
 }
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	struct DirectoryInfo
 	{

@@ -1,7 +1,7 @@
 #include <System/Environment/Unicode/UTFCHAR32.h>
 #include <System/Environment/Unicode/UTFHelpers.h>
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
     const CHAR32 UTF<CHAR32>::NULL = 0;
     const CHAR32 UTF<CHAR32>::NewLine[3] = { '\r', '\n', 0 };
@@ -126,9 +126,9 @@ namespace Common::System::Environment
         return result;
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::FromUTF16String(const CHAR16* src, CHAR32* outBuffer, UINT64 outBufferSize)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::FromUTF16String(const CHAR16* src, CHAR32* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 srcLen = UTF<CHAR16>::Length(src);
         UINT64 needed = 0;
         for (UINT64 i = 0; i < srcLen; ++i)
@@ -145,7 +145,7 @@ namespace Common::System::Environment
             }
             else ++needed;
         }
-        if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < needed + 1) return Boot::System::Optional<UINT64>();
         UINT64 out = 0;
         for (UINT64 i = 0; i < srcLen; ++i)
         {
@@ -166,12 +166,12 @@ namespace Common::System::Environment
             else outBuffer[out++] = (CHAR32)w;
         }
         outBuffer[out] = 0;
-        return Common::System::Optional<UINT64>(out);
+        return Boot::System::Optional<UINT64>(out);
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::FromUTF8String(const CHAR8* src, CHAR32* outBuffer, UINT64 outBufferSize)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::FromUTF8String(const CHAR8* src, CHAR32* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 srcLen = UTF<CHAR8>::Length(src);
         UINT64 needed = 0;
         for (UINT64 i = 0; i < srcLen; )
@@ -183,7 +183,7 @@ namespace Common::System::Environment
             else if ((c & 0xF8) == 0xF0) { ++needed; i += 4; }
             else { ++needed; ++i; }
         }
-        if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < needed + 1) return Boot::System::Optional<UINT64>();
         UINT64 out = 0;
         for (UINT64 i = 0; i < srcLen; )
         {
@@ -219,7 +219,7 @@ namespace Common::System::Environment
             outBuffer[out++] = (CHAR32)codepoint;
         }
         outBuffer[out] = 0;
-        return Common::System::Optional<UINT64>(out);
+        return Boot::System::Optional<UINT64>(out);
     }
 
     constexpr const CHAR32 _UTF32_WHITESPACECHARS[] = { 0x0009,0x000A,0x000B,0x000C,0x000D,0x0020,0x0085,0x00A0,0x1680,0x2000,0x2001,0x2003,0x2004,0x2005,0x2006,0x2007,0x2008,0x2009,0x200A,0x2028,0x2029,0x202F,0x205F,0x3000,0x180E,0x200B,0x200C,0x200D,0x2060,0xFEFF };
@@ -245,9 +245,9 @@ namespace Common::System::Environment
 
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
         {
             for (UINT64 index = 0; index < lLength; index++)
             {
@@ -258,9 +258,9 @@ namespace Common::System::Environment
             }
             return TRUE;
         }
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
         {
             for (UINT64 index = 0; index < lLength; index++)
             {
@@ -288,14 +288,14 @@ namespace Common::System::Environment
 
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
             for (UINT64 index = 0; index < valueLength; index++) if (str[index] != value[index]) return FALSE;
             return TRUE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             for (UINT64 index = 0; index < valueLength; index++) {
                 CHAR32 lChar = str[index]; CHAR32 rChar = value[index];
                 if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
@@ -319,14 +319,14 @@ namespace Common::System::Environment
 
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
             for (UINT64 index = 0; index < valueLength; index++) if (str[strLength - valueLength + index] != value[index]) return FALSE;
             return TRUE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             for (UINT64 index = 0; index < valueLength; index++) {
                 CHAR32 lChar = str[strLength - valueLength + index]; CHAR32 rChar = value[index];
                 if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
@@ -350,9 +350,9 @@ namespace Common::System::Environment
 
         switch (culture)
         {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
             for (UINT64 index = 0; index <= strLength - valueLength; index++) {
                 if (str[index] == value[0]) {
                     BOOLEAN match = TRUE;
@@ -361,9 +361,9 @@ namespace Common::System::Environment
                 }
             }
             return FALSE;
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             for (UINT64 index = 0; index <= strLength - valueLength; index++) {
                 CHAR32 lChar = str[index]; CHAR32 rChar = value[0];
                 if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
@@ -420,29 +420,29 @@ namespace Common::System::Environment
         return TRUE;
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::IndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::IndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr || value == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr || value == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 strLength = Length(str);
         UINT64 valueLength = Length(value);
-        if (startIndex >= strLength) return Common::System::Optional<UINT64>();
-        if (valueLength == 0) return Common::System::Optional<UINT64>(startIndex);
+        if (startIndex >= strLength) return Boot::System::Optional<UINT64>();
+        if (valueLength == 0) return Boot::System::Optional<UINT64>(startIndex);
 
         switch (culture) {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
             for (UINT64 index = startIndex; index <= strLength - valueLength; index++) {
                 if (str[index] == value[0]) {
                     BOOLEAN match = TRUE;
                     for (UINT64 i = 0; i < valueLength; i++) if (str[index + i] != value[i]) { match = FALSE; break; }
-                    if (match) return Common::System::Optional<UINT64>(index);
+                    if (match) return Boot::System::Optional<UINT64>(index);
                 }
             }
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+            return Boot::System::Optional<UINT64>();
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             for (UINT64 index = startIndex; index <= strLength - valueLength; index++) {
                 CHAR32 lChar = str[index]; CHAR32 rChar = value[0];
                 if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
@@ -455,66 +455,66 @@ namespace Common::System::Environment
                         if (rChar2 >= 'a' && rChar2 <= 'z') rChar2 -= 32;
                         if (lChar2 != rChar2) { match = FALSE; break; }
                     }
-                    if (match) return Common::System::Optional<UINT64>(index);
+                    if (match) return Boot::System::Optional<UINT64>(index);
                 }
             }
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         default:
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         }
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::IndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::IndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 strLength = Length(str);
-        if (startIndex >= strLength) return Common::System::Optional<UINT64>();
+        if (startIndex >= strLength) return Boot::System::Optional<UINT64>();
 
         switch (culture) {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
-            for (UINT64 index = startIndex; index < strLength; index++) if (str[index] == value) return Common::System::Optional<UINT64>(index);
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
+            for (UINT64 index = startIndex; index < strLength; index++) if (str[index] == value) return Boot::System::Optional<UINT64>(index);
+            return Boot::System::Optional<UINT64>();
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             {
                 CHAR32 rChar = value; if (rChar >= 'a' && rChar <= 'z') rChar -= 32;
                 for (UINT64 index = startIndex; index < strLength; index++) {
                     CHAR32 lChar = str[index]; if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
-                    if (lChar == rChar) return Common::System::Optional<UINT64>(index);
+                    if (lChar == rChar) return Boot::System::Optional<UINT64>(index);
                 }
-                return Common::System::Optional<UINT64>();
+                return Boot::System::Optional<UINT64>();
             }
         default:
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         }
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::LastIndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::LastIndexOf(const CHAR32* str, const CHAR32* value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr || value == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr || value == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 strLength = Length(str);
         UINT64 valueLength = Length(value);
-        if (strLength < valueLength) return Common::System::Optional<UINT64>();
-        if (startIndex >= strLength) return Common::System::Optional<UINT64>();
+        if (strLength < valueLength) return Boot::System::Optional<UINT64>();
+        if (startIndex >= strLength) return Boot::System::Optional<UINT64>();
 
         switch (culture) {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
             for (UINT64 index = startIndex; index <= strLength - valueLength; index++) {
                 if (str[index] == value[0]) {
                     BOOLEAN match = TRUE;
                     for (UINT64 i = 0; i < valueLength; i++) if (str[index + i] != value[i]) { match = FALSE; break; }
-                    if (match) return Common::System::Optional<UINT64>(index);
+                    if (match) return Boot::System::Optional<UINT64>(index);
                 }
             }
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+            return Boot::System::Optional<UINT64>();
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             for (UINT64 index = startIndex; index <= strLength - valueLength; index++) {
                 CHAR32 lChar = str[index]; CHAR32 rChar = value[0];
                 if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
@@ -527,40 +527,40 @@ namespace Common::System::Environment
                         if (rChar2 >= 'a' && rChar2 <= 'z') rChar2 -= 32;
                         if (lChar2 != rChar2) { match = FALSE; break; }
                     }
-                    if (match) return Common::System::Optional<UINT64>(index);
+                    if (match) return Boot::System::Optional<UINT64>(index);
                 }
             }
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         default:
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         }
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR32>::LastIndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture)
+    Boot::System::Optional<UINT64> UTF<CHAR32>::LastIndexOf(const CHAR32* str, const CHAR32 value, UINT64 startIndex, StringCulture culture)
     {
-        if (str == nullptr) return Common::System::Optional<UINT64>();
+        if (str == nullptr) return Boot::System::Optional<UINT64>();
         UINT64 strLength = Length(str);
-        if (startIndex >= strLength) return Common::System::Optional<UINT64>();
+        if (startIndex >= strLength) return Boot::System::Optional<UINT64>();
 
         switch (culture) {
-        case Common::System::Environment::InvariantCulture:
-        case Common::System::Environment::CurrentCulture:
-        case Common::System::Environment::Ordinal:
-            for (UINT64 index = startIndex; index < strLength; index++) if (str[index] == value) return Common::System::Optional<UINT64>(index);
-            return Common::System::Optional<UINT64>();
-        case Common::System::Environment::InvariantCultureIgnoreCase:
-        case Common::System::Environment::CurrentCultureIgnoreCase:
-        case Common::System::Environment::OrdinalIgnoreCase:
+        case Boot::System::Environment::InvariantCulture:
+        case Boot::System::Environment::CurrentCulture:
+        case Boot::System::Environment::Ordinal:
+            for (UINT64 index = startIndex; index < strLength; index++) if (str[index] == value) return Boot::System::Optional<UINT64>(index);
+            return Boot::System::Optional<UINT64>();
+        case Boot::System::Environment::InvariantCultureIgnoreCase:
+        case Boot::System::Environment::CurrentCultureIgnoreCase:
+        case Boot::System::Environment::OrdinalIgnoreCase:
             {
                 CHAR32 rChar = value; if (rChar >= 'a' && rChar <= 'z') rChar -= 32;
                 for (UINT64 index = startIndex; index < strLength; index++) {
                     CHAR32 lChar = str[index]; if (lChar >= 'a' && lChar <= 'z') lChar -= 32;
-                    if (lChar == rChar) return Common::System::Optional<UINT64>(index);
+                    if (lChar == rChar) return Boot::System::Optional<UINT64>(index);
                 }
-                return Common::System::Optional<UINT64>();
+                return Boot::System::Optional<UINT64>();
             }
         default:
-            return Common::System::Optional<UINT64>();
+            return Boot::System::Optional<UINT64>();
         }
     }
 

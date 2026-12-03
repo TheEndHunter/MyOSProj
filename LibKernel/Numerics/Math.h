@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <Numerics/NumberBase.h>
 
-namespace Common::Numerics
+namespace Kernel::Numerics
 {
 	class Math
 	{

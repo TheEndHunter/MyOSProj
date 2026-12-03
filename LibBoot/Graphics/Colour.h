@@ -3,7 +3,7 @@
 #include <Protocols/Graphics/GraphicsOutputBLTPixel.h>
 
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	/*
 	*  struct for containing a 4 8-bit color values.

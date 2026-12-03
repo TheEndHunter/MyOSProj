@@ -5,7 +5,7 @@
 #include <System/Optional.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
 	template<IsChar StrType>
 	class UTF
@@ -54,7 +54,7 @@ namespace Common::System::Environment
 		static StrType* ToHex(const UINT8 value);
 		static StrType* ToHex(const VOID_PTR ptr);
 
-		static const StrType* ToString(const Common::System::MemoryManagement::AllocatorStatus status);
+		static const StrType* ToString(const Kernel::System::MemoryManagement::AllocatorStatus status);
 		static StrType* ToString(const INT16 value);
 		static StrType* ToString(const INT32 value);
 		static StrType* ToString(const INT64 value);
@@ -76,14 +76,14 @@ namespace Common::System::Environment
 		static BOOLEAN IsNullEmptyOrWhiteSpace(const StrType* str);
 
 		static StrType* FromCharArray(StrType arr[], UINT64 Length);
-        static Common::System::Optional<UINT64> FromUTF8String(const CHAR8* src, StrType* outBuffer, UINT64 outBufferSize);
-        static Common::System::Optional<UINT64> FromUTF16String(const CHAR16* src, StrType* outBuffer, UINT64 outBufferSize);
-        static Common::System::Optional<UINT64> FromCString(const CHAR* src, StrType* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromUTF8String(const CHAR8* src, StrType* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromUTF16String(const CHAR16* src, StrType* outBuffer, UINT64 outBufferSize);
+        static Kernel::System::Optional<UINT64> FromCString(const CHAR* src, StrType* outBuffer, UINT64 outBufferSize);
 
-        static Common::System::Optional<UINT64> IndexOf(const StrType* str, const StrType* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> IndexOf(const StrType* str, const StrType value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> LastIndexOf(const StrType* str, const StrType* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> LastIndexOf(const StrType* str, const StrType value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> IndexOf(const StrType* str, const StrType* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> IndexOf(const StrType* str, const StrType value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const StrType* str, const StrType* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const StrType* str, const StrType value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
 
 		static StrType** Split(const StrType* str, const StrType* separator, OUT UINT64* count);
 		static StrType** Split(const StrType* str, const StrType separator, OUT UINT64* count);

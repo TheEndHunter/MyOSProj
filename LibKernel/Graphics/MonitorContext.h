@@ -3,18 +3,18 @@
 #include <TypeDefs.h>
 #include <Graphics/MonitorMode.h>
 
-namespace Common::System::Boot
+namespace Kernel::System::Boot
 {
 	struct BootInformation;
 }
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	class MonitorContext
 	{
 	public:
 		MonitorContext();
-		explicit MonitorContext(const Common::System::Boot::BootInformation* bootInformation);
+		explicit MonitorContext(const Kernel::System::Boot::BootInformation* bootInformation);
 
 		BOOLEAN IsInitialized() const;
 		BOOLEAN SetMode(UINT32 modeNumber);

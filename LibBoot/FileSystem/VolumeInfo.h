@@ -9,12 +9,12 @@
 #include <System/MemoryManagement/EfiAllocator.h>
 #include <System/Environment/String.h>
 
-namespace Common::FileSystem::ESP
+namespace Boot::FileSystem::ESP
 {
 	class ESP_FS_Context;
 }
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	struct VolumeLabel
 	{
@@ -33,8 +33,8 @@ namespace Common::FileSystem
 			}
 
 		//Size always includes null terminaltor
-        Size = Common::System::Environment::UTF<CHAR16>::Length(label);
-        Label = (CHAR16*)Common::System::MemoryManagement::EfiAllocator::Allocate(sizeof(CHAR16) * (Size + 1));
+        Size = Boot::System::Environment::UTF<CHAR16>::Length(label);
+        Label = (CHAR16*)Boot::System::MemoryManagement::EfiAllocator::Allocate(sizeof(CHAR16) * (Size + 1));
         if (Label == nullptr)
         {
             Size = 0;
@@ -48,8 +48,8 @@ namespace Common::FileSystem
 
     VolumeLabel(const Efi::FileSystemVolumeLabel label)
 		{
-        Size = Common::System::Environment::UTF<CHAR16>::Length(label.VolumeLabel);
-        Label = (CHAR16*)Common::System::MemoryManagement::EfiAllocator::Allocate(sizeof(CHAR16) * (Size + 1));
+        Size = Boot::System::Environment::UTF<CHAR16>::Length(label.VolumeLabel);
+        Label = (CHAR16*)Boot::System::MemoryManagement::EfiAllocator::Allocate(sizeof(CHAR16) * (Size + 1));
         if (Label == nullptr)
         {
             Size = 0;
@@ -64,7 +64,7 @@ namespace Common::FileSystem
     {
         if (Label != nullptr)
         {
-            Common::System::MemoryManagement::EfiAllocator::Free(Label);
+            Boot::System::MemoryManagement::EfiAllocator::Free(Label);
             Label = nullptr;
             Size = 0;
         }
@@ -78,7 +78,7 @@ namespace Common::FileSystem
 			if (Size != right.Size)
 				return FALSE;
 
-			return Common::System::Environment::UTF<CHAR16>::Compare(Label, right.Label);
+			return Boot::System::Environment::UTF<CHAR16>::Compare(Label, right.Label);
 		}
 	};
 	struct VolumeInfo

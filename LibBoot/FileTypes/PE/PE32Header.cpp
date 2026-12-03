@@ -2,7 +2,7 @@
 #include <FileTypes/PE/PE32Header.h>
 #include <System/MemoryManagement/Allocator.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	PE32Header::PE32Header()
 	{

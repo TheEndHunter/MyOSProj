@@ -1,6 +1,6 @@
 #include "MemFuncs.h"
 
-namespace Common::System
+namespace Kernel::System
 {
     VOID MemSet(VOID* dest, UINT8 value, UINT64 length)
     {

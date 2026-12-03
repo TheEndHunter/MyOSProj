@@ -112,13 +112,13 @@ namespace
 
 namespace Kernel::Memory
 {
-	Status PageAllocator::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	Status PageAllocator::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		if (IsInitialized)
 			return LastStatus = Status::AlreadyInitialized;
 		if (bootInformation == nullptr ||
-			bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation) ||
+			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation) ||
 			bootInformation->MemoryMap == nullptr || bootInformation->MemoryRegionCount == 0)
 			return LastStatus = Status::InvalidBootInformation;
 
@@ -126,7 +126,7 @@ namespace Kernel::Memory
 		for (UINTN index = 0; index < bootInformation->MemoryRegionCount; ++index)
 		{
 			const auto& region = bootInformation->MemoryMap[index];
-			if (region.Type != Common::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
+			if (region.Type != Kernel::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
 				continue;
 			if (region.BaseAddress > maximumAddress || region.PageCount > maximumAddress)
 				return LastStatus = Status::InvalidBootInformation;
@@ -140,7 +140,7 @@ namespace Kernel::Memory
 		for (UINTN index = 0; index < bootInformation->MemoryRegionCount; ++index)
 		{
 			const auto& region = bootInformation->MemoryMap[index];
-			if (region.Type != Common::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
+			if (region.Type != Kernel::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
 				continue;
 
 			UINTN start = static_cast<UINTN>(region.BaseAddress);

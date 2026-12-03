@@ -1,5 +1,5 @@
 #include "VolumeInfo.h"
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 }

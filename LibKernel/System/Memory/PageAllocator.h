@@ -18,7 +18,7 @@ namespace Kernel::Memory
 	class PageAllocator
 	{
 	public:
-		static Status Initialize(const Common::System::Boot::BootInformation* bootInformation);
+		static Status Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static VOID_PTR AllocatePages(UINTN pageCount);
 		static VOID_PTR AllocatePagesZeroed(UINTN pageCount);
 		static Status FreePages(VOID_PTR address, UINTN pageCount);

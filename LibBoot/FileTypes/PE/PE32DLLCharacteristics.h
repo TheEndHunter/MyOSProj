@@ -1,7 +1,7 @@
 #pragma once
 #include <typedefs.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	enum PE32DLLCharacteristics : UINT16
 	{

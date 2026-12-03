@@ -4,7 +4,7 @@
 #include <FileSystem/FileHandle.h>
 #include <FileTypes/PE/PE32DataDirectory.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 #pragma pack(push, 1)
 	struct PE32OptionHeader32

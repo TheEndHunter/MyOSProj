@@ -2,7 +2,7 @@
 #include <System/Environment/Unicode.h>
 #include<System/MemoryManagement/Allocator.h>
 
-namespace Common::Graphics::Font::PCSF
+namespace Boot::Graphics::Font::PCSF
 {
 	const Debugging::Debugger* _pcsf1Debugger;
 	void PCSF1::LoadDebugger(Debugging::Debugger* debugger)
@@ -20,7 +20,7 @@ namespace Common::Graphics::Font::PCSF
 		UnicodeData = nullptr;
 	}
 
-	PCSF1::PCSF1(Common::FileSystem::FileHandle* handle)
+	PCSF1::PCSF1(Boot::FileSystem::FileHandle* handle)
 	{
 		_isValid = FALSE;
 		CharCount = 0;
@@ -186,7 +186,7 @@ namespace Common::Graphics::Font::PCSF
 		CharSize = 0;
 	}
 
-	PCSF1Hdr::PCSF1Hdr(Common::FileSystem::FileHandle* handle) : PCSF1Hdr()
+	PCSF1Hdr::PCSF1Hdr(Boot::FileSystem::FileHandle* handle) : PCSF1Hdr()
 	{
 		if (handle == nullptr || handle->SetPosition(0UL) != Efi::Status::Success)
 		{

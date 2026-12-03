@@ -1,6 +1,6 @@
 #include <System/Environment/Unicode/UTFCHAR16.h>
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
 	constexpr const CHAR16 UTF<CHAR16>::NewLine[3]{u'\r', u'\n',u'\0'};
 	constexpr const CHAR16 UTF<CHAR16>::NewLineChar[2]{ u'\r', u'\n' };
@@ -231,9 +231,9 @@ CHAR8* UTF<CHAR16>::ToUTF8String(const CHAR16* str)
     return out;
 }
 
-Common::System::Optional<UINT64> UTF<CHAR16>::ToUTF8String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize)
+Kernel::System::Optional<UINT64> UTF<CHAR16>::ToUTF8String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize)
 {
-    if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+    if (src == nullptr || outBuffer == nullptr) return Kernel::System::Optional<UINT64>();
     UINT64 srcLen = UTF<CHAR16>::Length(src);
     // compute needed bytes
     UINT64 needed = 0;
@@ -254,7 +254,7 @@ Common::System::Optional<UINT64> UTF<CHAR16>::ToUTF8String(const CHAR16* src, CH
         else if (w1 < 0x800) needed += 2;
         else needed += 3;
     }
-    if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+    if (outBufferSize < needed + 1) return Kernel::System::Optional<UINT64>();
 
     UINT64 outIdx = 0;
     for (UINT64 i = 0; i < srcLen; ++i)
@@ -302,7 +302,7 @@ Common::System::Optional<UINT64> UTF<CHAR16>::ToUTF8String(const CHAR16* src, CH
         }
     }
     outBuffer[outIdx] = u8'\0';
-    return Common::System::Optional<UINT64>(outIdx);
+    return Kernel::System::Optional<UINT64>(outIdx);
 }
 
 CHAR* UTF<CHAR16>::ToCString(const CHAR16* str)
@@ -320,18 +320,18 @@ CHAR* UTF<CHAR16>::ToCString(const CHAR16* str)
     return out;
 }
 
-Common::System::Optional<UINT64> UTF<CHAR16>::ToCString(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize)
+Kernel::System::Optional<UINT64> UTF<CHAR16>::ToCString(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize)
 {
-    if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+    if (src == nullptr || outBuffer == nullptr) return Kernel::System::Optional<UINT64>();
     UINT64 len = UTF<CHAR16>::Length(src);
-    if (outBufferSize < len + 1) return Common::System::Optional<UINT64>();
+    if (outBufferSize < len + 1) return Kernel::System::Optional<UINT64>();
     for (UINT64 i = 0; i < len; ++i)
     {
         CHAR16 c = src[i];
         outBuffer[i] = (c <= 0xFF) ? (CHAR)(c & 0xFF) : '?';
     }
     outBuffer[len] = '\0';
-    return Common::System::Optional<UINT64>(len);
+    return Kernel::System::Optional<UINT64>(len);
 }
 
 void UTF<CHAR16>::FreeSplit(CHAR16** arr, UINT64 count)
@@ -788,9 +788,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Kernel::System::Environment::InvariantCulture:
+		case Kernel::System::Environment::CurrentCulture:
+		case Kernel::System::Environment::Ordinal:
 		{
 			/*Binary Comparison of string*/
 
@@ -803,9 +803,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Kernel::System::Environment::InvariantCultureIgnoreCase:
+		case Kernel::System::Environment::CurrentCultureIgnoreCase:
+		case Kernel::System::Environment::OrdinalIgnoreCase:
 		{
 			/*Binary Comparison, Ignoring Case of string*/
 
@@ -863,9 +863,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Kernel::System::Environment::InvariantCulture:
+		case Kernel::System::Environment::CurrentCulture:
+		case Kernel::System::Environment::Ordinal:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -876,9 +876,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Kernel::System::Environment::InvariantCultureIgnoreCase:
+		case Kernel::System::Environment::CurrentCultureIgnoreCase:
+		case Kernel::System::Environment::OrdinalIgnoreCase:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -930,9 +930,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Kernel::System::Environment::InvariantCulture:
+		case Kernel::System::Environment::CurrentCulture:
+		case Kernel::System::Environment::Ordinal:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < valueLength; index++)
@@ -944,9 +944,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Kernel::System::Environment::InvariantCultureIgnoreCase:
+		case Kernel::System::Environment::CurrentCultureIgnoreCase:
+		case Kernel::System::Environment::OrdinalIgnoreCase:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < valueLength; index++)
@@ -1002,9 +1002,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Kernel::System::Environment::InvariantCulture:
+		case Kernel::System::Environment::CurrentCulture:
+		case Kernel::System::Environment::Ordinal:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < strLength - valueLength; index++)
@@ -1029,9 +1029,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 			}
 			return FALSE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Kernel::System::Environment::InvariantCultureIgnoreCase:
+		case Kernel::System::Environment::CurrentCultureIgnoreCase:
+		case Kernel::System::Environment::OrdinalIgnoreCase:
 		{
 			UINT64 index = 0;
 			for (UINT64 index = 0; index < strLength - valueLength; index++)
@@ -1289,9 +1289,9 @@ void UTF<CHAR16>::Free(CHAR16* str)
 		return result;
 	}
 
-    Common::System::Optional<UINT64> UTF<CHAR16>::FromUTF8String(const CHAR8* src, CHAR16* outBuffer, UINT64 outBufferSize)
+    Kernel::System::Optional<UINT64> UTF<CHAR16>::FromUTF8String(const CHAR8* src, CHAR16* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 srcLen = UTF<CHAR8>::Length(src);
 
         // First pass: determine required number of UTF-16 code units
@@ -1325,7 +1325,7 @@ void UTF<CHAR16>::Free(CHAR16* str)
             }
         }
 
-        if (outBufferSize < needed + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < needed + 1) return Kernel::System::Optional<UINT64>();
 
         UINT64 out = 0;
         for (UINT64 i = 0; i < srcLen; )
@@ -1393,17 +1393,17 @@ void UTF<CHAR16>::Free(CHAR16* str)
         }
 
         outBuffer[out] = u'\0';
-        return Common::System::Optional<UINT64>(out);
+        return Kernel::System::Optional<UINT64>(out);
     }
 
-    Common::System::Optional<UINT64> UTF<CHAR16>::FromCString(const CHAR* src, CHAR16* outBuffer, UINT64 outBufferSize)
+    Kernel::System::Optional<UINT64> UTF<CHAR16>::FromCString(const CHAR* src, CHAR16* outBuffer, UINT64 outBufferSize)
     {
-        if (src == nullptr || outBuffer == nullptr) return Common::System::Optional<UINT64>();
+        if (src == nullptr || outBuffer == nullptr) return Kernel::System::Optional<UINT64>();
         UINT64 len = UTF<CHAR>::Length(src);
-        if (outBufferSize < len + 1) return Common::System::Optional<UINT64>();
+        if (outBufferSize < len + 1) return Kernel::System::Optional<UINT64>();
         for (UINT64 i = 0; i < len; ++i) outBuffer[i] = (CHAR16)(unsigned char)src[i];
         outBuffer[len] = u'\0';
-        return Common::System::Optional<UINT64>(len);
+        return Kernel::System::Optional<UINT64>(len);
     }
 
 	CHAR16* UTF<CHAR16>::FromCString(const CHAR* str)
@@ -1430,27 +1430,27 @@ void UTF<CHAR16>::Free(CHAR16* str)
 		return result;
 	}
 
-	Common::System::Optional<UINT64> UTF<CHAR16>::IndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex, StringCulture culture)
+	Kernel::System::Optional<UINT64> UTF<CHAR16>::IndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex, StringCulture culture)
 	{
 		if (str == nullptr || value == nullptr)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 
 		const UINT64 strLength = Length(str) - 1;
 		const UINT64 valueLength = Length(value) - 1;
 		if (startIndex > strLength)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 		if (valueLength == 0)
-			return Common::System::Optional<UINT64>(startIndex);
+			return Kernel::System::Optional<UINT64>(startIndex);
 		if (valueLength > strLength - startIndex)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 
-		const BOOLEAN ignoreCase = culture == Common::System::Environment::InvariantCultureIgnoreCase ||
-			culture == Common::System::Environment::CurrentCultureIgnoreCase ||
-			culture == Common::System::Environment::OrdinalIgnoreCase;
-		if (!ignoreCase && culture != Common::System::Environment::InvariantCulture &&
-			culture != Common::System::Environment::CurrentCulture &&
-			culture != Common::System::Environment::Ordinal)
-			return Common::System::Optional<UINT64>();
+		const BOOLEAN ignoreCase = culture == Kernel::System::Environment::InvariantCultureIgnoreCase ||
+			culture == Kernel::System::Environment::CurrentCultureIgnoreCase ||
+			culture == Kernel::System::Environment::OrdinalIgnoreCase;
+		if (!ignoreCase && culture != Kernel::System::Environment::InvariantCulture &&
+			culture != Kernel::System::Environment::CurrentCulture &&
+			culture != Kernel::System::Environment::Ordinal)
+			return Kernel::System::Optional<UINT64>();
 
 		for (UINT64 index = startIndex; index <= strLength - valueLength; ++index)
 		{
@@ -1467,26 +1467,26 @@ void UTF<CHAR16>::Free(CHAR16* str)
 				if (left != right) break;
 			}
 			if (offset == valueLength)
-				return Common::System::Optional<UINT64>(index);
+				return Kernel::System::Optional<UINT64>(index);
 		}
-		return Common::System::Optional<UINT64>();
+		return Kernel::System::Optional<UINT64>();
 	}
 
-    Common::System::Optional<UINT64> UTF<CHAR16>::IndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex, StringCulture culture)
+    Kernel::System::Optional<UINT64> UTF<CHAR16>::IndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex, StringCulture culture)
 	{
 		if (str == nullptr)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 		const UINT64 strLength = Length(str) - 1;
 		if (startIndex >= strLength)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 
-		const BOOLEAN ignoreCase = culture == Common::System::Environment::InvariantCultureIgnoreCase ||
-			culture == Common::System::Environment::CurrentCultureIgnoreCase ||
-			culture == Common::System::Environment::OrdinalIgnoreCase;
-		if (!ignoreCase && culture != Common::System::Environment::InvariantCulture &&
-			culture != Common::System::Environment::CurrentCulture &&
-			culture != Common::System::Environment::Ordinal)
-			return Common::System::Optional<UINT64>();
+		const BOOLEAN ignoreCase = culture == Kernel::System::Environment::InvariantCultureIgnoreCase ||
+			culture == Kernel::System::Environment::CurrentCultureIgnoreCase ||
+			culture == Kernel::System::Environment::OrdinalIgnoreCase;
+		if (!ignoreCase && culture != Kernel::System::Environment::InvariantCulture &&
+			culture != Kernel::System::Environment::CurrentCulture &&
+			culture != Kernel::System::Environment::Ordinal)
+			return Kernel::System::Optional<UINT64>();
 
 		CHAR16 search = value;
 		if (ignoreCase && search >= u'a' && search <= u'z') search -= 32;
@@ -1495,33 +1495,33 @@ void UTF<CHAR16>::Free(CHAR16* str)
 			CHAR16 current = str[index];
 			if (ignoreCase && current >= u'a' && current <= u'z') current -= 32;
 			if (current == search)
-				return Common::System::Optional<UINT64>(index);
+				return Kernel::System::Optional<UINT64>(index);
 		}
-		return Common::System::Optional<UINT64>();
+		return Kernel::System::Optional<UINT64>();
 	}
 
-    Common::System::Optional<UINT64> UTF<CHAR16>::LastIndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex, StringCulture culture)
+    Kernel::System::Optional<UINT64> UTF<CHAR16>::LastIndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex, StringCulture culture)
 	{
 		if (str == nullptr || value == nullptr)
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
 
 		const UINT64 strLength = Length(str) - 1;
 		const UINT64 valueLength = Length(value) - 1;
 		if (startIndex > strLength)
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
 
 		if (valueLength == 0)
-			return Common::System::Optional<UINT64>(startIndex);
+			return Kernel::System::Optional<UINT64>(startIndex);
 		if (valueLength > strLength || startIndex > strLength - valueLength)
-			return Common::System::Optional<UINT64>();
+			return Kernel::System::Optional<UINT64>();
 
-		const BOOLEAN ignoreCase = culture == Common::System::Environment::InvariantCultureIgnoreCase ||
-			culture == Common::System::Environment::CurrentCultureIgnoreCase ||
-			culture == Common::System::Environment::OrdinalIgnoreCase;
-		if (!ignoreCase && culture != Common::System::Environment::InvariantCulture &&
-			culture != Common::System::Environment::CurrentCulture &&
-			culture != Common::System::Environment::Ordinal)
-			return Common::System::Optional<UINT64>();
+		const BOOLEAN ignoreCase = culture == Kernel::System::Environment::InvariantCultureIgnoreCase ||
+			culture == Kernel::System::Environment::CurrentCultureIgnoreCase ||
+			culture == Kernel::System::Environment::OrdinalIgnoreCase;
+		if (!ignoreCase && culture != Kernel::System::Environment::InvariantCulture &&
+			culture != Kernel::System::Environment::CurrentCulture &&
+			culture != Kernel::System::Environment::Ordinal)
+			return Kernel::System::Optional<UINT64>();
 
 		BOOLEAN found = FALSE;
 		UINT64 lastIndex = 0;
@@ -1545,26 +1545,26 @@ void UTF<CHAR16>::Free(CHAR16* str)
 				lastIndex = index;
 			}
 		}
-		return found ? Common::System::Optional<UINT64>(lastIndex) : Common::System::Optional<UINT64>();
+		return found ? Kernel::System::Optional<UINT64>(lastIndex) : Kernel::System::Optional<UINT64>();
 	}
 
 
-    Common::System::Optional<UINT64> UTF<CHAR16>::LastIndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex, StringCulture culture)
+    Kernel::System::Optional<UINT64> UTF<CHAR16>::LastIndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex, StringCulture culture)
     {
 		if (str == nullptr)
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
 
 		const UINT64 strLength = Length(str) - 1;
 		if (startIndex >= strLength)
-            return Common::System::Optional<UINT64>();
+            return Kernel::System::Optional<UINT64>();
 
-		const BOOLEAN ignoreCase = culture == Common::System::Environment::InvariantCultureIgnoreCase ||
-			culture == Common::System::Environment::CurrentCultureIgnoreCase ||
-			culture == Common::System::Environment::OrdinalIgnoreCase;
-		if (!ignoreCase && culture != Common::System::Environment::InvariantCulture &&
-			culture != Common::System::Environment::CurrentCulture &&
-			culture != Common::System::Environment::Ordinal)
-			return Common::System::Optional<UINT64>();
+		const BOOLEAN ignoreCase = culture == Kernel::System::Environment::InvariantCultureIgnoreCase ||
+			culture == Kernel::System::Environment::CurrentCultureIgnoreCase ||
+			culture == Kernel::System::Environment::OrdinalIgnoreCase;
+		if (!ignoreCase && culture != Kernel::System::Environment::InvariantCulture &&
+			culture != Kernel::System::Environment::CurrentCulture &&
+			culture != Kernel::System::Environment::Ordinal)
+			return Kernel::System::Optional<UINT64>();
 
 		CHAR16 search = value;
 		if (ignoreCase && search >= u'a' && search <= u'z') search -= 32;
@@ -1580,7 +1580,7 @@ void UTF<CHAR16>::Free(CHAR16* str)
 				lastIndex = index;
 			}
 		}
-		return found ? Common::System::Optional<UINT64>(lastIndex) : Common::System::Optional<UINT64>();
+		return found ? Kernel::System::Optional<UINT64>(lastIndex) : Kernel::System::Optional<UINT64>();
     }
 
 	CHAR16** UTF<CHAR16>::Split(const CHAR16* str, const CHAR16* separator, OUT UINT64* count)

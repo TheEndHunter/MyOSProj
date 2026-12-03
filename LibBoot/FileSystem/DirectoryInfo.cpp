@@ -2,7 +2,7 @@
 #include "DirectoryInfo.h"
 #include <System/Environment/Unicode.h>
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
     DirectoryInfo::DirectoryInfo(Efi::FileInfo* info)
 		: Size(info->Size), FileSize(info->FileSize), PhysicalSize(info->PhysicalSize),
@@ -43,7 +43,7 @@ namespace Common::FileSystem
 		if (Attribute != right.Attribute)
 			return false;
 
-		if (Common::System::Environment::UTF<CHAR16>::Compare(DirectoryName,right.DirectoryName) == FALSE)
+		if (Boot::System::Environment::UTF<CHAR16>::Compare(DirectoryName,right.DirectoryName) == FALSE)
 			return false;
 
 		return true;

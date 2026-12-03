@@ -58,7 +58,7 @@ using (var client = new System.Net.WebClient())
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System::Environment::Unicode
+namespace Boot::System::Environment::Unicode
 {
     struct Mapping { UINT32 from; UINT32 to; };
 

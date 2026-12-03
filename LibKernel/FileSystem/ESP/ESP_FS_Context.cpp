@@ -1,7 +1,7 @@
 #include "ESP_FS_Context.h"
 #include <System/MemoryManagement/Allocator.h>
 
-namespace Common::FileSystem::ESP
+namespace Kernel::FileSystem::ESP
 {
 	namespace
 	{
@@ -10,9 +10,9 @@ namespace Common::FileSystem::ESP
 
 		struct FileReadContext
 		{
-			Common::System::IO::FileSystems::FAT::FATVolume* Volume;
+			Kernel::System::IO::FileSystems::FAT::FATVolume* Volume;
 			Kernel::IO::BlockDevice* Device;
-			Common::System::MemoryManagement::Allocator* Allocator;
+			Kernel::System::MemoryManagement::Allocator* Allocator;
 			UINT64 FileSize;
 			CHAR16 FileName[MaxPathLength];
 		};
@@ -237,7 +237,7 @@ namespace Common::FileSystem::ESP
 			LastStatus = FileStatus::Unsupported;
 			return Empty_FileHandle;
 		}
-		Common::System::MemoryManagement::Allocator* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+		Kernel::System::MemoryManagement::Allocator* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 		if (allocator == nullptr || !allocator->IsInitalized())
 		{
 			LastStatus = FileStatus::NotOpen;

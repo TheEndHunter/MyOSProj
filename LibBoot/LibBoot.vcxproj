@@ -30,7 +30,7 @@
     <ClInclude Include="CRT\CRT_Stubs.h" />
     <ClInclude Include="Debugging\Debugger.h" />
     <ClInclude Include="FileSystem\DirectoryInfo.h" />
-    <ClInclude Include="System\Boot\BootInformation.h" />
+    <ClInclude Include="BootInformation.h" />
     <ClInclude Include="System\IO\FileSystems\FAT.h" />
     <ClInclude Include="System\IO\Partitions\GPT.h" />
     <ClInclude Include="System\IO\Partitions\MBR.h" />
@@ -81,7 +81,7 @@
     <ClInclude Include="System\MemoryManagement\Allocator.h" />
     <ClInclude Include="System\MemoryManagement\AllocatorStatus.h" />
     <ClInclude Include="System\BitMathCompat.h" />
-    <ClInclude Include="System\Console.h" />
+    <ClInclude Include="System\BootConsole.h" />
     <ClInclude Include="System\MemoryManagement\EfiAllocator.h" />
     <ClInclude Include="System\MemoryManagement\GDT\GDT.h" />
     <ClInclude Include="System\MemoryManagement\GDT\X64\GDTX64.h" />
@@ -131,7 +131,7 @@
     <ClCompile Include="System\Environment\Unicode\UTFCHAR8.cpp" />
     <ClCompile Include="System\IO\FileSystems\FAT.cpp" />
     <ClCompile Include="System\MemoryManagement\Allocator.cpp" />
-    <ClCompile Include="System\Console.cpp" />
+    <ClCompile Include="System\BootConsole.cpp" />
     <ClCompile Include="System\MemoryManagement\EfiAllocator.cpp" />
     <ClCompile Include="System\MemoryManagement\GDT\GDT.cpp" />
     <ClCompile Include="System\MemoryManagement\KernelAllocator.cpp" />

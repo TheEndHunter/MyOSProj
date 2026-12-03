@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <Numerics/NumberBase.h>
 
-namespace Common::System
+namespace Kernel::System
 {
 	VOID MemSet(VOID* dest, UINT8 value, UINT64 length);
 	VOID MemCpy(VOID* dest, const VOID* src, UINT64 length);
@@ -87,30 +87,30 @@ namespace Common::System
 
 inline void memcpy(void* dest, const void* src, UINT64 length)
 {
-	Common::System::MemCpy(dest, src, length);
+	Kernel::System::MemCpy(dest, src, length);
 }
 
 inline void memmove(void* dest, const void* src, UINT64 length)
 {
-	Common::System::MemMove(dest, src, length);
+	Kernel::System::MemMove(dest, src, length);
 }
 
 inline void memset(void* dest, UINT8 value, UINT64 length)
 {
-	Common::System::MemSet(dest, value, length);
+	Kernel::System::MemSet(dest, value, length);
 }
 
 inline void memzero(void* dest, UINT64 length)
 {
-	Common::System::MemZero(dest, length);
+	Kernel::System::MemZero(dest, length);
 }
 
 inline void memreverse(void* dest, UINT64 length)
 {
-	Common::System::MemReverse(dest, length);
+	Kernel::System::MemReverse(dest, length);
 }
 
 inline BOOLEAN memcmp(const void* cmpA, const void* cmpB, UINT64 length)
 {
-	return Common::System::MemCmp(cmpA, cmpB, length);
+	return Kernel::System::MemCmp(cmpA, cmpB, length);
 }

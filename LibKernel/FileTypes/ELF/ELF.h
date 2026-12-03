@@ -5,13 +5,13 @@
 #include <FileTypes/ELF/ELF32.h>
 #include <FileTypes/ELF/ELF64.h>
 
-namespace Common::FileTypes::ELF
+namespace Kernel::FileTypes::ELF
 {
 #pragma pack(push, 1)
 	struct ELF
 	{
 	public:
-		ELF(Common::FileSystem::FileHandle* handle);
+		ELF(Kernel::FileSystem::FileHandle* handle);
 
 		BOOLEAN IsValidElf();
 

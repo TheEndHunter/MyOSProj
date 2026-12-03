@@ -10,7 +10,7 @@
 #include <System/Environment/Unicode.h>
 
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	inline UINT64 CalculatePixelOffset(const UINT64 x, const UINT64 y, const UINT64 ppsl)
 	{
@@ -136,7 +136,7 @@ namespace Common::Graphics
 		Efi::Handle* handleBuffer;
 		LastStatus = sysTbl->BootServices->LocateHandleBuffer(Efi::LocateSearchType::ByProtocol, &Efi::GraphicsOutputProtocol_GUID, nullptr, &handleCount, &handleBuffer);
 
-		sysTbl->ConOut->OutputString(sysTbl->ConOut, Common::System::Environment::UTF<CHAR16>::ToString(handleCount));
+		sysTbl->ConOut->OutputString(sysTbl->ConOut, Boot::System::Environment::UTF<CHAR16>::ToString(handleCount));
 
 		if (LastStatus != Efi::Status::Success)
 		{
@@ -216,12 +216,12 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			bg = Pixel1Bpp(backgroundColour.Red, backgroundColour.Green, backgroundColour.Blue, backgroundColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			bg = Pixel1Bpp(backgroundColour.Blue, backgroundColour.Green, backgroundColour.Red, backgroundColour.Alpha);
 			break;
@@ -321,13 +321,13 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground2Colour.Red, foreground2Colour.Green, foreground2Colour.Blue, foreground2Colour.Alpha);
 			c1P = Pixel1Bpp(foreground1Colour.Red, foreground1Colour.Green, foreground1Colour.Blue, foreground1Colour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground2Colour.Blue, foreground2Colour.Green, foreground2Colour.Red, foreground2Colour.Alpha);
 			c1P = Pixel1Bpp(foreground1Colour.Blue, foreground1Colour.Green, foreground1Colour.Red, foreground1Colour.Alpha);
@@ -398,12 +398,12 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(backgroundColour.Red, backgroundColour.Green, backgroundColour.Blue, backgroundColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(backgroundColour.Blue, backgroundColour.Green, backgroundColour.Red, backgroundColour.Alpha);
 			break;
@@ -548,13 +548,13 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			Pixel1Bpp txtCol = Pixel1Bpp(textColour.Red, textColour.Green, textColour.Blue, textColour.Alpha);
 			_drawChar<Pixel1Bpp>(8, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), 1, xPos, yPos, ppsl, fb, txtCol);
 			return;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			Pixel1Bpp txtCol = Pixel1Bpp(textColour.Blue, textColour.Green, textColour.Red, textColour.Alpha);
 			_drawChar<Pixel1Bpp>(8, (UINT64)pcsf1->Header.CharSize, pcsf1->GetGlyph((UINT16)c), 1, xPos, yPos, ppsl, fb, txtCol);
@@ -621,10 +621,10 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 			txtCol = Pixel1Bpp(textColour.Red, textColour.Green, textColour.Blue, textColour.Alpha);
 			break;
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 			txtCol = Pixel1Bpp(textColour.Blue, textColour.Green, textColour.Red, textColour.Alpha);
 			break;
 		default:
@@ -813,12 +813,12 @@ namespace Common::Graphics
 		Pixel1Bpp c2P;
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(backgroundColour.Red, backgroundColour.Green, backgroundColour.Blue, backgroundColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(backgroundColour.Blue, backgroundColour.Green, backgroundColour.Red, backgroundColour.Alpha);
 			break;
@@ -845,12 +845,12 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(backgroundColour.Red, backgroundColour.Green, backgroundColour.Blue, backgroundColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			Pixel1Bpp p = Pixel1Bpp(backgroundColour.Blue, backgroundColour.Green, backgroundColour.Red, backgroundColour.Alpha);
 			break;
@@ -921,12 +921,12 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground1Colour.Red, foreground1Colour.Green, foreground1Colour.Blue, foreground1Colour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground1Colour.Blue, foreground1Colour.Green, foreground1Colour.Red, foreground1Colour.Alpha);
 			break;
@@ -949,13 +949,13 @@ namespace Common::Graphics
 		Pixel1Bpp p;
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(foreground1Colour.Red, foreground1Colour.Green, foreground1Colour.Blue, foreground1Colour.Alpha);
 
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(foreground1Colour.Blue, foreground1Colour.Green, foreground1Colour.Red, foreground1Colour.Alpha);
 			break;
@@ -1052,12 +1052,12 @@ namespace Common::Graphics
 
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(textColour.Red, textColour.Green, textColour.Blue, textColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(textColour.Blue, textColour.Green, textColour.Red, textColour.Alpha);
 			break;
@@ -1103,12 +1103,12 @@ namespace Common::Graphics
 		Pixel1Bpp c2P;
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground2Colour.Red, foreground2Colour.Green, foreground2Colour.Blue, foreground2Colour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(foreground2Colour.Blue, foreground2Colour.Green, foreground2Colour.Red, foreground2Colour.Alpha);
 			break;
@@ -1131,12 +1131,12 @@ namespace Common::Graphics
 		Pixel1Bpp p;
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(foreground2Colour.Red, foreground2Colour.Green, foreground2Colour.Blue, foreground2Colour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			p = Pixel1Bpp(foreground2Colour.Blue, foreground2Colour.Green, foreground2Colour.Red, foreground2Colour.Alpha);
 			break;
@@ -1182,12 +1182,12 @@ namespace Common::Graphics
 		Pixel1Bpp c2P;
 		switch (pf)
 		{
-		case Common::Graphics::RedGreenBlueReserved8BitPerColor:
+		case Boot::Graphics::RedGreenBlueReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(textColour.Red, textColour.Green, textColour.Blue, textColour.Alpha);
 			break;
 		}
-		case Common::Graphics::BlueGreenRedReserved8BitPerColor:
+		case Boot::Graphics::BlueGreenRedReserved8BitPerColor:
 		{
 			c2P = Pixel1Bpp(textColour.Blue, textColour.Green, textColour.Red, textColour.Alpha);
 			break;

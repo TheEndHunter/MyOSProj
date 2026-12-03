@@ -7,7 +7,7 @@ extern bool ReadDiskSector(UINT64 lba, void* outBuffer);
 
 #pragma pack(push, 1)
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Boot::System::IO::FileSystems::FAT
 {
     struct FAT16BootSector
     {

@@ -19,10 +19,10 @@ namespace
 
 	FreePageBlock* FreeBlocks = nullptr;
 	BOOLEAN IsInitialized = FALSE;
-	Common::System::MemoryManagement::AllocatorStatus LastStatus =
-		Common::System::MemoryManagement::AllocatorStatus::NotInitialized;
+	Boot::System::MemoryManagement::AllocatorStatus LastStatus =
+		Boot::System::MemoryManagement::AllocatorStatus::NotInitialized;
 
-	using Common::System::MemoryManagement::AllocatorStatus;
+	using Boot::System::MemoryManagement::AllocatorStatus;
 
 	BOOLEAN InsertFreeRange(UINTN start, UINTN pageCount)
 	{
@@ -121,8 +121,8 @@ namespace
 		const UINTN totalSize = length + sizeof(AllocationHeader);
 		const UINTN pageCount = (totalSize + PageSize - 1) / PageSize;
 		VOID_PTR allocation = zeroed
-			? Common::System::MemoryManagement::KernelAllocator::AllocatePageZeroed(pageCount)
-			: Common::System::MemoryManagement::KernelAllocator::AllocatePage(pageCount);
+			? Boot::System::MemoryManagement::KernelAllocator::AllocatePageZeroed(pageCount)
+			: Boot::System::MemoryManagement::KernelAllocator::AllocatePage(pageCount);
 		if (allocation == nullptr)
 		{
 			return nullptr;
@@ -135,13 +135,13 @@ namespace
 	}
 }
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
-	AllocatorStatus KernelAllocator::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	AllocatorStatus KernelAllocator::Initialize(const Boot::BootInformation* bootInformation)
 	{
 		if (IsInitialized || bootInformation == nullptr ||
-			bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation) ||
+			bootInformation->Version != Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Boot::BootInformation) ||
 			bootInformation->MemoryMap == nullptr ||
 			bootInformation->MemoryRegionCount == 0)
 		{
@@ -152,8 +152,8 @@ namespace Common::System::MemoryManagement
 		FreeBlocks = nullptr;
 		for (UINTN index = 0; index < bootInformation->MemoryRegionCount; ++index)
 		{
-			const Common::System::Boot::MemoryRegion& region = bootInformation->MemoryMap[index];
-			if (region.Type != Common::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
+			const Boot::MemoryRegion& region = bootInformation->MemoryMap[index];
+			if (region.Type != Boot::MemoryRegionType::Usable || region.PageCount == 0)
 			{
 				continue;
 			}

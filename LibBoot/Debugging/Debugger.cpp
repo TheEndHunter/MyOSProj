@@ -2,7 +2,7 @@
 #include <Protocols/IO/Console/ConsoleColor.h>
 #include <System/Environment/Unicode.h>
 
-namespace Common::Debugging
+namespace Boot::Debugging
 {
     inline static void SetConsoleColor(Efi::SystemTable* systemTable, UINT8 v, BOOLEAN enabled)
     {
@@ -63,12 +63,12 @@ namespace Common::Debugging
             return _serialStatus;
         }
 
-        if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
+        if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
         {
             return Efi::Status::Success;
         }
 
-        CHAR8* utf8 = Common::System::Environment::UTF<CHAR16>::ToUTF8String(str);
+        CHAR8* utf8 = Boot::System::Environment::UTF<CHAR16>::ToUTF8String(str);
         if (utf8 == nullptr)
         {
             _serialStatus = Efi::Status::OutOfResources;
@@ -106,7 +106,7 @@ namespace Common::Debugging
 
     void Debugger::PrintLine(const CHAR16* str) const
     {
-        if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
+        if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
         {
             return;
         }
@@ -114,18 +114,18 @@ namespace Common::Debugging
         Efi::Status serialStatus = WriteSerial(str);
         if (serialStatus == Efi::Status::Success)
         {
-            WriteSerial(Common::System::Environment::UTF<CHAR16>::NewLine);
+            WriteSerial(Boot::System::Environment::UTF<CHAR16>::NewLine);
         }
         if (_consoleOutputEnabled && _sysTbl != nullptr && _sysTbl->ConOut != nullptr)
         {
             _sysTbl->ConOut->OutputString(_sysTbl->ConOut, str);
-            _sysTbl->ConOut->OutputString(_sysTbl->ConOut, Common::System::Environment::UTF<CHAR16>::NewLine);
+            _sysTbl->ConOut->OutputString(_sysTbl->ConOut, Boot::System::Environment::UTF<CHAR16>::NewLine);
         }
     }
 
     void Debugger::Print(const CHAR16* str) const
     {
-        if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
+        if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(str) == TRUE)
         {
             return;
         }

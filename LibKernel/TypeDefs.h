@@ -16,19 +16,6 @@
 #define BITS_32
 #endif
 
-#define VOID void
-#define VOID_PTR void*
-#define VOID_PTR_PTR void**
-#define PTR_SIZE (UINTN)sizeof(VOID_PTR)
-#define CHAR char
-
-using CHAR8 = char;
-using CHAR16 = char16_t;
-using CHAR32 = char32_t;
-using WCHAR = char16_t;
-using UINT8 = unsigned char;
-using UINT16 = unsigned short;
-using UINT32 = unsigned int;
 #if defined(_MSC_VER)
 using INT64 = __int64;
 using UINT64 = unsigned __int64;
@@ -47,6 +34,50 @@ using UINTN = UINT32;
 using INTN = INT32;
 #endif
 using BOOLEAN = bool;
+
+using VOID = void;
+using VOID_PTR = void*;
+using VOID_PTR_PTR = void**;
+#define  PTR_SIZE (UINTN)sizeof(VOID_PTR)
+using CHAR = char;
+
+using CHAR8 = char8_t;
+using CHAR16 = char16_t;
+using CHAR32 = char32_t;
+using WCHAR = char16_t;
+using UINT8 = unsigned char;
+using UINT16 = unsigned short;
+using UINT32 = unsigned int;
+
+#if defined(_MSC_VER)
+#if !defined(STRUCT_INT128)
+#define  STRUCT_INT128
+struct int128
+{
+	UINT64 Low;
+	INT64 High;
+};
+#define INT128 int128
+#endif
+#if !defined(STRUCT_UINT128)
+#define  STRUCT_UINT128
+struct uint128
+{
+	UINT64 Low;
+	UINT64 High;
+};
+#define UINT128 uint128
+#endif
+#define MAX_UINT128 0xffffffffffffffffffffffffffffffff
+#define MIN_INT128 0x80000000000000000000000000000000
+#elif defined(__GNUC__) & defined(__int128)
+#define UNICODE
+#define UINT128 unsigned __int128
+#define INT128 __int128
+#else
+#define MAX_UINT128 0xffffffffffffffffffffffffffffffff
+#define MIN_INT128 0x80000000000000000000000000000000
+#endif
 
 #define TRUE true
 #define FALSE false
@@ -108,3 +139,41 @@ using BOOLEAN = bool;
 #define MIN_UINTN MIN_UINT32
 #define MIN_INTN MIN_INT32
 #endif
+
+
+/*
+*  Per compiler definitions for dllexport and dllimport with switch for detecting static imports
+*/
+
+#if defined(_MSC_VER)
+#if defined(StaticLibrary)
+#define DllExport __declspec(dllexport)
+#define DllImport __declspec(dllimport)
+#elif defined(DynamicLibrary)
+#define DllImport __declspec(dllimport)
+#define DllExport __declspec(dllexport)
+#else
+#define DllImport 
+#define DllExport
+#endif
+#elif defined(__GNUC__)
+#if(_WINDLL)
+#define DllExport __attribute__((visibility("default")))
+#define DllImport __attribute__((visibility("default")))
+#else
+#define DllImport
+#define DllExport
+#endif
+#else
+#error "Unknown compiler"
+#endif
+
+#ifndef StaticLibrary
+#ifdef IMPORT_DLL
+#define API_DLL DllImport
+#else
+#define API_DLL DllExport
+#endif // IMPORT_DLL
+#else
+#define API_DLL
+#endif // !StaticLibary

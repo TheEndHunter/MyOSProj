@@ -4,7 +4,7 @@
 
 VOID_PTR operator new(UINTN length)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return nullptr;
@@ -18,7 +18,7 @@ VOID_PTR operator new(UINTN length)
 
 VOID_PTR operator new[](UINTN length)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return nullptr;
@@ -42,7 +42,7 @@ VOID_PTR operator new[](UINTN length, VOID_PTR ptr)
 
 void operator delete(VOID_PTR ptr)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -56,7 +56,7 @@ void operator delete(VOID_PTR ptr)
 
 void operator delete[](VOID_PTR ptr)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -70,7 +70,7 @@ void operator delete[](VOID_PTR ptr)
 
 void operator delete(VOID_PTR ptr, UINTN length)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -84,7 +84,7 @@ void operator delete(VOID_PTR ptr, UINTN length)
 
 void operator delete[](VOID_PTR ptr, UINTN length)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -98,7 +98,7 @@ void operator delete[](VOID_PTR ptr, UINTN length)
 
 void operator delete(VOID_PTR ptr, VOID_PTR place)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -112,7 +112,7 @@ void operator delete(VOID_PTR ptr, VOID_PTR place)
 
 void operator delete[](VOID_PTR ptr, VOID_PTR place)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;

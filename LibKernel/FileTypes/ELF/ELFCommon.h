@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::FileTypes::ELF
+namespace Kernel::FileTypes::ELF
 {
 
 	/* Symbol Binding

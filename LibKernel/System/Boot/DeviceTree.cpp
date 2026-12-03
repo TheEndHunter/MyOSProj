@@ -24,21 +24,37 @@ namespace
 	{
 		UINT64 value = 0;
 		for (UINT32 index = 0; index < count; ++index)
+		{
 			value = (value << 32) | ReadBigEndian32(bytes + index * sizeof(UINT32));
+		}
 		return value;
 	}
 
-	BOOLEAN IsName(const UINT8* name, UINTN length, const CHAR8* expected)
+	BOOLEAN IsName(const UINT8* name, UINTN length, const CHAR* expected)
 	{
 		UINTN expectedLength = 0;
 		while (expected[expectedLength] != '\0') ++expectedLength;
 		if (length != expectedLength) return FALSE;
 		for (UINTN index = 0; index < length; ++index)
+		{
 			if (name[index] != static_cast<UINT8>(expected[index])) return FALSE;
+		}
 		return TRUE;
 	}
 
-	BOOLEAN HasCompatible(const UINT8* value, UINT32 length, const CHAR8* expected)
+	BOOLEAN IsName(const UINT8* name, UINTN length, const CHAR8* expected)
+	{
+		UINTN expectedLength = 0;
+		while (expected[expectedLength] != u8'\0') ++expectedLength;
+		if (length != expectedLength) return FALSE;
+		for (UINTN index = 0; index < length; ++index)
+		{
+			if (name[index] != static_cast<UINT8>(expected[index])) return FALSE;
+		}
+		return TRUE;
+	}
+
+	BOOLEAN HasCompatible(const UINT8* value, UINT32 length, const CHAR* expected)
 	{
 		UINTN expectedLength = 0;
 		while (expected[expectedLength] != '\0') ++expectedLength;
@@ -47,13 +63,34 @@ namespace
 		{
 			UINT32 stringLength = 0;
 			while (offset + stringLength < length && value[offset + stringLength] != 0)
-				++stringLength;
-			if (offset + stringLength == length && value[offset + stringLength - 1] != 0)
 			{
-				if (stringLength == expectedLength && IsName(value + offset, stringLength, expected)) return TRUE;
-				break;
+				++stringLength;
 			}
-			if (stringLength == expectedLength && IsName(value + offset, stringLength, expected)) return TRUE;
+			if (stringLength == expectedLength && IsName(value + offset, stringLength, expected))
+			{
+				return TRUE;
+			}
+			offset += stringLength + 1;
+		}
+		return FALSE;
+	}
+
+	BOOLEAN HasCompatible(const UINT8* value, UINT32 length, const CHAR8* expected)
+	{
+		UINTN expectedLength = 0;
+		while (expected[expectedLength] != u8'\0') ++expectedLength;
+		UINT32 offset = 0;
+		while (offset < length)
+		{
+			UINT32 stringLength = 0;
+			while (offset + stringLength < length && value[offset + stringLength] != 0)
+			{
+				++stringLength;
+			}
+			if (stringLength == expectedLength && IsName(value + offset, stringLength, expected))
+			{
+				return TRUE;
+			}
 			offset += stringLength + 1;
 		}
 		return FALSE;
@@ -76,7 +113,7 @@ namespace
 	};
 }
 
-namespace Common::System::Boot
+namespace Kernel::System::Boot
 {
 	BOOLEAN FindDeviceTreePciEcamRegions(
 		UINT64 deviceTreeAddress,
@@ -94,43 +131,62 @@ namespace Common::System::Boot
 		const UINT32 stringsOffset = ReadBigEndian32(tree + 12);
 		const UINT32 stringsSize = ReadBigEndian32(tree + 32);
 		const UINT32 structureSize = ReadBigEndian32(tree + 36);
+
+		// Check for mathematical bounds overflow
 		if (ReadBigEndian32(tree) != FdtMagic || totalSize < HeaderSize || totalSize > MaximumFdtSize ||
 			structureOffset > totalSize || structureSize > totalSize - structureOffset ||
 			stringsOffset > totalSize || stringsSize > totalSize - stringsOffset)
+		{
 			return FALSE;
+		}
 
 		const UINT8* structure = tree + structureOffset;
 		const UINT8* structureEnd = structure + structureSize;
 		const UINT8* strings = tree + stringsOffset;
+
 		NodeState nodes[MaximumDepth]{};
 		UINTN depth = 0;
 		const UINT8* cursor = structure;
-		while (static_cast<UINTN>(structureEnd - cursor) >= sizeof(UINT32))
+
+		while (cursor < structureEnd && static_cast<UINTN>(structureEnd - cursor) >= sizeof(UINT32))
 		{
 			const UINT32 token = ReadBigEndian32(cursor);
 			cursor += sizeof(UINT32);
+
 			if (token == BeginNodeToken)
 			{
 				if (depth == MaximumDepth) return FALSE;
+
+				// Safe parsing of null-terminated node name
 				while (cursor < structureEnd && *cursor != 0) ++cursor;
-				if (cursor == structureEnd) return FALSE;
-				++cursor;
+				if (cursor >= structureEnd) return FALSE;
+				++cursor; // Step past the null byte safely
+
+				// 4-byte alignment alignment check
 				while ((reinterpret_cast<UINTN>(cursor) & 3) != 0)
 				{
-					if (cursor == structureEnd) return FALSE;
+					if (cursor >= structureEnd) return FALSE;
 					++cursor;
 				}
 
 				NodeState& node = nodes[depth];
 				node = {};
-				node.AddressCells = 2;
-				node.SizeCells = 1;
+
+				// CRITICAL FIX: Inherit properties from parent instead of hardcoding root values
 				if (depth != 0)
 				{
 					const NodeState& parent = nodes[depth - 1];
 					if (parent.AddressCells == 0 || parent.AddressCells > 2 || parent.SizeCells > 2) return FALSE;
+					node.AddressCells = parent.AddressCells;
+					node.SizeCells = parent.SizeCells;
 					node.ParentAddressCells = parent.AddressCells;
 					node.ParentSizeCells = parent.SizeCells;
+				}
+				else
+				{
+					// Root node default specification standards
+					node.AddressCells = 2;
+					node.SizeCells = 1;
 				}
 				++depth;
 			}
@@ -141,9 +197,14 @@ namespace Common::System::Boot
 				if (node.IsPciHost && node.HasRegister)
 				{
 					if (!node.HasBusRange || node.StartBus > node.EndBus) return FALSE;
+
 					const UINT64 busWindowSize = static_cast<UINT64>(node.EndBus - node.StartBus + 1) << 20;
 					if (node.BaseAddress == 0 || (node.BaseAddress & 0xFFFFF) != 0 || node.Size < busWindowSize ||
-						node.BaseAddress > static_cast<UINT64>(-1) - node.Size) return FALSE;
+						node.BaseAddress > static_cast<UINT64>(-1) - node.Size)
+					{
+						return FALSE;
+					}
+
 					if (*regionCount >= regionCapacity) return FALSE;
 					regions[*regionCount] = { node.BaseAddress, node.Size, node.Segment, node.StartBus, node.EndBus };
 					++*regionCount;
@@ -153,15 +214,20 @@ namespace Common::System::Boot
 			else if (token == PropertyToken)
 			{
 				if (depth == 0 || static_cast<UINTN>(structureEnd - cursor) < 8) return FALSE;
+
 				const UINT32 length = ReadBigEndian32(cursor);
 				const UINT32 nameOffset = ReadBigEndian32(cursor + 4);
 				cursor += 8;
+
 				if (length > static_cast<UINTN>(structureEnd - cursor) || nameOffset >= stringsSize) return FALSE;
+
 				const UINT8* value = cursor;
 				const UINT8* name = strings + nameOffset;
 				UINTN nameLength = 0;
+
 				while (nameOffset + nameLength < stringsSize && name[nameLength] != 0) ++nameLength;
 				if (nameOffset + nameLength == stringsSize) return FALSE;
+
 				NodeState& node = nodes[depth - 1];
 
 				if (IsName(name, nameLength, "#address-cells"))
@@ -182,7 +248,10 @@ namespace Common::System::Boot
 				{
 					const UINT32 addressCells = node.ParentAddressCells;
 					const UINT32 sizeCells = node.ParentSizeCells;
-					if (addressCells == 0 || addressCells > 2 || sizeCells == 0 || sizeCells > 2 || length < (addressCells + sizeCells) * 4) return FALSE;
+					if (addressCells == 0 || addressCells > 2 || sizeCells == 0 || sizeCells > 2 || length < (addressCells + sizeCells) * 4)
+					{
+						return FALSE;
+					}
 					node.BaseAddress = ReadCells(value, addressCells);
 					node.Size = ReadCells(value + addressCells * 4, sizeCells);
 					node.HasRegister = TRUE;
@@ -208,7 +277,7 @@ namespace Common::System::Boot
 				cursor += length;
 				while ((reinterpret_cast<UINTN>(cursor) & 3) != 0)
 				{
-					if (cursor == structureEnd) return FALSE;
+					if (cursor >= structureEnd) return FALSE;
 					++cursor;
 				}
 			}

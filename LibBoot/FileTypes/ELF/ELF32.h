@@ -3,7 +3,7 @@
 #include <FileTypes/ELF/ELFCommon.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::ELF
+namespace Boot::FileTypes::ELF
 {
 #define ELF32_ST_BIND(i)   ((i)>>4)
 #define ELF32_ST_TYPE(i)   ((i)&0xf)
@@ -115,7 +115,7 @@ namespace Common::FileTypes::ELF
 	struct ELF32
 	{
 	public:
-		ELF32(Common::FileSystem::FileHandle* handle);
+		ELF32(Boot::FileSystem::FileHandle* handle);
     ~ELF32();
     bool Valid{false};
 		ElfHeader32 EntryHeader;

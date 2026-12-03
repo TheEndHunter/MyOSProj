@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <Protocols/Graphics/PixelBitmask.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	struct PixelBitMask
 	{

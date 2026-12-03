@@ -5,7 +5,7 @@
 #include <SystemTable.h>
 
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 #pragma region EfiAllocator
 	AllocatorStatus Allocator::SetEfiAllocator(Efi::SystemTable* systemTable)

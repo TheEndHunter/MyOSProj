@@ -1,6 +1,6 @@
 #include "FileHandle.h"
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 	FileStatus FileHandle::Create(const FileOperations* operations, void* context, const FileInfo* info, FileMode mode, UINT64 attributes, FileHandle* result)
 	{

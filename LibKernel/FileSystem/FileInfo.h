@@ -1,12 +1,12 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Kernel::System::IO::FileSystems::FAT
 {
 	struct FATDirectoryEntry;
 }
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
     inline BOOLEAN EqualFileName(const CHAR16* left, const CHAR16* right);
 
@@ -37,7 +37,7 @@ namespace Common::FileSystem
         UINT64 Attribute = 0;
         const CHAR16* FileName = nullptr;
 
-        static FileInfo Create(const Common::System::IO::FileSystems::FAT::FATDirectoryEntry& entry, const CHAR16* fileName);
+        static FileInfo Create(const Kernel::System::IO::FileSystems::FAT::FATDirectoryEntry& entry, const CHAR16* fileName);
 
         BOOLEAN operator==(const FileInfo& file) const
         {

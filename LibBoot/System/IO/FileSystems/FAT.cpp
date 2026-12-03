@@ -1,6 +1,6 @@
 #include "FAT.h"
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Boot::System::IO::FileSystems::FAT
 {
 	namespace
 	{

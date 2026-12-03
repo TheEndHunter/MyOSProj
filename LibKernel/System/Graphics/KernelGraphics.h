@@ -2,12 +2,12 @@
 
 #include <TypeDefs.h>
 
-namespace Common::System::Boot
+namespace Kernel::System::Boot
 {
 	struct BootInformation;
 }
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	class RenderContext;
 }
@@ -18,12 +18,12 @@ namespace Kernel::Graphics
 	{
 	public:
 		Framebuffer();
-		BOOLEAN Initialize(const Common::System::Boot::BootInformation* bootInformation);
+		BOOLEAN Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		UINTN GetWidth() const;
 		UINTN GetHeight() const;
 
 	private:
-		friend class Common::Graphics::RenderContext;
+		friend class Kernel::Graphics::RenderContext;
 
 		void Clear(UINT32 encodedColor);
 		void FillRectangle(UINTN x, UINTN y, UINTN width, UINTN height, UINT32 encodedColor);

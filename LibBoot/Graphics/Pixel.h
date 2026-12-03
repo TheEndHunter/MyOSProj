@@ -3,7 +3,7 @@
 #include <TypeDefs.h>
 #include <Graphics/Colour.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	struct Pixel3Bpp;
 	struct Pixel2Bpp;

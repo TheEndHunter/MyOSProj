@@ -2,7 +2,7 @@
 
 #include "TypeDefs.h"
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	enum FileMode : UINT64
 	{

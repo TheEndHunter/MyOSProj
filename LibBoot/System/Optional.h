@@ -2,7 +2,7 @@
 
 #include <TypeDefs.h>
 
-namespace Common::System
+namespace Boot::System
 {
 	template<typename T>
 	struct Optional

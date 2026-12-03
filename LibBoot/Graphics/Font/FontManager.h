@@ -5,14 +5,14 @@
 #include <FileTypes/PCSF/PCSF2.h>
 #include <Debugging/Debugger.h>
 
-namespace Common::Graphics::Font
+namespace Boot::Graphics::Font
 {
-	void SetFontDebugLogger(Common::Debugging::Debugger* debugger);
+	void SetFontDebugLogger(Boot::Debugging::Debugger* debugger);
 
 	class FontManager
 	{
 	public:
-		static PCSF::PCSF1* LoadPSF1Font(Common::FileSystem::ESP::ESP_FS_Context* fsCtx, const CHAR16* path);
-		static PCSF::PCSF2* LoadPSF2Font(Common::FileSystem::ESP::ESP_FS_Context* fsCtx, const CHAR16* path);
+		static PCSF::PCSF1* LoadPSF1Font(Boot::FileSystem::ESP::ESP_FS_Context* fsCtx, const CHAR16* path);
+		static PCSF::PCSF2* LoadPSF2Font(Boot::FileSystem::ESP::ESP_FS_Context* fsCtx, const CHAR16* path);
 	};
 }

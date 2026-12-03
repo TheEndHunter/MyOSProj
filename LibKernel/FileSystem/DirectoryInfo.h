@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <FileSystem/FileInfo.h>
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
     struct DirectoryInfo
     {
@@ -21,7 +21,7 @@ namespace Common::FileSystem
         {
             const BOOLEAN namesEqual = DirectoryName == nullptr
                 ? right.DirectoryName == nullptr
-                : right.DirectoryName != nullptr && Common::FileSystem::EqualFileName(DirectoryName, right.DirectoryName);
+                : right.DirectoryName != nullptr && Kernel::FileSystem::EqualFileName(DirectoryName, right.DirectoryName);
             return namesEqual && Size == right.Size && FileSize == right.FileSize && PhysicalSize == right.PhysicalSize
                 && CreateTime == right.CreateTime && LastAccessTime == right.LastAccessTime
                 && ModificationTime == right.ModificationTime && Attribute == right.Attribute;

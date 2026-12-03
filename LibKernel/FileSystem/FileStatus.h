@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 	/* All Status enums for file status */
 	enum class FileStatus : UINT8

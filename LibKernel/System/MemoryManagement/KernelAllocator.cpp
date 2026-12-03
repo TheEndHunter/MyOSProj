@@ -3,7 +3,7 @@
 
 namespace
 {
-	using Common::System::MemoryManagement::AllocatorStatus;
+	using Kernel::System::MemoryManagement::AllocatorStatus;
 	AllocatorStatus LastStatus = AllocatorStatus::NotInitialized;
 
 	AllocatorStatus ConvertStatus(Kernel::Memory::Status status)
@@ -30,9 +30,9 @@ namespace
 	}
 }
 
-namespace Common::System::MemoryManagement
+namespace Kernel::System::MemoryManagement
 {
-	AllocatorStatus KernelAllocator::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	AllocatorStatus KernelAllocator::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		LastStatus = ConvertStatus(Kernel::Memory::PageAllocator::Initialize(bootInformation));
 		return LastStatus;

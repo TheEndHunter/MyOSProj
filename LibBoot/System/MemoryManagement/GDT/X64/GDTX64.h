@@ -3,7 +3,7 @@
 #include <System/MemoryManagement/GDT/GDT.h>
 
 #if defined(x64)
-namespace Common::System::MemoryManagement::GDT::Architecture::X64
+namespace Boot::System::MemoryManagement::GDT::Architecture::X64
 {
 	GDTStatus Initialize();
 	GDTStatus Load();
@@ -64,7 +64,7 @@ namespace
 	}
 }
 
-namespace Common::System::MemoryManagement::GDT::Architecture::X64
+namespace Boot::System::MemoryManagement::GDT::Architecture::X64
 {
 	GDTStatus Initialize()
 	{

@@ -9,7 +9,7 @@ namespace Kernel::IO::Drivers
 	class AhciController
 	{
 	public:
-		static BlockIoStatus Initialize(const Common::System::Boot::BootInformation* bootInformation);
+		static BlockIoStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static UINTN GetDeviceCount();
 		static BlockDevice* GetDevice(UINTN index);
 		static BOOLEAN UsesHardwareInterrupts();

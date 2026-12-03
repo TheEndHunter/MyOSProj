@@ -1,6 +1,6 @@
 #include "FileHandle.h"
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	Debugging::Debugger* _FSDebugger = nullptr;
 

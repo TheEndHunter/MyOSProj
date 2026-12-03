@@ -6,7 +6,7 @@
 #include <System/Environment/Unicode/UTFCHAR32.h>
 #include <Protocols/IO/Peripheral/InputKey.h>
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
 	template<IsChar StrType>
 	const StrType* GetFunctionKeySequenceFromUefiInputKey(const Efi::InputKey& key)

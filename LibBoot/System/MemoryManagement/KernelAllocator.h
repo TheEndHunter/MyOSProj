@@ -1,16 +1,16 @@
 #pragma once
 #include <TypeDefs.h>
-#include <System/Boot/BootInformation.h>
+#include <BootInformation.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 	// Bootstrap allocator: initialize after ExitBootServices while RAM is directly addressable.
 	// It currently releases only conventional-memory pages; Boot Services pages stay reserved.
 	class KernelAllocator
 	{
 	public:
-		static AllocatorStatus Initialize(const Common::System::Boot::BootInformation* bootInformation);
+		static AllocatorStatus Initialize(const Boot::BootInformation* bootInformation);
 		static AllocatorStatus* GetStatusStorage();
 
 		static VOID_PTR Allocate(UINTN length);

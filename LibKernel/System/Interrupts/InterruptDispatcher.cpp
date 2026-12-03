@@ -1,5 +1,6 @@
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Synchronization/SpinLock.h>
 
 namespace
 {
@@ -15,6 +16,7 @@ namespace
 
 namespace Kernel::System::Interrupts
 {
+	using namespace Kernel::System::Synchronization;
 	InterruptStatus InterruptDispatcher::Initialize()
 	{
 		if (IsInitialized) return InterruptStatus::AlreadyInitialized;
@@ -24,10 +26,15 @@ namespace Kernel::System::Interrupts
 		return InterruptStatus::Success;
 	}
 
+	// Use a spinlock around Handler table modifications
+	static SpinLock HandlerLock;
+
 	InterruptStatus InterruptDispatcher::RegisterHandler(UINTN vector, InterruptHandler handler, VOID_PTR context)
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount || handler == nullptr) return InterruptStatus::InvalidParameters;
+
+		ScopedLock lock(HandlerLock);
 		if (Handlers[vector].Handler != nullptr) return InterruptStatus::HandlerAlreadyRegistered;
 		Handlers[vector] = { handler, context };
 		return InterruptStatus::Success;

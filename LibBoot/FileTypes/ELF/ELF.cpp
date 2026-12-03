@@ -1,8 +1,8 @@
 #include "ELF.h"
 
-namespace Common::FileTypes::ELF
+namespace Boot::FileTypes::ELF
 {
-	ELF::ELF(Common::FileSystem::FileHandle* handle)
+	ELF::ELF(Boot::FileSystem::FileHandle* handle)
 	{
 		Hdrs.Elf32 = nullptr;
 		Hdrs.Elf64 = nullptr;

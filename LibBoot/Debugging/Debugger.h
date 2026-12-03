@@ -3,7 +3,7 @@
 #include <SystemTable.h>
 #include <Protocols/IO/Serial/SerialIOProtocol.h>
 
-namespace Common::Debugging
+namespace Boot::Debugging
 {
 	typedef void (*LOGDEBUGMSG)(const CHAR16* message);
 	typedef void (*LOGINFOMSG)(const CHAR16* message);

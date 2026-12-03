@@ -1,16 +1,17 @@
 // Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
-//
+
 #include "TypeDefs.h"
 #include <System/Boot/BootInformation.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <Graphics/RenderContext.h>
-#include <System/Console.h>
+#include <System/KernelConsole.h>
 #include <System/MemoryManagement/Allocator.h>
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
 #include <System/IO/FileSystems/FAT.h>
+#include <System/IO/Partitions/Partitioning.h>	
 
 namespace
 {
@@ -18,7 +19,7 @@ namespace
 	Kernel::IO::Pci::PciDeviceIdentity g_pciDevices[128]{};
 	UINT8 g_sectorZero[4096]{};
 
-	void WriteDecimal(Common::System::Console& console, UINTN value)
+	void WriteDecimal(Kernel::System::Console& console, UINTN value)
 	{
 		CHAR8 digits[20]{};
 		UINTN length = 0;
@@ -28,20 +29,20 @@ namespace
 			value /= 10;
 		} while (value != 0);
 		while (length != 0)
-			console.WriteUtf8(&digits[--length], 1);
+			console.Write(&digits[--length], 1);
 	}
 }
 
 namespace kernel
 {
-	void CDECL KrnlMain(const Common::System::Boot::BootInformation* bootInformation)
+	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		if (bootInformation == nullptr ||
-			bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation))
+			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
 			return;
 
-		if (Common::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation) != Common::System::MemoryManagement::AllocatorStatus::Success)
+		if (Kernel::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation) != Kernel::System::MemoryManagement::AllocatorStatus::Success)
 			return;
 		if (Kernel::System::Interrupts::InterruptDispatcher::Initialize() != Kernel::System::Interrupts::InterruptStatus::Success)
 			return;
@@ -50,43 +51,44 @@ namespace kernel
 			return;
 #endif
 
-		Common::Graphics::RenderContext* renderContext = Common::Graphics::RenderContext::Initialize(bootInformation);
+		Kernel::Graphics::RenderContext* renderContext = Kernel::Graphics::RenderContext::Initialize(bootInformation);
 
 		if (renderContext == nullptr || !renderContext->IsInitialized())
 			return;
-		renderContext->ClearScreen(Common::Graphics::Colour(16, 32, 48));
+		renderContext->ClearScreen(Kernel::Graphics::Colour(16, 32, 48));
 		renderContext->DrawFilledRectangle(200, 200, 200, 200, 10,
-			Common::Graphics::Colours::White, Common::Graphics::Colours::Red);
-		renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Common::Graphics::Colours::Magenta);
+			Kernel::Graphics::Colours::White, Kernel::Graphics::Colours::Red);
+		renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Kernel::Graphics::Colours::Magenta);
 
-
-
-		Common::System::Console console;
-		if (console.Initialize(renderContext, Common::System::ConsoleColour::Blue, Common::System::ConsoleColour::White) != Common::System::Console::Status::Success)
+		Kernel::System::Console console;
+		if (console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) != Kernel::System::Console::Status::Success)
 			return;
 
-		constexpr CHAR8 startupMessage[] = u8"RenderContext, Common PSF1 font, and UTF-8 console ready.\r\n";
-		console.WriteUtf8(startupMessage, sizeof(startupMessage) - 1);
+		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
+		console.Write(startupMessage, sizeof(startupMessage) - 1);
+
 		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
-		console.WriteUtf8(utf8Message, sizeof(utf8Message) - 1);
+		console.Write(utf8Message, sizeof(utf8Message) - 1);
+
 		constexpr CHAR16 utf16Message[] = u"UTF-16 text: caf\u00E9 and \U0001F642\r\n";
-		console.WriteUtf16(utf16Message, (sizeof(utf16Message) / sizeof(CHAR16)) - 1);
-		constexpr UINT32 utf32Message[] = { 'U', 'T', 'F', '-', '3', '2', ':', ' ', 0x03C0, ' ', 0x1F642 };
-		console.WriteUtf32(utf32Message, sizeof(utf32Message) / sizeof(UINT32));
+		console.Write(utf16Message, (sizeof(utf16Message) / sizeof(CHAR16)) - 1);
+
+		constexpr CHAR32 utf32Message[] = { U'U', U'T', U'F', U'-', U'3', U'2', U':', U' ', 0x03C0, U' ', 0x1F642 };
+		console.Write(utf32Message, sizeof(utf32Message) / sizeof(CHAR32));
 
 		UINTN ecamRegionCount = 0;
 		const Kernel::IO::Pci::PciEcamStatus pciStatus = Kernel::IO::Pci::PciEcam::DiscoverRegions(
 			bootInformation, g_ecamRegions, sizeof(g_ecamRegions) / sizeof(g_ecamRegions[0]), &ecamRegionCount);
 		if (pciStatus == Kernel::IO::Pci::PciEcamStatus::Success)
 		{
-			constexpr CHAR8 pciReadyMessage[] = "\r\nPCIe ECAM host bridges discovered: ";
-			console.WriteUtf8(pciReadyMessage, sizeof(pciReadyMessage) - 1);
+			constexpr CHAR8 pciReadyMessage[] = u8"\r\nPCIe ECAM host bridges discovered: ";
+			console.Write(pciReadyMessage, sizeof(pciReadyMessage) - 1);
 			WriteDecimal(console, ecamRegionCount);
 			UINTN pciDeviceCount = 0;
 			const Kernel::IO::Pci::PciEcamStatus enumerationStatus = Kernel::IO::Pci::PciEcam::EnumerateDevices(
 				g_ecamRegions, ecamRegionCount, g_pciDevices, sizeof(g_pciDevices) / sizeof(g_pciDevices[0]), &pciDeviceCount);
-			constexpr CHAR8 pciCountMessage[] = "; PCI functions: ";
-			console.WriteUtf8(pciCountMessage, sizeof(pciCountMessage) - 1);
+			constexpr CHAR8 pciCountMessage[] = u8"; PCI functions: ";
+			console.Write(pciCountMessage, sizeof(pciCountMessage) - 1);
 			WriteDecimal(console, pciDeviceCount);
 			UINTN ahciFunctionCount = 0;
 			if (enumerationStatus == Kernel::IO::Pci::PciEcamStatus::Success)
@@ -96,20 +98,20 @@ namespace kernel
 					if (device.ClassCode == 0x01 && device.Subclass == 0x06 && device.ProgrammingInterface == 0x01)
 						++ahciFunctionCount;
 				}
-			constexpr CHAR8 ahciCountMessage[] = "; AHCI functions: ";
-			console.WriteUtf8(ahciCountMessage, sizeof(ahciCountMessage) - 1);
+			constexpr CHAR8 ahciCountMessage[] = u8"; AHCI functions: ";
+			console.Write(ahciCountMessage, sizeof(ahciCountMessage) - 1);
 			WriteDecimal(console, ahciFunctionCount);
-			console.WriteUtf8("\r\n", 2);
+			console.Write("\r\n", 2);
 		}
 		else if (pciStatus == Kernel::IO::Pci::PciEcamStatus::NoHostBridge)
 		{
-			constexpr CHAR8 noPciHostMessage[] = "\r\nNo PCIe ECAM host bridge described by ACPI or device tree.\r\n";
-			console.WriteUtf8(noPciHostMessage, sizeof(noPciHostMessage) - 1);
+			constexpr CHAR8 noPciHostMessage[] = u8"\r\nNo PCIe ECAM host bridge described by ACPI or device tree.\r\n";
+			console.Write(noPciHostMessage, sizeof(noPciHostMessage) - 1);
 		}
 		else
 		{
-			constexpr CHAR8 pciDiscoveryFailedMessage[] = "\r\nPCIe ECAM host bridge discovery failed.\r\n";
-			console.WriteUtf8(pciDiscoveryFailedMessage, sizeof(pciDiscoveryFailedMessage) - 1);
+			constexpr CHAR8 pciDiscoveryFailedMessage[] = u8"\r\nPCIe ECAM host bridge discovery failed.\r\n";
+			console.Write(pciDiscoveryFailedMessage, sizeof(pciDiscoveryFailedMessage) - 1);
 		}
 
 		const Kernel::IO::BlockIoStatus ahciStatus = Kernel::IO::Drivers::AhciController::Initialize(bootInformation);
@@ -120,13 +122,13 @@ namespace kernel
 			Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
 			if (Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
 			{
-				constexpr CHAR8 ahciIrqMessage[] = "\r\nAHCI PCI MSI hardware interrupts enabled.\r\n";
-				console.WriteUtf8(ahciIrqMessage, sizeof(ahciIrqMessage) - 1);
+				constexpr CHAR8 ahciIrqMessage[] = u8"\r\nAHCI PCI MSI hardware interrupts enabled.\r\n";
+				console.Write(ahciIrqMessage, sizeof(ahciIrqMessage) - 1);
 			}
 			else
 			{
-				constexpr CHAR8 ahciPollingMessage[] = "\r\nAHCI MSI unavailable; using polled completion.\r\n";
-				console.WriteUtf8(ahciPollingMessage, sizeof(ahciPollingMessage) - 1);
+				constexpr CHAR8 ahciPollingMessage[] = u8"\r\nAHCI MSI unavailable; using polled completion.\r\n";
+				console.Write(ahciPollingMessage, sizeof(ahciPollingMessage) - 1);
 			}
 		}
 		else
@@ -134,8 +136,8 @@ namespace kernel
 			const Kernel::IO::BlockIoStatus ataStatus = Kernel::IO::Drivers::AtaPioController::Initialize();
 			if (ataStatus == Kernel::IO::BlockIoStatus::Unsupported)
 			{
-				constexpr CHAR8 unsupportedAtaMessage[] = "\r\nATA PIO is not supported on this architecture.\r\n";
-				console.WriteUtf8(unsupportedAtaMessage, sizeof(unsupportedAtaMessage) - 1);
+				constexpr CHAR8 unsupportedAtaMessage[] = u8"\r\nATA PIO is not supported on this architecture.\r\n";
+				console.Write(unsupportedAtaMessage, sizeof(unsupportedAtaMessage) - 1);
 				return;
 			}
 		}
@@ -144,12 +146,12 @@ namespace kernel
 			: Kernel::IO::Drivers::AtaPioController::GetDeviceCount();
 		if (storageDeviceCount == 0)
 		{
-			constexpr CHAR8 noDiskMessage[] = "\r\nNo AHCI or ATA PIO block devices found.\r\n";
-			console.WriteUtf8(noDiskMessage, sizeof(noDiskMessage) - 1);
+			constexpr CHAR8 noDiskMessage[] = u8"\r\nNo AHCI or ATA PIO block devices found.\r\n";
+			console.Write(noDiskMessage, sizeof(noDiskMessage) - 1);
 			return;
 		}
 
-		Kernel::IO::BlockDevice* bootDisk = useAhci
+		const Kernel::IO::BlockDevice* bootDisk = useAhci
 			? Kernel::IO::Drivers::AhciController::GetDevice(0)
 			: Kernel::IO::Drivers::AtaPioController::GetDevice(0);
 		if (bootDisk == nullptr) return;
@@ -158,53 +160,98 @@ namespace kernel
 		{
 			if (useAhci)
 			{
-				constexpr CHAR8 diskReadyMessage[] = "\r\nAHCI DMA block read succeeded; sector 0 signature: ";
-				console.WriteUtf8(diskReadyMessage, sizeof(diskReadyMessage) - 1);
+				constexpr CHAR8 diskReadyMessage[] = u8"\r\nAHCI DMA block read succeeded; sector 0 signature: ";
+				console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
 			}
 			else
 			{
-				constexpr CHAR8 diskReadyMessage[] = "\r\nATA PIO block read succeeded; sector 0 signature: ";
-				console.WriteUtf8(diskReadyMessage, sizeof(diskReadyMessage) - 1);
+				constexpr CHAR8 diskReadyMessage[] = u8"\r\nATA PIO block read succeeded; sector 0 signature: ";
+				console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
 			}
 			if (g_sectorZero[510] == 0x55 && g_sectorZero[511] == 0xAA)
 			{
-				constexpr CHAR8 validSignatureMessage[] = "0xAA55\r\n";
-				console.WriteUtf8(validSignatureMessage, sizeof(validSignatureMessage) - 1);
+				constexpr CHAR8 validSignatureMessage[] = u8"0xAA55\r\n";
+				console.Write(validSignatureMessage, sizeof(validSignatureMessage) - 1);
 			}
 			else
 			{
-				constexpr CHAR8 invalidSignatureMessage[] = "not an MBR/VBR signature\r\n";
-				console.WriteUtf8(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
+				constexpr CHAR8 invalidSignatureMessage[] = u8"not an MBR/VBR signature\r\n";
+				console.Write(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
 			}
 
 			for (UINTN deviceIndex = 0; deviceIndex < storageDeviceCount; ++deviceIndex)
 			{
-				Kernel::IO::BlockDevice* device = useAhci
+				const Kernel::IO::BlockDevice* device = useAhci
 					? Kernel::IO::Drivers::AhciController::GetDevice(deviceIndex)
 					: Kernel::IO::Drivers::AtaPioController::GetDevice(deviceIndex);
 				if (device == nullptr)
 					continue;
-				Common::System::IO::FileSystems::FAT::FATVolume volume;
-				if (Common::System::IO::FileSystems::FAT::FATVolume::MountFirstRecognizedVolume(*device, &volume) != Kernel::IO::BlockIoStatus::Success)
-					continue;
 
-				constexpr CHAR8 mountMessage[] = "Mounted read-only filesystem: ";
-				console.WriteUtf8(mountMessage, sizeof(mountMessage) - 1);
-				const auto fileSystemType = volume.GetType();
-				if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::FAT16)
+				// Query the partition map of the device
+				Kernel::IO::Partitions::PartitionInfo partitions[32];
+				UINTN partitionCount = 0;
+				const auto queryStatus = Kernel::IO::Partitions::PartitionParser::QueryMap(*device, partitions, 32, &partitionCount);
+
+				if (queryStatus != Kernel::IO::BlockIoStatus::Success || partitionCount == 0)
 				{
-					constexpr CHAR8 typeMessage[] = "FAT16\r\n";
-					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
+					// Optional Fallback: Try mounting the entire block device as a raw volume (e.g. superfloppy)
+					Kernel::System::IO::FileSystems::FAT::FATVolume volume;
+					if (Kernel::System::IO::FileSystems::FAT::FATVolume::Mount(*device, 0, device->BlockCount, &volume) == Kernel::IO::BlockIoStatus::Success)
+					{
+						constexpr CHAR8 mountMessage[] = u8"Mounted raw/unpartitioned filesystem: ";
+						console.Write(mountMessage, sizeof(mountMessage) - 1);
+
+						const auto fileSystemType = volume.GetType();
+						if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT16)
+						{
+							constexpr CHAR8 typeMessage[] = u8"FAT16\r\n";
+							console.Write(typeMessage, sizeof(typeMessage) - 1);
+						}
+						else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT32)
+						{
+							constexpr CHAR8 typeMessage[] = u8"FAT32\r\n";
+							console.Write(typeMessage, sizeof(typeMessage) - 1);
+						}
+						else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
+						{
+							constexpr CHAR8 typeMessage[] = u8"exFAT\r\n";
+							console.Write(typeMessage, sizeof(typeMessage) - 1);
+						}
+					}
+					continue;
 				}
-				else if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::FAT32)
+
+				// Iterate through all discovered partitions
+				for (UINTN p = 0; p < partitionCount; ++p)
 				{
-					constexpr CHAR8 typeMessage[] = "FAT32\r\n";
-					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
-				}
-				else if (fileSystemType == Common::System::IO::FileSystems::FAT::FATType::ExFAT)
-				{
-					constexpr CHAR8 typeMessage[] = "exFAT\r\n";
-					console.WriteUtf8(typeMessage, sizeof(typeMessage) - 1);
+					const auto& partition = partitions[p];
+
+					Kernel::System::IO::FileSystems::FAT::FATVolume volume;
+					if (Kernel::System::IO::FileSystems::FAT::FATVolume::Mount(*device, partition.StartingLba, partition.SectorCount, &volume) != Kernel::IO::BlockIoStatus::Success)
+						continue;
+
+					constexpr CHAR8 mountMessage[] = u8"Mounted partition (Start LBA: ";
+					console.Write(mountMessage, sizeof(mountMessage) - 1);
+					WriteDecimal(console, static_cast<UINTN>(partition.StartingLba));
+					constexpr CHAR8 typeLabelMsg[] = u8") filesystem: ";
+					console.Write(typeLabelMsg, sizeof(typeLabelMsg) - 1);
+
+					const auto fileSystemType = volume.GetType();
+					if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT16)
+					{
+						constexpr CHAR8 typeMessage[] = u8"FAT16\r\n";
+						console.Write(typeMessage, sizeof(typeMessage) - 1);
+					}
+					else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT32)
+					{
+						constexpr CHAR8 typeMessage[] = u8"FAT32\r\n";
+						console.Write(typeMessage, sizeof(typeMessage) - 1);
+					}
+					else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
+					{
+						constexpr CHAR8 typeMessage[] = u8"exFAT\r\n";
+						console.Write(typeMessage, sizeof(typeMessage) - 1);
+					}
 				}
 			}
 		}
@@ -212,16 +259,14 @@ namespace kernel
 		{
 			if (useAhci)
 			{
-				constexpr CHAR8 diskReadFailedMessage[] = "\r\nAHCI DMA block read failed.\r\n";
-				console.WriteUtf8(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+				constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nAHCI DMA block read failed.\r\n";
+				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
 			}
 			else
 			{
-				constexpr CHAR8 diskReadFailedMessage[] = "\r\nATA PIO block read failed.\r\n";
-				console.WriteUtf8(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+				constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nATA PIO block read failed.\r\n";
+				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
 			}
 		}
-		
 	}
 }
-

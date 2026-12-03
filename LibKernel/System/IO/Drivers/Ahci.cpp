@@ -516,7 +516,7 @@ namespace
 
 namespace Kernel::IO::Drivers
 {
-	BlockIoStatus AhciController::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	BlockIoStatus AhciController::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		if (InitializationAttempted) return DeviceCount == 0 ? BlockIoStatus::NotFound : BlockIoStatus::Success;
 		InitializationAttempted = TRUE;

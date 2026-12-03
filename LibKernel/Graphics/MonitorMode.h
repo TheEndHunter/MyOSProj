@@ -4,7 +4,7 @@
 #include <Graphics/PixelBitMask.h>
 #include <Graphics/PixelFormat.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	struct MonitorMode
 	{

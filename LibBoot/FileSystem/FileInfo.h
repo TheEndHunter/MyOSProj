@@ -5,16 +5,16 @@
 #include <Protocols/IO/Media/FileInfo.h>
 #include <System/Environment/Unicode.h>
 
-namespace Common::FileSystem::ESP
+namespace Boot::FileSystem::ESP
 {
 	class ESP_FS_Context;
 }
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	struct FileInfo
 	{
-		friend Common::FileSystem::ESP::ESP_FS_Context;
+		friend Boot::FileSystem::ESP::ESP_FS_Context;
 	protected:
         FileInfo(Efi::FileInfo* info);
 	public:
@@ -34,7 +34,7 @@ namespace Common::FileSystem
 
 		BOOLEAN operator==(const FileInfo& file)
 		{
-			BOOLEAN result = Common::System::Environment::UTF<CHAR16>::Compare(FileName, file.FileName);
+			BOOLEAN result = Boot::System::Environment::UTF<CHAR16>::Compare(FileName, file.FileName);
 
 			return result && Size == file.Size && FileSize == file.FileSize && PhysicalSize == file.PhysicalSize && CreateTime == file.CreateTime && LastAccessTime == file.LastAccessTime && ModificationTime == file.ModificationTime && Attribute == file.Attribute;
 		}

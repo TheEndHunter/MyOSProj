@@ -1,7 +1,7 @@
 #include <System/MemoryManagement/Allocator.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 #pragma region Allocator
 	BOOLEAN Allocator::_init = FALSE;
@@ -142,7 +142,7 @@ namespace Common::System::MemoryManagement
 		return *_lastStatus;
 	}
 
-	AllocatorStatus Allocator::SetKernelAllocator(const Common::System::Boot::BootInformation* bootInformation)
+	AllocatorStatus Allocator::SetKernelAllocator(const Boot::BootInformation* bootInformation)
 	{
 		const AllocatorStatus initializeStatus = KernelAllocator::Initialize(bootInformation);
 		if (initializeStatus != AllocatorStatus::Success)
@@ -189,7 +189,7 @@ namespace Common::System::MemoryManagement
 
 VOID_PTR __cdecl operator new(UINTN length) noexcept(false)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return nullptr;
@@ -203,7 +203,7 @@ VOID_PTR __cdecl operator new(UINTN length) noexcept(false)
 
 VOID_PTR __cdecl operator new[](UINTN length) noexcept(false)
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return nullptr;
@@ -227,7 +227,7 @@ VOID_PTR __cdecl operator new[](UINTN length, VOID_PTR ptr) noexcept
 
 void __cdecl operator delete(VOID_PTR ptr) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -241,7 +241,7 @@ void __cdecl operator delete(VOID_PTR ptr) noexcept
 
 void __cdecl operator delete[](VOID_PTR ptr) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -255,7 +255,7 @@ void __cdecl operator delete[](VOID_PTR ptr) noexcept
 
 void __cdecl operator delete(VOID_PTR ptr, UINTN length) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -269,7 +269,7 @@ void __cdecl operator delete(VOID_PTR ptr, UINTN length) noexcept
 
 void __cdecl operator delete[](VOID_PTR ptr, UINTN length) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -283,7 +283,7 @@ void __cdecl operator delete[](VOID_PTR ptr, UINTN length) noexcept
 
 void __cdecl operator delete(VOID_PTR ptr, VOID_PTR place) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;
@@ -297,7 +297,7 @@ void __cdecl operator delete(VOID_PTR ptr, VOID_PTR place) noexcept
 
 void __cdecl operator delete[](VOID_PTR ptr, VOID_PTR place) noexcept
 {
-	auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+	auto* allocator = Boot::System::MemoryManagement::Allocator::GetInstance();
 	if (allocator == nullptr)
 	{
 		return;

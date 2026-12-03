@@ -8,10 +8,10 @@ namespace Kernel::Graphics
 	{
 	}
 
-	BOOLEAN Framebuffer::Initialize(const Common::System::Boot::BootInformation* bootInformation)
+	BOOLEAN Framebuffer::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
-		if (bootInformation == nullptr || bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation))
+		if (bootInformation == nullptr || bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
 			return FALSE;
 
 		const auto& info = bootInformation->Framebuffer;

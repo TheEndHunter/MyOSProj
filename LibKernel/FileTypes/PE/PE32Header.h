@@ -4,7 +4,7 @@
 #include <FileTypes/PE/PE32OptionHeader32.h>
 #include <FileTypes/PE/PE32OptionHeader64.h>
 
-namespace Common::FileTypes::PE
+namespace Kernel::FileTypes::PE
 {
 	enum MachineTypes : UINT16
 	{

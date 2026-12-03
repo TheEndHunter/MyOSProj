@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	const static UINTN MAX_PE32_DATA_DIRECTORIES = 16;
 
@@ -44,7 +44,7 @@ namespace Common::FileTypes::PE
 	{
 	public:
 		PE32DataDirectory();
-		PE32DataDirectory(Common::FileSystem::FileHandle* hndl);
+		PE32DataDirectory(Boot::FileSystem::FileHandle* hndl);
 		UINT32 VirtualAddress;
 		UINT32 Size;
 	};

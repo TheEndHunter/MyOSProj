@@ -1,7 +1,7 @@
 #include "FileHandle.h"
 #include "VolumeHandle.h"
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	VolumeHandle VolumeHandle::Create(Efi::FileProtocol* file, VolumeInfo i, FileMode mode, FileAttribute attribs)
 	{

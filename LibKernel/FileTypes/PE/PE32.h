@@ -11,7 +11,7 @@
 #include <System/MemoryManagement/Allocator.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::PE
+namespace Kernel::FileTypes::PE
 {
 	struct PE32
 	{

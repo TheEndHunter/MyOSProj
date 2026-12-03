@@ -7,17 +7,17 @@
 #include <Graphics/PixelFormat.h>
 #include <Protocols/Graphics/GraphicsOutputProtocol.h>
 
-
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	struct MonitorMode
 	{
 		friend struct MonitorContext;
 	private:
 		MonitorMode();
-		MonitorMode(UINT32 version, UINT32 horizonalRes, UINT32 verticalRes, PixelFormat format, PixelBitMask bitMask, UINT32 pixelsPerScanLine, UINTN fbSize, VOID_PTR* fbPtr);
 		MonitorMode(Efi::GraphicsOutputProtocolMode* mode);
-		
+		MonitorMode(Efi::GraphicsOutputModeInformation* info, VOID_PTR fbBase); // <-- Add this
+		MonitorMode(UINT32 version, UINT32 horizonalRes, UINT32 verticalRes, PixelFormat format, PixelBitMask bitMask, UINT32 pixelsPerScanLine, UINTN fbSize, VOID_PTR* fbPtr);
+
 	public:
 		UINT32 Version;
 		UINT32 HorizontalResolution;
@@ -27,6 +27,5 @@ namespace Common::Graphics
 		UINT32 PixelsPerScanLine;
 		UINTN FrameBufferSize;
 		VOID_PTR FrameBufferBase;
-
-	};	
+	};
 }

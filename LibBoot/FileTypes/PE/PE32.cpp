@@ -1,6 +1,6 @@
 #include "PE32.h"
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	constexpr UINTN PageSize = 4096;
 
@@ -307,8 +307,8 @@ namespace Common::FileTypes::PE
 		}
 
 		_dataBufferPageCount = (SizeOfDataBuffer - 1) / PageSize + 1;
-		Common::System::MemoryManagement::Allocator* allocator =
-			Common::System::MemoryManagement::Allocator::GetInstance();
+		Boot::System::MemoryManagement::Allocator* allocator =
+			Boot::System::MemoryManagement::Allocator::GetInstance();
 		if (allocator == nullptr || !allocator->IsInitalized())
 		{
 			_dataBufferPageCount = 0;
@@ -377,8 +377,8 @@ namespace Common::FileTypes::PE
 	{
 		if (DataBuffer != nullptr && _dataBufferPageCount != 0)
 		{
-			Common::System::MemoryManagement::Allocator* allocator =
-				Common::System::MemoryManagement::Allocator::GetInstance();
+			Boot::System::MemoryManagement::Allocator* allocator =
+				Boot::System::MemoryManagement::Allocator::GetInstance();
 			if (allocator != nullptr && allocator->IsInitalized())
 				allocator->FreePage(DataBuffer, _dataBufferPageCount);
 		}

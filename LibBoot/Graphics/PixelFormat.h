@@ -2,7 +2,7 @@
 
 #include <TypeDefs.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	enum PixelFormat : UINT32
 	{

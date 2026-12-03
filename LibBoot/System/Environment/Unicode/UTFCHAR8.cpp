@@ -1,6 +1,6 @@
 #include <System/Environment/Unicode/UTFCHAR8.h>
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
 	const CHAR8 UTF<CHAR8>::NewLine[3]{ u8'\r', u8'\n',u8'\0'};
 	const CHAR8 UTF<CHAR8>::NewLineChar[2]{ u8'\r', u8'\n' };
@@ -421,19 +421,19 @@ namespace Common::System::Environment
 		}
 	}
 
-	const CHAR8* UTF<CHAR8>::ToString(const Common::System::MemoryManagement::AllocatorStatus status)
+	const CHAR8* UTF<CHAR8>::ToString(const Boot::System::MemoryManagement::AllocatorStatus status)
 	{
 		switch (status)
 		{
-		case Common::System::MemoryManagement::AllocatorStatus::Success:
+		case Boot::System::MemoryManagement::AllocatorStatus::Success:
 			return _UTF8_ALLOC_STATUS_SUCCESS;
-		case Common::System::MemoryManagement::AllocatorStatus::InvalidParameters:
+		case Boot::System::MemoryManagement::AllocatorStatus::InvalidParameters:
 			return _UTF8_ALLOC_STATUS_INVALID_PARAMETER;
-		case Common::System::MemoryManagement::AllocatorStatus::NotEnoughMemory:
+		case Boot::System::MemoryManagement::AllocatorStatus::NotEnoughMemory:
 			return _UTF8_ALLOC_STATUS_NOT_ENOUGH_MEMORY;
-		case Common::System::MemoryManagement::AllocatorStatus::NotEnoughPages:
+		case Boot::System::MemoryManagement::AllocatorStatus::NotEnoughPages:
 			return _UTF8_ALLOC_STATUS_NOT_ENOUGH_PAGES;
-		case Common::System::MemoryManagement::AllocatorStatus::AccessDenied:
+		case Boot::System::MemoryManagement::AllocatorStatus::AccessDenied:
 			return _UTF8_ALLOC_STATUS_ACCESS_DENIED;
 		default:
 			return _UTF8_ALLOC_STATUS_UNKNOWN;
@@ -698,9 +698,9 @@ namespace Common::System::Environment
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			/*Binary Comparison of string*/
 
@@ -713,9 +713,9 @@ namespace Common::System::Environment
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			/*Binary Comparison, Ignoring Case of string*/
 
@@ -779,9 +779,9 @@ namespace Common::System::Environment
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -792,9 +792,9 @@ namespace Common::System::Environment
 			}
 			return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			for (UINT64 index = 0; index < valueLength; index++)
 			{
@@ -849,9 +849,9 @@ namespace Common::System::Environment
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
             for (UINT64 index = 0; index < valueLength; index++)
             {
@@ -862,9 +862,9 @@ namespace Common::System::Environment
             }
             return TRUE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
             for (UINT64 index = 0; index < valueLength; index++)
             {
@@ -922,9 +922,9 @@ namespace Common::System::Environment
 
 		switch (culture)
 		{
-		case Common::System::Environment::InvariantCulture:
-		case Common::System::Environment::CurrentCulture:
-		case Common::System::Environment::Ordinal:
+		case Boot::System::Environment::InvariantCulture:
+		case Boot::System::Environment::CurrentCulture:
+		case Boot::System::Environment::Ordinal:
 		{
 			UINT64 index = 0;
             for (UINT64 index = 0; index <= strLength - valueLength; index++)
@@ -949,9 +949,9 @@ namespace Common::System::Environment
 			}
 			return FALSE;
 		}
-		case Common::System::Environment::InvariantCultureIgnoreCase:
-		case Common::System::Environment::CurrentCultureIgnoreCase:
-		case Common::System::Environment::OrdinalIgnoreCase:
+		case Boot::System::Environment::InvariantCultureIgnoreCase:
+		case Boot::System::Environment::CurrentCultureIgnoreCase:
+		case Boot::System::Environment::OrdinalIgnoreCase:
 		{
 			UINT64 index = 0;
             for (UINT64 index = 0; index <= strLength - valueLength; index++)
@@ -1201,7 +1201,7 @@ namespace Common::System::Environment
 		{
 			return nullptr;
 		}
-        Common::System::Optional<UINT64> lenOpt = UTF<CHAR>::Length(str);
+        Boot::System::Optional<UINT64> lenOpt = UTF<CHAR>::Length(str);
         if (!lenOpt.HasValue())
         {
             return nullptr;

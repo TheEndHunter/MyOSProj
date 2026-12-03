@@ -3,7 +3,7 @@
 #include <System/MemoryManagement/KernelAllocator.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
-namespace Common::System::MemoryManagement
+namespace Kernel::System::MemoryManagement
 {
 	typedef VOID_PTR (*AllocFunc) (UINTN length);
 	typedef VOID_PTR (*AllocZeroedFunc) (UINTN length);
@@ -25,7 +25,7 @@ namespace Common::System::MemoryManagement
 		Allocator();
 		static Allocator* GetInstance();
 		static AllocatorStatus SetWithExistingAllocator(Allocator* allocator);
-		static AllocatorStatus SetKernelAllocator(const Common::System::Boot::BootInformation* bootInformation);
+		static AllocatorStatus SetKernelAllocator(const Kernel::System::Boot::BootInformation* bootInformation);
 		VOID_PTR Allocate(UINTN length);
 		VOID_PTR AllocateZeroed(UINTN length);
 		VOID Free(VOID_PTR ptr);

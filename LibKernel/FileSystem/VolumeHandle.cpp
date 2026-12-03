@@ -1,7 +1,7 @@
 #include "VolumeHandle.h"
 #include <System/IO/FileSystems/FAT.h>
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 	VolumeHandle VolumeHandle::Create(Kernel::IO::BlockDevice* device, UINT64 firstBlock, UINT64 blockCount)
 	{
@@ -20,10 +20,10 @@ namespace Common::FileSystem
 		return volume;
 	}
 
-	Kernel::IO::BlockIoStatus VolumeHandle::Mount(Common::System::IO::FileSystems::FAT::FATVolume* volume) const
+	Kernel::IO::BlockIoStatus VolumeHandle::Mount(Kernel::System::IO::FileSystems::FAT::FATVolume* volume) const
 	{
 		if (!IsValid() || volume == nullptr)
 			return Kernel::IO::BlockIoStatus::InvalidParameters;
-		return Common::System::IO::FileSystems::FAT::FATVolume::Mount(*Device, FirstBlock, BlockCount, volume);
+		return Kernel::System::IO::FileSystems::FAT::FATVolume::Mount(*Device, FirstBlock, BlockCount, volume);
 	}
 }

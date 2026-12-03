@@ -2,7 +2,7 @@
 
 #include <TypeDefs.h>
 
-namespace Common::Numerics
+namespace Kernel::Numerics
 {
 	template<typename Type>
 	concept hasAdditionOperator = requires(Type)

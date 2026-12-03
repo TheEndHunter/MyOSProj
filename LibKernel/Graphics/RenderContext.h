@@ -8,14 +8,14 @@
 #include <System/Graphics/KernelGraphics.h>
 #include <System/Boot/BootInformation.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	class RenderContext
 	{
 	public:
 		RenderContext();
 		static RenderContext* Initialize(
-			const Common::System::Boot::BootInformation* bootInformation,
+			const Kernel::System::Boot::BootInformation* bootInformation,
 			Colour text = Colours::White, Colour background = Colours::Black,
 			Colour foreground1 = Colours::WhiteSmoke, Colour foreground2 = Colours::AliceBlue);
 
@@ -134,9 +134,9 @@ namespace Common::Graphics
 		void SetPixelRowTextColour(UINT64 x, UINT64 y, UINT64 length, UINT32 colour);
 		void SetPixelRowTextColour(UINT64 x, UINT64 y, UINT64 length, UINT8 r, UINT8 g, UINT8 b, UINT8 a = 0xFFu);
 
-		void SetPCSF1Font(Common::Graphics::Font::PCSF::PCSF1* font);
-		void SetPCSF2Font(Common::Graphics::Font::PCSF::PCSF2* font);
-		void SetFonts(Common::Graphics::Font::PCSF::PCSF1* pcsf1, Common::Graphics::Font::PCSF::PCSF2* pcsf2);
+		void SetPCSF1Font(Kernel::Graphics::Font::PCSF::PCSF1* font);
+		void SetPCSF2Font(Kernel::Graphics::Font::PCSF::PCSF2* font);
+		void SetFonts(Kernel::Graphics::Font::PCSF::PCSF1* pcsf1, Kernel::Graphics::Font::PCSF::PCSF2* pcsf2);
 		void DrawPSF1CodePoint(UINT64 x, UINT64 y, UINT32 codePoint);
 		void DrawPSF1CodePoint(UINT64 x, UINT64 y, UINT32 codePoint, Colour colour);
 		void DrawPSF1Char(UINT64 x, UINT64 y, CHAR16 c);
@@ -177,10 +177,10 @@ namespace Common::Graphics
 		void DrawPSF2CodePoint(UINT64 x, UINT64 y, UINT32 codePoint, Colour colour);
 
 		Kernel::Graphics::Framebuffer _framebuffer;
-		Common::Graphics::Font::PCSF::PCSF1 _bootFont;
+		Kernel::Graphics::Font::PCSF::PCSF1 _bootFont;
 		MonitorContext _monitor;
-		Common::Graphics::Font::PCSF::PCSF1* _pcsf1Font;
-		Common::Graphics::Font::PCSF::PCSF2* _pcsf2Font;
+		Kernel::Graphics::Font::PCSF::PCSF1* _pcsf1Font;
+		Kernel::Graphics::Font::PCSF::PCSF2* _pcsf2Font;
 		Colour _backgroundColour;
 		Colour _defaultBackgroundColour;
 		Colour _foreground1Colour;

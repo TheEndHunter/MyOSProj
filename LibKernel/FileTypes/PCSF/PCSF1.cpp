@@ -2,7 +2,7 @@
 #include <System/Environment/Unicode.h>
 #include<System/MemoryManagement/Allocator.h>
 
-namespace Common::Graphics::Font::PCSF
+namespace Kernel::Graphics::Font::PCSF
 {
 	const Debugging::Debugger* _pcsf1Debugger;
 	void PCSF1::LoadDebugger(Debugging::Debugger* debugger)
@@ -20,7 +20,7 @@ namespace Common::Graphics::Font::PCSF
 		UnicodeData = nullptr;
 	}
 
-	PCSF1::PCSF1(Common::FileSystem::FileHandle* handle) : PCSF1()
+	PCSF1::PCSF1(Kernel::FileSystem::FileHandle* handle) : PCSF1()
 	{
 		if (handle == nullptr || !handle->IsValid() || handle->Size < sizeof(PCSF1Hdr) || handle->Size > MAX_UINTN)
 			return;
@@ -30,10 +30,10 @@ namespace Common::Graphics::Font::PCSF
 		if (data == nullptr)
 			return;
 
-		if (handle->SetPosition(0) == Common::FileSystem::FileStatus::Success)
+		if (handle->SetPosition(0) == Kernel::FileSystem::FileStatus::Success)
 		{
 			UINTN bytesRead = size;
-			if (handle->Read(&bytesRead, data) == Common::FileSystem::FileStatus::Success && bytesRead == size)
+			if (handle->Read(&bytesRead, data) == Kernel::FileSystem::FileStatus::Success && bytesRead == size)
 				Load(data, size);
 		}
 		delete[] data;
@@ -145,27 +145,27 @@ namespace Common::Graphics::Font::PCSF
 		CharSize = 0;
 	}
 
-	PCSF1Hdr::PCSF1Hdr(Common::FileSystem::FileHandle* handle) : PCSF1Hdr()
+	PCSF1Hdr::PCSF1Hdr(Kernel::FileSystem::FileHandle* handle) : PCSF1Hdr()
 	{
-		if (handle == nullptr || handle->SetPosition(0UL) != Common::FileSystem::FileStatus::Success)
+		if (handle == nullptr || handle->SetPosition(0UL) != Kernel::FileSystem::FileStatus::Success)
 		{
 			return;
 		}
 
 		UINTN bytesRead = sizeof(Magic);
-		if (handle->Read(&bytesRead, Magic) != Common::FileSystem::FileStatus::Success || bytesRead != sizeof(Magic))
+		if (handle->Read(&bytesRead, Magic) != Kernel::FileSystem::FileStatus::Success || bytesRead != sizeof(Magic))
 		{
 			return;
 		}
 
 		bytesRead = sizeof(Mode);
-		if (handle->Read(&bytesRead, &Mode) != Common::FileSystem::FileStatus::Success || bytesRead != sizeof(Mode))
+		if (handle->Read(&bytesRead, &Mode) != Kernel::FileSystem::FileStatus::Success || bytesRead != sizeof(Mode))
 		{
 			return;
 		}
 
 		bytesRead = sizeof(CharSize);
-		if (handle->Read(&bytesRead, &CharSize) != Common::FileSystem::FileStatus::Success || bytesRead != sizeof(CharSize))
+		if (handle->Read(&bytesRead, &CharSize) != Kernel::FileSystem::FileStatus::Success || bytesRead != sizeof(CharSize))
 		{
 			Mode = PCSF1Mode::None;
 			CharSize = 0;

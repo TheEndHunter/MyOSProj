@@ -22,6 +22,8 @@ namespace Kernel::IO::Drivers
 
 		BOOLEAN Probe(UINT16 ioBase, UINT16 controlBase, UINT8 drive);
 		BlockIoStatus Read(UINT64 firstBlock, UINTN blockCount, void* buffer);
+		BlockIoStatus Write(UINT64 firstBlock, UINTN blockCount, const void* buffer);
+		BlockIoStatus Flush();
 
 	public:
 		BOOLEAN IsPresent() const;

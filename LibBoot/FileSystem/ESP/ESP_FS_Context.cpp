@@ -7,9 +7,9 @@
 #include <System/MemoryManagement/Allocator.h>
 
 
-Common::Debugging::Debugger* _espDebugger = nullptr;
+Boot::Debugging::Debugger* _espDebugger = nullptr;
 
-namespace Common::FileSystem::ESP
+namespace Boot::FileSystem::ESP
 {
 	void SetESPDebugger(Debugging::Debugger* _debug)
 	{
@@ -78,9 +78,9 @@ namespace Common::FileSystem::ESP
 		sysTable->BootServices->FreePool(handles);
 		return ESP_FS_Context(sysTable, hnd, FsHndl, fsProtocol);
 	}
-	ESP_FS_Context ESP_FS_Context::GetFileSystem(Efi::SystemTable* sysTable, Efi::Handle hnd, const CHAR16* label, OUT Efi::Status* status, Common::System::Environment::StringComparisonMode mode, Common::System::Environment::StringCulture culture)
+	ESP_FS_Context ESP_FS_Context::GetFileSystem(Efi::SystemTable* sysTable, Efi::Handle hnd, const CHAR16* label, OUT Efi::Status* status, Boot::System::Environment::StringComparisonMode mode, Boot::System::Environment::StringCulture culture)
 	{
-		if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(label))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(label))
 		{
 			*status = Efi::Status::InvalidParameter;
 			return EmptyFS;
@@ -114,7 +114,7 @@ namespace Common::FileSystem::ESP
 			*status = sysTable->BootServices->OpenProtocol(fsHndl, &Efi::SimpleFileSystemProtocol_GUID, (void**)&fsProtocol, hnd, nullptr, Efi::Services::OpenProtocolGetProtocol);
 
 			_espDebugger->PrintInfo(u"Checking File System: ");
-			_espDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fsIndex));
+			_espDebugger->PrintInfoLine(Boot::System::Environment::UTF<CHAR16>::ToString(fsIndex));
 
 			if (*status != Efi::Status::Success)
 			{
@@ -147,7 +147,7 @@ namespace Common::FileSystem::ESP
 			volLbl = (Efi::FileSystemVolumeLabel*)new UINT8[volLblSize];
 			if (volLbl == nullptr)
 			{
-				*status = Common::System::MemoryManagement::ToEfiStatus(Common::System::MemoryManagement::Allocator::GetInstance()->LastStatus());
+				*status = Boot::System::MemoryManagement::ToEfiStatus(Boot::System::MemoryManagement::Allocator::GetInstance()->LastStatus());
 				root->Close(root);
 				sysTable->BootServices->CloseProtocol(fsHndl, &Efi::SimpleFileSystemProtocol_GUID, hnd, nullptr);
 				sysTable->BootServices->FreePool(handles);
@@ -164,7 +164,7 @@ namespace Common::FileSystem::ESP
 				continue;
 			}
 
-			if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(volLbl->VolumeLabel))
+			if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(volLbl->VolumeLabel))
 			{
 				delete[volLblSize] volLbl;
 				root->Close(root);
@@ -179,17 +179,17 @@ namespace Common::FileSystem::ESP
 
 			switch (mode)
 			{
-			case Common::System::Environment::Compare:
-				comparison = Common::System::Environment::UTF<CHAR16>::Compare(volLbl->VolumeLabel, label, culture);
+			case Boot::System::Environment::Compare:
+				comparison = Boot::System::Environment::UTF<CHAR16>::Compare(volLbl->VolumeLabel, label, culture);
 				break;
-			case Common::System::Environment::Contains:
-				comparison = Common::System::Environment::UTF<CHAR16>::Contains(volLbl->VolumeLabel, label, culture);
+			case Boot::System::Environment::Contains:
+				comparison = Boot::System::Environment::UTF<CHAR16>::Contains(volLbl->VolumeLabel, label, culture);
 				break;
-			case Common::System::Environment::StartsWith:
-				comparison = Common::System::Environment::UTF<CHAR16>::StartsWith(volLbl->VolumeLabel, label, culture);
+			case Boot::System::Environment::StartsWith:
+				comparison = Boot::System::Environment::UTF<CHAR16>::StartsWith(volLbl->VolumeLabel, label, culture);
 				break;
-			case Common::System::Environment::EndsWith:
-				comparison = Common::System::Environment::UTF<CHAR16>::EndsWith(volLbl->VolumeLabel, label, culture);
+			case Boot::System::Environment::EndsWith:
+				comparison = Boot::System::Environment::UTF<CHAR16>::EndsWith(volLbl->VolumeLabel, label, culture);
 				break;
 			}
 
@@ -273,13 +273,13 @@ namespace Common::FileSystem::ESP
 			return FALSE;
 		}
 		
-		if (Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return FALSE;
 		}
 
-		if (Common::System::Environment::UTF<CHAR16>::StartsWith(path,u"\\"))
+		if (Boot::System::Environment::UTF<CHAR16>::StartsWith(path,u"\\"))
 		{
 			_cwd = _root;
 			return true;
@@ -315,7 +315,7 @@ namespace Common::FileSystem::ESP
 
 		_sysTable->BootServices->CloseProtocol(_deviceHandle, &Efi::SimpleFileSystemProtocol_GUID, nullptr, _imgHndl);
 	};
-	Common::FileSystem::VolumeInfo ESP_FS_Context::GetVolumeInfo()
+	Boot::FileSystem::VolumeInfo ESP_FS_Context::GetVolumeInfo()
 	{
 		if (_root == nullptr) return Empty_VolInfo;
 
@@ -355,7 +355,7 @@ namespace Common::FileSystem::ESP
 		delete[] info;
 		return *_rootInfo;
 	};
-	Common::FileSystem::VolumeLabel ESP_FS_Context::GetVolumeLabel()
+	Boot::FileSystem::VolumeLabel ESP_FS_Context::GetVolumeLabel()
 	{
 		if (_root == nullptr) return Empty_VolLabel;
 
@@ -461,7 +461,7 @@ namespace Common::FileSystem::ESP
 	DirectoryInfo ESP_FS_Context::GetDirectoryInfo(const CHAR16* path)
 	{
 		/*Check path to see if it's null or empty, if it is return an empty FileSystem, putting InvalidParameter status into LastStatus Member*/
-		if (Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return Empty_DirectoryInfo;
@@ -564,10 +564,10 @@ namespace Common::FileSystem::ESP
 		return nullptr;
 	}
 
-	Common::FileSystem::FileInfo ESP_FS_Context::GetFileInfo(const CHAR16* path)
+	Boot::FileSystem::FileInfo ESP_FS_Context::GetFileInfo(const CHAR16* path)
 	{
 		/*Check path to see if it's null or empty, if it is return an empty FileSystem, putting InvalidParameter status into LastStatus Member*/
-		if (Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return Empty_FileInfo;
@@ -598,7 +598,7 @@ namespace Common::FileSystem::ESP
 				_espDebugger->PrintCritical(u"Failed to open file: ");
 				_espDebugger->PrintCritical(path);
 				_espDebugger->PrintCritical(u" : ");
-				_espDebugger->PrintCriticalLine(Common::System::Environment::UTF<CHAR16>::ToString(LastStatus));
+				_espDebugger->PrintCriticalLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
 				_espDebugger->WaitForKey();
 			}
 			return Empty_FileInfo;
@@ -612,7 +612,7 @@ namespace Common::FileSystem::ESP
 			if (_espDebugger != nullptr)
 			{
 				_espDebugger->PrintCritical(u"Failed to get file Info Alloc: ");
-				_espDebugger->PrintCriticalLine(Common::System::Environment::UTF<CHAR16>::ToString(LastStatus));
+				_espDebugger->PrintCriticalLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
 			}
 			file->Close(file);
 			return Empty_FileInfo;
@@ -631,7 +631,7 @@ namespace Common::FileSystem::ESP
         Efi::FileInfo* info = (Efi::FileInfo*)new UINT8[length]();
 		if (info == nullptr)
 		{
-			LastStatus = Common::System::MemoryManagement::ToEfiStatus(Common::System::MemoryManagement::Allocator::GetInstance()->LastStatus());
+			LastStatus = Boot::System::MemoryManagement::ToEfiStatus(Boot::System::MemoryManagement::Allocator::GetInstance()->LastStatus());
 			file->Close(file);
 			return Empty_FileInfo;
 		}
@@ -645,7 +645,7 @@ namespace Common::FileSystem::ESP
 			if (_espDebugger != nullptr)
 			{
 				_espDebugger->PrintCritical(u"Failed to get file Info: ");
-				_espDebugger->PrintCriticalLine(Common::System::Environment::UTF<CHAR16>::ToString(LastStatus));
+				_espDebugger->PrintCriticalLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
 			}
 			delete[] info;
 			file->Close(file);
@@ -654,7 +654,7 @@ namespace Common::FileSystem::ESP
 		file->Close(file);
 
 		/*Create a FileInfo struct from the EFI_FILE_INFO struct*/
-        Common::FileSystem::FileInfo fileInfo = Common::FileSystem::FileInfo::Create(info);
+        Boot::FileSystem::FileInfo fileInfo = Boot::FileSystem::FileInfo::Create(info);
 		return fileInfo;
 	}
 
@@ -677,7 +677,7 @@ namespace Common::FileSystem::ESP
 			return Empty_FileHandle;
 		}
 
-		if (Common::System::Environment::UTF<CHAR16>::IsNullOrEmpty(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullOrEmpty(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return Empty_FileHandle;
@@ -743,15 +743,15 @@ namespace Common::FileSystem::ESP
         {
         _espDebugger->PrintInfoLine(u"File opened successfully.");
         _espDebugger->PrintInfo(u"File pointer: 0x");
-        _espDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToHex(file));
+        _espDebugger->PrintInfoLine(Boot::System::Environment::UTF<CHAR16>::ToHex(file));
         _espDebugger->PrintInfo(u"FileName: ");
         _espDebugger->PrintInfoLine(fileInfo->FileName);
         _espDebugger->PrintInfo(u"FileSize: ");
-        _espDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo->FileSize));
+        _espDebugger->PrintInfoLine(Boot::System::Environment::UTF<CHAR16>::ToString(fileInfo->FileSize));
         _espDebugger->PrintInfo(u"PhysicalSize: ");
-        _espDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo->PhysicalSize));
+        _espDebugger->PrintInfoLine(Boot::System::Environment::UTF<CHAR16>::ToString(fileInfo->PhysicalSize));
         _espDebugger->PrintInfo(u"Attribute: ");
-        _espDebugger->PrintInfoLine(Common::System::Environment::UTF<CHAR16>::ToString(fileInfo->Attribute));
+        _espDebugger->PrintInfoLine(Boot::System::Environment::UTF<CHAR16>::ToString(fileInfo->Attribute));
         }
 
 		return FileHandle::Create(file, fileInfo, mode, attribs);
@@ -775,7 +775,7 @@ namespace Common::FileSystem::ESP
         LastStatus = file->GetInfo(file, &Efi::FileInfoId, &length, (void**)&info);
 		LastStatus = _sysTable->BootServices->AllocatePool(Efi::MemoryType::LoaderData, length, (void**)&info);
         LastStatus = file->GetInfo(file, &Efi::FileInfoId, &length, info);
-        Common::FileSystem::FileInfo i = Common::FileSystem::FileInfo::Create(info);
+        Boot::FileSystem::FileInfo i = Boot::FileSystem::FileInfo::Create(info);
 		return FileHandle::Create(file,&i, FileMode::Create, attribs);
 	}
 
@@ -913,7 +913,7 @@ namespace Common::FileSystem::ESP
 			return FALSE;
 		}
 
-		if (Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return FALSE;
@@ -960,7 +960,7 @@ namespace Common::FileSystem::ESP
 			LastStatus = Efi::Status::DeviceError;
 			return FALSE;
 		}
-		if (Common::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
+		if (Boot::System::Environment::UTF<CHAR16>::IsNullEmptyOrWhiteSpace(path))
 		{
 			LastStatus = Efi::Status::InvalidParameter;
 			return FALSE;
@@ -969,7 +969,7 @@ namespace Common::FileSystem::ESP
         LastStatus = _cwd->Open(_cwd, &file, const_cast<CHAR16*>(path), Efi::FileModes::Read, 0);
 		BOOLEAN ls = LastStatus == Efi::Status::Success;
 
-		_espDebugger->PrintDebugLine(Common::System::Environment::UTF<CHAR16>::ToString(ls));
+		_espDebugger->PrintDebugLine(Boot::System::Environment::UTF<CHAR16>::ToString(ls));
 
 		if (file != nullptr)
 		{

@@ -6,7 +6,7 @@
 #include <System/IO/FileSystems/FAT.h>
 #include <System/Environment/StringComparisonMode.h>
 
-namespace Common::FileSystem::ESP
+namespace Kernel::FileSystem::ESP
 {
 	class ESP_FS_Context
 	{
@@ -52,7 +52,7 @@ namespace Common::FileSystem::ESP
 	private:
 		ESP_FS_Context() = default;
 		VolumeHandle _volume{};
-		Common::System::IO::FileSystems::FAT::FATVolume _fatVolume{};
+		Kernel::System::IO::FileSystems::FAT::FATVolume _fatVolume{};
 		BOOLEAN _isVolumeOpen = FALSE;
 		CHAR16 _pathBuffer[256]{};
 	};

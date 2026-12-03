@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 	enum FileAttribute : UINT64
 	{

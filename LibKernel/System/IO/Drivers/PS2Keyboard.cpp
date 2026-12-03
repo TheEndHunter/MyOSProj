@@ -111,7 +111,7 @@ namespace Kernel::IO::Drivers
 			if (scanCode >= 0x10 && scanCode <= 0x19)
 			{
 				static constexpr CHAR16 row[] = u"qwertyuiop";
-			character = row[scanCode - 0x10];
+				character = row[scanCode - 0x10];
 			}
 			else if (scanCode >= 0x1E && scanCode <= 0x26)
 			{
@@ -127,9 +127,10 @@ namespace Kernel::IO::Drivers
 			{
 				switch (scanCode)
 				{
-				case 0x01: return 0x1B;
-				case 0x0E: return u'\b';
-				case 0x0F: return u'\t';
+				case 0x01: return 0x1B;   // ESC
+				case 0x0E: return u'\b';  // Backspace
+				case 0x0F: return u'\t';  // Tab
+				case 0x1C: return u'\n';  // Enter / Return
 				case 0x1A: return IsShiftPressed() ? u'{' : u'[';
 				case 0x1B: return IsShiftPressed() ? u'}' : u']';
 				case 0x27: return IsShiftPressed() ? u':' : u';';
@@ -139,7 +140,23 @@ namespace Kernel::IO::Drivers
 				case 0x33: return IsShiftPressed() ? u'<' : u',';
 				case 0x34: return IsShiftPressed() ? u'>' : u'.';
 				case 0x35: return IsShiftPressed() ? u'?' : u'/';
-				case 0x39: return u' ';
+				case 0x39: return u' ';    // Spacebar
+
+					// Numpad key mapping
+				case 0x37: return u'*';
+				case 0x4A: return u'-';
+				case 0x4E: return u'+';
+				case 0x47: return u'7';
+				case 0x48: return u'8';
+				case 0x49: return u'9';
+				case 0x4B: return u'4';
+				case 0x4C: return u'5';
+				case 0x4D: return u'6';
+				case 0x4F: return u'1';
+				case 0x50: return u'2';
+				case 0x51: return u'3';
+				case 0x52: return u'0';
+				case 0x53: return u'.';
 				default: return 0;
 				}
 			}

@@ -68,14 +68,14 @@ InterruptCommonStub PROC
     push r13
     push r14
     push r15
+
     mov r12, rsp
-    and rsp, -16
-    sub rsp, 220h
-    fxsave64 [rsp + 20h]
-    mov rcx, qword ptr [r12 + 120]
-    mov rdx, r12
+    and rsp, -16          ; Align stack to 16 bytes
+
+    mov rcx, qword ptr [r12 + 120] ; Vector number pushed by stub
+    mov rdx, r12                   ; Interrupt frame pointer
     call KernelInterruptDispatch
-    fxrstor64 [rsp + 20h]
+
     mov rsp, r12
     pop r15
     pop r14
@@ -92,7 +92,7 @@ InterruptCommonStub PROC
     pop rdx
     pop rcx
     pop rax
-    add rsp, 8
+    add rsp, 8             ; Clean up pushed vector number
     iretq
 InterruptCommonStub ENDP
 

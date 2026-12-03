@@ -17,7 +17,7 @@
 // filename may be either `GenerateCaseFolding.generated.h` (produced by the
 // template `GenerateCaseFolding.tt`) or `UnicodeCaseFolding.generated.h`.
 // If no generated file is available a small fallback mapping is provided.
-namespace Common::System::Environment::Unicode
+namespace Kernel::System::Environment::Unicode
 {
 #if defined(__has_include)
   // Prefer the generator output from the .tt template name if present

@@ -1,7 +1,7 @@
 #include "ELF32.h"
-namespace Common::FileTypes::ELF
+namespace Boot::FileTypes::ELF
 {
-	ELF32::ELF32(Common::FileSystem::FileHandle* handle)
+	ELF32::ELF32(Boot::FileSystem::FileHandle* handle)
 	{
         handle->Read<ElfHeader32>(&EntryHeader);
 

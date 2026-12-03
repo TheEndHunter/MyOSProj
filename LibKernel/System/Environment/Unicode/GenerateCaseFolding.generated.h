@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System::Environment::Unicode
+namespace Kernel::System::Environment::Unicode
 {
     struct Mapping { UINT32 from; UINT32 to; };
 

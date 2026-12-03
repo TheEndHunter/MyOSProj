@@ -2,7 +2,7 @@
 #include "FileInfo.h"
 #include <System/Environment/Unicode.h>
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
     FileInfo::FileInfo(Efi::FileInfo* info)
 		: Size(info->Size), FileSize(info->FileSize), PhysicalSize(info->PhysicalSize),

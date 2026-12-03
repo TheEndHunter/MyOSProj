@@ -5,7 +5,7 @@
 #include <FileSystem/FileAttribute.h>
 #include <FileSystem/FileStatus.h>
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
     struct FileOperations
     {

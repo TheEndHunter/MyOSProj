@@ -1,8 +1,8 @@
 #include "ELF64.h"
 
-namespace Common::FileTypes::ELF
+namespace Boot::FileTypes::ELF
 {
-	ELF64::ELF64(Common::FileSystem::FileHandle* handle)
+	ELF64::ELF64(Boot::FileSystem::FileHandle* handle)
 	{
         handle->Read<ElfHeader64>(&EntryHeader);
 

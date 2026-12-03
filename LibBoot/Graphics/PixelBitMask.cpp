@@ -1,6 +1,6 @@
 #include "PixelBitMask.h"
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	PixelBitMask::PixelBitMask()
 	{

@@ -4,7 +4,7 @@
 #include <Graphics/MonitorMode.h>
 #include <Protocols/Graphics/GraphicsOutputProtocol.h>
 
-namespace Common::Graphics
+namespace Boot::Graphics
 {
 	struct MonitorContext
 	{

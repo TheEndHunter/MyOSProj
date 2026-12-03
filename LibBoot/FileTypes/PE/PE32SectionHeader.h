@@ -3,7 +3,7 @@
 #include <TypeDefs.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	enum PE32SectionFlags : UINT32
 	{	

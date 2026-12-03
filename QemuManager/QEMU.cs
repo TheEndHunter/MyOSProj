@@ -31,7 +31,8 @@
             foreach (string folder in Directory.GetDirectories(directory))
             {
                 DirectoryInfo i = new(folder);
-                sb.Append($"-drive file=fat:fat-type=fat32:rw:\"{i.FullName}\",label=\"{i.Name.ToUpperInvariant()}\",format=vvfat ");
+                // Fixed: Use integer '32' instead of string 'fat32'
+                sb.Append($"-drive file=fat:rw:fat-type=32:\"{i.FullName}\",label=\"{i.Name.ToUpperInvariant()}\",format=vvfat ");
             }
             return sb.ToString();
         }

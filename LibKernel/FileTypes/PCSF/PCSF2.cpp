@@ -1,14 +1,14 @@
 #include <FileTypes/PCSF/PCSF2.h>
 
-namespace Common::Graphics::Font::PCSF
+namespace Kernel::Graphics::Font::PCSF
 {
 	namespace
 	{
 		template<typename Type>
-		BOOLEAN ReadExact(Common::FileSystem::FileHandle* handle, Type* value)
+		BOOLEAN ReadExact(Kernel::FileSystem::FileHandle* handle, Type* value)
 		{
 			UINTN byteCount = sizeof(Type);
-			return handle->Read(&byteCount, value) == Common::FileSystem::FileStatus::Success && byteCount == sizeof(Type);
+			return handle->Read(&byteCount, value) == Kernel::FileSystem::FileStatus::Success && byteCount == sizeof(Type);
 		}
 	}
 
@@ -17,7 +17,7 @@ namespace Common::Graphics::Font::PCSF
 	{
 	}
 
-	PCSF2::PCSF2(Common::FileSystem::FileHandle* handle) : PCSF2()
+	PCSF2::PCSF2(Kernel::FileSystem::FileHandle* handle) : PCSF2()
 	{
 		if (handle == nullptr || !handle->IsValid() || handle->Size < sizeof(PCSF2Hdr))
 			return;
@@ -45,13 +45,13 @@ namespace Common::Graphics::Font::PCSF
 			return;
 		}
 
-		if (handle->SetPosition(Header.HeaderSize) != Common::FileSystem::FileStatus::Success)
+		if (handle->SetPosition(Header.HeaderSize) != Kernel::FileSystem::FileStatus::Success)
 		{
 			Release();
 			return;
 		}
 		UINTN bytesRead = _glyphDataSize;
-		if (handle->Read(&bytesRead, _glyphData) != Common::FileSystem::FileStatus::Success || bytesRead != _glyphDataSize)
+		if (handle->Read(&bytesRead, _glyphData) != Kernel::FileSystem::FileStatus::Success || bytesRead != _glyphDataSize)
 		{
 			Release();
 			return;
@@ -70,11 +70,11 @@ namespace Common::Graphics::Font::PCSF
 	{
 	}
 
-	PCSF2Hdr::PCSF2Hdr(Common::FileSystem::FileHandle* handle)
+	PCSF2Hdr::PCSF2Hdr(Kernel::FileSystem::FileHandle* handle)
 		: Magic{}, Version(0), HeaderSize(0), Flags(PCSF2Flags::None), Length(0), GlyphSize(0), Height(0), Width(0)
 	{
 		if (handle == nullptr || !handle->IsValid() || handle->Size < sizeof(PCSF2Hdr) ||
-			handle->SetPosition(0) != Common::FileSystem::FileStatus::Success)
+			handle->SetPosition(0) != Kernel::FileSystem::FileStatus::Success)
 			return;
 
 		if (!ReadExact(handle, Magic) || !ReadExact(handle, &Version) || !ReadExact(handle, &HeaderSize) ||

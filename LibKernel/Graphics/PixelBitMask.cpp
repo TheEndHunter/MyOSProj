@@ -1,6 +1,6 @@
 #include <Graphics/PixelBitMask.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	PixelBitMask::PixelBitMask() : PixelBitMask(0, 0, 0, 0)
 	{

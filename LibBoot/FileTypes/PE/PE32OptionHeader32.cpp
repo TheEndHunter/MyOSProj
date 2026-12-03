@@ -1,7 +1,7 @@
 #include <FileTypes/PE/PE32OptionHeader32.h>
 #include <System/MemoryManagement/Allocator.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	PE32OptionHeader32::PE32OptionHeader32(FileSystem::FileHandle* handle)
 	{

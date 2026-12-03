@@ -1,16 +1,16 @@
 #include <Graphics/MonitorContext.h>
 #include <System/Boot/BootInformation.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	MonitorContext::MonitorContext() : _mode(), _initialized(FALSE)
 	{
 	}
 
-	MonitorContext::MonitorContext(const Common::System::Boot::BootInformation* bootInformation) : MonitorContext()
+	MonitorContext::MonitorContext(const Kernel::System::Boot::BootInformation* bootInformation) : MonitorContext()
 	{
-		if (bootInformation == nullptr || bootInformation->Version != Common::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Common::System::Boot::BootInformation))
+		if (bootInformation == nullptr || bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
+			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
 			return;
 
 		const auto& framebuffer = bootInformation->Framebuffer;

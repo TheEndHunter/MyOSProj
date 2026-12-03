@@ -1,6 +1,6 @@
 #pragma once
 
-#include <System/Boot/BootInformation.h>
+#include <BootInformation.h>
 #include <MemoryType.h>
 #include <Protocols/Configuration/ConfigurationTable.h>
 #include <SystemTable.h>
@@ -70,8 +70,8 @@ namespace Bootloader::Handoff
 	inline Efi::Status ExitBootServices(
 		Efi::Handle imageHandle,
 		Efi::SystemTable* systemTable,
-		const Common::System::Boot::BootInformation& handoffDetails,
-		Common::System::Boot::BootInformation** bootInformation)
+		const Boot::BootInformation& handoffDetails,
+		Boot::BootInformation** bootInformation)
 	{
 		constexpr UINTN memoryMapSlackDescriptors = 8;
 		constexpr UINTN maximumExitAttempts = 16;
@@ -90,7 +90,7 @@ namespace Bootloader::Handoff
 			return Efi::Status::InvalidParameter;
 
 		VOID_PTR informationBuffer = nullptr;
-		Efi::Status status = services->AllocatePool(Efi::MemoryType::LoaderData, sizeof(Common::System::Boot::BootInformation), &informationBuffer);
+		Efi::Status status = services->AllocatePool(Efi::MemoryType::LoaderData, sizeof(Boot::BootInformation), &informationBuffer);
 		if (status != Efi::Status::Success || informationBuffer == nullptr)
 			return status == Efi::Status::Success ? Efi::Status::OutOfResources : status;
 
@@ -101,10 +101,10 @@ namespace Bootloader::Handoff
 			services->FreePool(informationBuffer);
 		};
 
-		auto* info = static_cast<Common::System::Boot::BootInformation*>(informationBuffer);
+		auto* info = static_cast<Boot::BootInformation*>(informationBuffer);
 		*info = handoffDetails;
-		info->Version = Common::System::Boot::BootInformationVersion;
-		info->Size = sizeof(Common::System::Boot::BootInformation);
+		info->Version = Boot::BootInformationVersion;
+		info->Size = sizeof(Boot::BootInformation);
 		if (info->AcpiRootPointer == 0)
 			info->AcpiRootPointer = FindAcpiRootPointer(systemTable);
 		if (info->DeviceTreeAddress == 0)
@@ -162,7 +162,7 @@ namespace Bootloader::Handoff
 
 			const UINTN regionCount = mapSize / descriptorSize;
 			const UINT8* descriptorBytes = static_cast<const UINT8*>(mapBuffer);
-			auto* regions = static_cast<Common::System::Boot::MemoryRegion*>(mapBuffer);
+			auto* regions = static_cast<Boot::MemoryRegion*>(mapBuffer);
 			for (UINTN index = 0; index < regionCount; ++index)
 			{
 				const auto* descriptor = reinterpret_cast<const Efi::MemoryDescriptor*>(descriptorBytes + index * descriptorSize);
@@ -173,7 +173,7 @@ namespace Bootloader::Handoff
 				regions[index] = {
 					baseAddress,
 					pageCount,
-					isUsable ? Common::System::Boot::MemoryRegionType::Usable : Common::System::Boot::MemoryRegionType::Reserved
+					isUsable ? Boot::MemoryRegionType::Usable : Boot::MemoryRegionType::Reserved
 				};
 			}
 

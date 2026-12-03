@@ -1,9 +1,9 @@
-#include <System/Console.h>
+#include <System/BootConsole.h>
 #include <System/Environment/Unicode.h>
 
-namespace Common::System
+namespace Boot::System
 {
-	Common::Numerics::Vect2D<UINT32> Empty_V2DU32 = Common::Numerics::Vect2D<UINT32>();
+	Boot::Numerics::Vect2D<UINT32> Empty_V2DU32 = Boot::Numerics::Vect2D<UINT32>();
 
 	Console::Console(Graphics::RenderContext* c, ConsoleColour backgroundDefault, ConsoleColour foregroundDefault, Graphics::Font::PCSF::PCSF1* pcsf1, Efi::SystemTable* systemTable)
 	{
@@ -153,7 +153,7 @@ namespace Common::System
 			}
 		}
 
-		_cursorPos = Common::Numerics::Vect2D<UINT32>((UINT32)x, (UINT32)y);
+		_cursorPos = Boot::Numerics::Vect2D<UINT32>((UINT32)x, (UINT32)y);
 	}
 
 	void Console::WriteLine(const CHAR16* str)
@@ -164,7 +164,7 @@ namespace Common::System
 		}
 
 		Write(str);
-		Write(Common::System::Environment::UTF<CHAR16>::NewLine);
+		Write(Boot::System::Environment::UTF<CHAR16>::NewLine);
 	}
 
 	void Console::Write(const CHAR8* str)
@@ -174,7 +174,7 @@ namespace Common::System
 			return;
 		}
 
-		CHAR16* utf16 = Common::System::Environment::UTF<CHAR16>::FromUTF8String(str);
+		CHAR16* utf16 = Boot::System::Environment::UTF<CHAR16>::FromUTF8String(str);
 		if (utf16 == nullptr)
 		{
 			return;
@@ -191,7 +191,7 @@ namespace Common::System
 		}
 
 		Write(str);
-		Write(Common::System::Environment::UTF<CHAR8>::NewLine);
+		Write(Boot::System::Environment::UTF<CHAR8>::NewLine);
 	}
 
 	void Console::Write(const CHAR16 c)
@@ -208,7 +208,7 @@ namespace Common::System
 		}
 
 		Write(c);
-		Write(Common::System::Environment::UTF<CHAR16>::NewLine);
+		Write(Boot::System::Environment::UTF<CHAR16>::NewLine);
 	}
 
 	void Console::Write(const CHAR8 c)
@@ -225,7 +225,7 @@ namespace Common::System
 		}
 
 		Write(c);
-		Write(Common::System::Environment::UTF<CHAR8>::NewLine);
+		Write(Boot::System::Environment::UTF<CHAR8>::NewLine);
 	}
 
 	void Console::SetConsoleColours(ConsoleColour bg, ConsoleColour fg)
@@ -343,11 +343,11 @@ namespace Common::System
 
 			if (key.UnicodeChar == u'\r' || key.UnicodeChar == u'\n')
 			{
-				Write(Common::System::Environment::UTF<CHAR16>::NewLine);
+				Write(Boot::System::Environment::UTF<CHAR16>::NewLine);
 				return buffer;
 			}
 
-			if (key.UnicodeChar == Common::System::Environment::UTF<CHAR16>::Backspace)
+			if (key.UnicodeChar == Boot::System::Environment::UTF<CHAR16>::Backspace)
 			{
 				if (length == 0)
 				{
@@ -493,10 +493,10 @@ namespace Common::System
 			return;
 		}
 
-		_cursorPos = Common::Numerics::Vect2D<UINT32>(x, y);
+		_cursorPos = Boot::Numerics::Vect2D<UINT32>(x, y);
 	}
 
-	void Console::SetCursorPosition(Common::Numerics::Vect2D<UINT32> pos)
+	void Console::SetCursorPosition(Boot::Numerics::Vect2D<UINT32> pos)
 	{
 		if (_context == nullptr)
 		{
@@ -516,7 +516,7 @@ namespace Common::System
 		_cursorVisible = visible;
 	}
 
-	Common::Numerics::Vect2D<UINT32> Console::GetCursorPosition()
+	Boot::Numerics::Vect2D<UINT32> Console::GetCursorPosition()
 	{
 		if (_context == nullptr)
 		{

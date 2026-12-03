@@ -4,7 +4,7 @@
 #include <Status.h>
 #include "VolumeInfo.h"
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	struct VolumeHandle
 	{

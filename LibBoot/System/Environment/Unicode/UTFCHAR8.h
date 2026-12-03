@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <System/Environment/Unicode/UTFTemplate.h>
 
-namespace Common::System::Environment
+namespace Boot::System::Environment
 {
 	template<>
 	class UTF<CHAR8>
@@ -52,7 +52,7 @@ namespace Common::System::Environment
 
 		static CHAR8* ToString(const Efi::Guid guid);
 		static const CHAR8* ToString(const Efi::Status status);
-		static const CHAR8* ToString(const Common::System::MemoryManagement::AllocatorStatus status);
+		static const CHAR8* ToString(const Boot::System::MemoryManagement::AllocatorStatus status);
 		static CHAR8* ToString(const INT16 value);
 		static CHAR8* ToString(const INT32 value);
 		static CHAR8* ToString(const INT64 value);
@@ -77,8 +77,8 @@ namespace Common::System::Environment
 		static CHAR8* FromUTF16String(const CHAR16* str);
 		static CHAR8* FromCString(const CHAR* str);
 
-		static Common::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize);
-		static Common::System::Optional<UINT64> FromCString(const CHAR* src, CHAR8* outBuffer, UINT64 outBufferSize);
+		static Boot::System::Optional<UINT64> FromUTF16String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize);
+		static Boot::System::Optional<UINT64> FromCString(const CHAR* src, CHAR8* outBuffer, UINT64 outBufferSize);
 
 		static void FreeSplit(CHAR8** arr, UINT64 count);
 		static void Free(CHAR8* str);

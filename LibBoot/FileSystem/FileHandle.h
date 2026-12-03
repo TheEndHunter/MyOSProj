@@ -8,7 +8,7 @@
 #include <FileSystem/FileAttribute.h>
 #include <Debugging/Debugger.h>
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	namespace ESP
 	{

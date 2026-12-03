@@ -1,6 +1,6 @@
 #include <Graphics/MonitorMode.h>
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	MonitorMode::MonitorMode()
 		: Version(0), HorizontalResolution(0), VerticalResolution(0), Format(PixelFormat::RedGreenBlueReserved8BitPerColor),

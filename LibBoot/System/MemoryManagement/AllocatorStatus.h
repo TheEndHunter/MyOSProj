@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <Status.h>
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 	enum class AllocatorStatus : UINT64
 	{

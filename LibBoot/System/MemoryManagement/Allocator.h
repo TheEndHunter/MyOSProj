@@ -8,7 +8,7 @@ namespace Efi
 	struct SystemTable;
 }
 
-namespace Common::System::MemoryManagement
+namespace Boot::System::MemoryManagement
 {
 	typedef VOID_PTR (*AllocFunc) (UINTN length);
 	typedef VOID_PTR (*AllocZeroedFunc) (UINTN length);
@@ -42,7 +42,7 @@ namespace Common::System::MemoryManagement
 		static AllocatorStatus SetWithExistingAllocator(Allocator* allocator);
 		static AllocatorStatus SetEfiAllocator(Efi::SystemTable* systemTable);
 		// Switches callbacks; call only after EFI allocations are no longer freed via this facade.
-		static AllocatorStatus SetKernelAllocator(const Common::System::Boot::BootInformation* bootInformation);
+		static AllocatorStatus SetKernelAllocator(const Boot::BootInformation* bootInformation);
 
 		VOID_PTR	Allocate(UINTN length);
 		VOID_PTR	AllocateZeroed(UINTN length);

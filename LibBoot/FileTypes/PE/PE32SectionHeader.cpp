@@ -1,6 +1,6 @@
 #include "PE32SectionHeader.h"
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	PE32SectionHeader::PE32SectionHeader()
 	{

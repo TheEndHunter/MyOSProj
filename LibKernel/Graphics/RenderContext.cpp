@@ -32,7 +32,7 @@ namespace
 	}
 }
 
-namespace Common::Graphics
+namespace Kernel::Graphics
 {
 	RenderContext::RenderContext()
 		: _framebuffer(), _bootFont(), _monitor(), _pcsf1Font(nullptr), _pcsf2Font(nullptr),
@@ -43,10 +43,10 @@ namespace Common::Graphics
 	{
 	}
 
-	RenderContext* RenderContext::Initialize(const Common::System::Boot::BootInformation* bootInformation,
+	RenderContext* RenderContext::Initialize(const Kernel::System::Boot::BootInformation* bootInformation,
 		Colour text, Colour background, Colour foreground1, Colour foreground2)
 	{
-		Common::System::MemoryManagement::Allocator* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+		Kernel::System::MemoryManagement::Allocator* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 		if (bootInformation == nullptr || allocator == nullptr || !allocator->IsInitalized())
 			return nullptr;
 
@@ -321,19 +321,19 @@ namespace Common::Graphics
 	DEFINE_ROW_SETTERS(SetPixelRowTextColour, _textColour)
 #undef DEFINE_ROW_SETTERS
 
-	void RenderContext::SetPCSF1Font(Common::Graphics::Font::PCSF::PCSF1* font)
+	void RenderContext::SetPCSF1Font(Kernel::Graphics::Font::PCSF::PCSF1* font)
 	{
 		_pcsf1Font = font != nullptr ? font : (_bootFont.IsValid() ? &_bootFont : nullptr);
 		_pcsf2Font = nullptr;
 	}
 
-	void RenderContext::SetPCSF2Font(Common::Graphics::Font::PCSF::PCSF2* font)
+	void RenderContext::SetPCSF2Font(Kernel::Graphics::Font::PCSF::PCSF2* font)
 	{
 		_pcsf1Font = nullptr;
 		_pcsf2Font = font;
 	}
 
-	void RenderContext::SetFonts(Common::Graphics::Font::PCSF::PCSF1* pcsf1, Common::Graphics::Font::PCSF::PCSF2* pcsf2)
+	void RenderContext::SetFonts(Kernel::Graphics::Font::PCSF::PCSF1* pcsf1, Kernel::Graphics::Font::PCSF::PCSF2* pcsf2)
 	{
 		_pcsf1Font = pcsf1 != nullptr || pcsf2 != nullptr ? pcsf1 : (_bootFont.IsValid() ? &_bootFont : nullptr);
 		_pcsf2Font = pcsf2;

@@ -4,7 +4,7 @@
 #include <System/Environment/IsChar.h>
 #include <System/MemoryManagement/Allocator.h>
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
 	template<IsChar StrType>
 	class String
@@ -20,7 +20,7 @@ namespace Common::System::Environment
 			}
 			else
 			{
-				_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+				_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 				if (_data)
 				{
 					_data[_length] = (StrType)0;
@@ -32,7 +32,7 @@ namespace Common::System::Environment
 		{
 			_autoInit();
 			_length = arr.Length();
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 			if (_data)
 			{
 				for (UINT64 i = 0; i < _length; i++)
@@ -54,7 +54,7 @@ namespace Common::System::Environment
 			}
 			_length = 0;
 			while (ptr[_length] != (StrType)0) { _length++; }
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 			for (UINT64 i = 0; i < _length; i++) { _data[i] = ptr[i]; }
 			_data[_length] = (StrType)0;
 		}
@@ -63,7 +63,7 @@ namespace Common::System::Environment
 		{
 			_autoInit();
 			_length = 1;
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (2));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (2));
 			_data[0] = str;
 			_data[1] = (StrType)0;
 		}
@@ -72,7 +72,7 @@ namespace Common::System::Environment
 		{
 			_autoInit();
 			_length = (ptr == nullptr) ? 0 : length;
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 			for (UINT64 i = 0; i < _length; i++) { _data[i] = ptr[i]; }
 			_data[_length] = (StrType)0;
 		}
@@ -81,7 +81,7 @@ namespace Common::System::Environment
 		{
 			_autoInit();
 			_length = length;
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 			for (UINT64 i = 0; i < _length; i++) { _data[i] = str; }
 			_data[_length] = (StrType)0;
 		}
@@ -90,7 +90,7 @@ namespace Common::System::Environment
 		{
 			_autoInit();
 			_length = other._length;
-			_data = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
+			_data = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (_length + 1));
 			for (UINT64 i = 0; i < _length; i++) { _data[i] = other._data[i]; }
 			_data[_length] = (StrType)0;
 		}
@@ -99,7 +99,7 @@ namespace Common::System::Environment
 		{
 			if (_data)
 			{
-				Common::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
+				Kernel::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
 				_data = nullptr;
 				_length = 0;
 			}
@@ -146,7 +146,7 @@ namespace Common::System::Environment
 		String<StrType> operator +(const String<StrType>& right)
 		{
 			UINT64 newLen = _length + right._length;
-			StrType* newData = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
+			StrType* newData = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
 			for (UINT64 i = 0; i < _length; i++)
 			{
 				newData[i] = _data[i];
@@ -169,7 +169,7 @@ namespace Common::System::Environment
 			}
 
 			UINT64 newLen = _length + rLen;
-			StrType* newData = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
+			StrType* newData = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
 			for (UINT64 i = 0; i < _length; i++)
 			{
 				newData[i] = _data[i];
@@ -186,7 +186,7 @@ namespace Common::System::Environment
 		String<StrType> operator +(const StrType right)
 		{
 			UINT64 newLen = _length + 1;
-			StrType* newData = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
+			StrType* newData = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
 			for (UINT64 i = 0; i < _length; i++)
 			{
 				newData[i] = _data[i];
@@ -203,11 +203,11 @@ namespace Common::System::Environment
 			if (right == nullptr) return;
 			UINT64 rLen = 0; while (right[rLen] != (StrType)0) { rLen++; }
 			UINT64 newLen = _length + rLen;
-			StrType* newData = (StrType*)Common::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
+			StrType* newData = (StrType*)Kernel::System::MemoryManagement::Allocator::GetInstance()->AllocateZeroed(sizeof(StrType) * (newLen + 1));
 			for (UINT64 i = 0; i < _length; i++) newData[i] = _data[i];
 			for (UINT64 i = 0; i < rLen; i++) newData[_length + i] = right[i];
 			newData[newLen] = (StrType)0;
-			Common::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
+			Kernel::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
 			_data = newData; _length = newLen;
 		}
 
@@ -215,7 +215,7 @@ namespace Common::System::Environment
 		{
 			if (_data)
 			{
-				Common::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
+				Kernel::System::MemoryManagement::Allocator::GetInstance()->Free(_data);
 				_data = nullptr; _length = 0;
 			}
 		}
@@ -229,7 +229,7 @@ namespace Common::System::Environment
 	private:
 		inline void _autoInit()
 		{
-			if (Common::System::MemoryManagement::Allocator::GetInstance() == nullptr)
+			if (Kernel::System::MemoryManagement::Allocator::GetInstance() == nullptr)
 			{
 				// leave _data nullptr; caller must set allocator before using string
 			}

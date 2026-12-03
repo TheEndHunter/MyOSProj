@@ -3,7 +3,7 @@
 #include <FileTypes/ELF/ELFCommon.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::ELF
+namespace Boot::FileTypes::ELF
 {
 
 	/* Symbol Binding
@@ -157,7 +157,7 @@ struct ElfRel64
 	struct ELF64
 	{
 	public:
-		ELF64(Common::FileSystem::FileHandle* handle);
+		ELF64(Boot::FileSystem::FileHandle* handle);
     ~ELF64();
     bool Valid{false};
 		ElfHeader64 EntryHeader;

@@ -45,7 +45,7 @@ namespace Kernel::IO::Pci
 	{
 	public:
 		static PciEcamStatus DiscoverRegions(
-			const Common::System::Boot::BootInformation* bootInformation,
+			const Kernel::System::Boot::BootInformation* bootInformation,
 			PciEcamRegion* regions,
 			UINTN regionCapacity,
 			UINTN* regionCount);

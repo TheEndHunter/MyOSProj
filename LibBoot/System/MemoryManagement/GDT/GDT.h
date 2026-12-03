@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System::MemoryManagement::GDT
+namespace Boot::System::MemoryManagement::GDT
 {
 	enum class GDTStatus : UINT8
 	{

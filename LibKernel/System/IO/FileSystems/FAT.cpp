@@ -3,7 +3,7 @@
 #include <System/IO/Partitions/MBR.h>
 #include <System/MemoryManagement/Allocator.h>
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Kernel::System::IO::FileSystems::FAT
 {
 	namespace
 	{
@@ -75,11 +75,11 @@ namespace Common::System::IO::FileSystems::FAT
 		class ScopedAllocation
 		{
 		private:
-			Common::System::MemoryManagement::Allocator& m_allocator;
+			Kernel::System::MemoryManagement::Allocator& m_allocator;
 			void* m_buffer;
 
 		public:
-			ScopedAllocation(Common::System::MemoryManagement::Allocator& allocator, UINTN size)
+			ScopedAllocation(Kernel::System::MemoryManagement::Allocator& allocator, UINTN size)
 				: m_allocator(allocator), m_buffer(allocator.Allocate(size))
 			{
 			}
@@ -197,7 +197,7 @@ namespace Common::System::IO::FileSystems::FAT
 
 	Kernel::IO::BlockIoStatus FATVolume::MountFirstRecognizedVolume(const Kernel::IO::BlockDevice& device, FATVolume* volume)
 	{
-		if (volume == nullptr || device.BlockSize != 512 || device.BlockCount == 0)
+		if (volume == nullptr || device.BlockSize < 512 || device.BlockSize > 4096 || !IsPowerOfTwo(device.BlockSize) || device.BlockCount == 0)
 			return Kernel::IO::BlockIoStatus::InvalidParameters;
 
 		FATVolume candidate{};
@@ -207,7 +207,7 @@ namespace Common::System::IO::FileSystems::FAT
 			return Kernel::IO::BlockIoStatus::Success;
 		}
 
-		UINT8 sector[512];
+		UINT8 sector[4096];
 		Kernel::IO::BlockIoStatus status = device.ReadBlocks(0, 1, sector);
 		if (status != Kernel::IO::BlockIoStatus::Success)
 			return status;
@@ -257,8 +257,8 @@ namespace Common::System::IO::FileSystems::FAT
 				return status;
 			const UINT32 entriesThisSector = static_cast<UINT32>(
 				((gpt->num_partition_entries - firstEntry) < entriesPerSector)
-					? (gpt->num_partition_entries - firstEntry)
-					: entriesPerSector);
+				? (gpt->num_partition_entries - firstEntry)
+				: entriesPerSector);
 			for (UINT32 localIndex = 0; localIndex < entriesThisSector; ++localIndex)
 			{
 				const auto* partition = reinterpret_cast<const GPTPartitionEntry*>(sector + localIndex * sizeof(GPTPartitionEntry));
@@ -577,43 +577,76 @@ namespace Common::System::IO::FileSystems::FAT
 		const auto* bytes = static_cast<const UINT8*>(boot_sector_buffer);
 		if (bytes[510] != 0x55 || bytes[511] != 0xAA) return FATType::Unknown;
 
+		// 1. Check for exFAT signature first (Offset byte 3 to 10)
 		const auto* exfat_boot_sector = reinterpret_cast<const ExFATBootSector*>(boot_sector_buffer);
 		if (ExFATHelpers::IsValid(*exfat_boot_sector))
 		{
 			return FATType::ExFAT;
 		}
 
-		const auto* b16 = reinterpret_cast<const FAT16BootSector*>(boot_sector_buffer);
-		if (FAT16Helpers::IsValid(*b16)) return FATType::FAT16;
+		// 2. Safely parse BPB values (avoiding unaligned pointer casting faults on ARM/strict CPUs)
+		UINT16 bytes_per_sec = static_cast<UINT16>(bytes[0x0B] | (bytes[0x0C] << 8));
+		UINT8  sec_per_clus = bytes[0x0D];
+		UINT16 rsvd_sec_cnt = static_cast<UINT16>(bytes[0x0E] | (bytes[0x0F] << 8));
+		UINT8  num_fats = bytes[0x10];
+		UINT16 root_ent_cnt = static_cast<UINT16>(bytes[0x11] | (bytes[0x12] << 8));
 
-		const auto* b32 = reinterpret_cast<const FAT32BootSector*>(boot_sector_buffer);
-		if (FAT32Helpers::IsValid(*b32)) return FATType::FAT32;
+		UINT16 tot_sec16 = static_cast<UINT16>(bytes[0x13] | (bytes[0x14] << 8));
+		UINT16 fat_sz16 = static_cast<UINT16>(bytes[0x16] | (bytes[0x17] << 8));
+		UINT32 tot_sec32 = static_cast<UINT32>(bytes[0x20] | (bytes[0x21] << 8) | (bytes[0x22] << 16) | (bytes[0x23] << 24));
+		UINT32 fat_sz32 = static_cast<UINT32>(bytes[0x24] | (bytes[0x25] << 8) | (bytes[0x26] << 16) | (bytes[0x27] << 24));
 
-		if (b16->bytes_per_sector < 512 || b16->bytes_per_sector > 4096
-			|| !IsPowerOfTwo(b16->bytes_per_sector)
-			|| !IsPowerOfTwo(b16->sectors_per_cluster)
-			|| b16->fat_count == 0 || b16->fat_count > 2) return FATType::Unknown;
-		UINT32 total_sectors = GetTotalSectors(*b16);
-		UINT32 fat_size = b16->sectors_per_fat != 0 ? b16->sectors_per_fat : b32->sectors_per_fat_32;
-		if (total_sectors == 0 || fat_size == 0) return FATType::Unknown;
-		UINT64 overhead_sectors = b16->reserved_sectors
-			+ static_cast<UINT64>(b16->fat_count) * fat_size
-			+ (static_cast<UINT64>(b16->root_entry_count) * sizeof(FATDirectoryEntry)
-				+ b16->bytes_per_sector - 1) / b16->bytes_per_sector;
-		if (overhead_sectors >= total_sectors) return FATType::Unknown;
-		UINT32 total_clusters = static_cast<UINT32>((total_sectors - overhead_sectors) / b16->sectors_per_cluster);
-		if (total_clusters < 4085) return FATType::FAT12;
-		if (total_clusters < 65525) return FATType::FAT16;
-		return FATType::FAT32;
+		// Sanity check to prevent division by zero or malformed sectors
+		if (bytes_per_sec == 0 || sec_per_clus == 0 || bytes_per_sec < 512 || bytes_per_sec > 4096)
+		{
+			return FATType::Unknown;
+		}
+
+		// 3. Determine true Total Sectors
+		UINT32 total_sectors = (tot_sec16 != 0) ? tot_sec16 : tot_sec32;
+		if (total_sectors == 0) return FATType::Unknown;
+
+		// 4. Determine true FAT Size (Sectors per FAT)
+		UINT32 fat_size = (fat_sz16 != 0) ? fat_sz16 : fat_sz32;
+		if (fat_size == 0) return FATType::Unknown;
+
+		// 5. Calculate Root Directory Sectors (Always 0 on FAT32 volumes)
+		UINT32 root_dir_sectors = ((root_ent_cnt * 32) + (bytes_per_sec - 1)) / bytes_per_sec;
+
+		// 6. Calculate Data Sectors
+		UINT32 non_data_sectors = rsvd_sec_cnt + (static_cast<UINT32>(num_fats) * fat_size) + root_dir_sectors;
+		if (total_sectors <= non_data_sectors)
+		{
+			return FATType::Unknown; // Corrupt filesystem structure or overflow
+		}
+		UINT32 data_sectors = total_sectors - non_data_sectors;
+
+		// 7. Calculate total Data Clusters
+		UINT32 total_clusters = data_sectors / sec_per_clus;
+
+		// 8. Evaluate absolute thresholds defined by Microsoft specification
+		if (total_clusters < 4085)
+		{
+			return FATType::FAT12;
+		}
+		else if (total_clusters < 65526)
+		{
+			return FATType::FAT16;
+		}
+		else
+		{
+			return FATType::FAT32;
+		}
 	}
 
 	Kernel::IO::BlockIoStatus FATVolume::Mount(const Kernel::IO::BlockDevice& device, UINT64 partitionStartLba, UINT64 partitionBlockCount, FATVolume* volume)
 	{
-		if (volume == nullptr || device.BlockSize != 512 || partitionBlockCount == 0 ||
+		if (volume == nullptr || device.BlockSize < 512 || device.BlockSize > 4096 || !IsPowerOfTwo(device.BlockSize) || partitionBlockCount == 0 ||
 			partitionStartLba >= device.BlockCount || partitionBlockCount > device.BlockCount - partitionStartLba)
 			return Kernel::IO::BlockIoStatus::InvalidParameters;
 
-		UINT8 bootSector[512];
+		UINT8* bootSector = new  UINT8[device.BlockSize]; // Ensure block size is valid for reading
+
 		const Kernel::IO::BlockIoStatus readStatus = device.ReadBlocks(partitionStartLba, 1, bootSector);
 		if (readStatus != Kernel::IO::BlockIoStatus::Success)
 			return readStatus;
@@ -773,7 +806,7 @@ namespace Common::System::IO::FileSystems::FAT
 		if (m_type != FATType::ExFAT)
 			return Kernel::IO::BlockIoStatus::Unsupported;
 
-		auto* allocator = Common::System::MemoryManagement::Allocator::GetInstance();
+		auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 		if (allocator == nullptr || !allocator->IsInitalized())
 			return Kernel::IO::BlockIoStatus::NotReady;
 		ScopedAllocation entrySetBuffer(*allocator, 256 * sizeof(ExFATGenericEntry));
@@ -934,32 +967,36 @@ namespace Common::System::IO::FileSystems::FAT
 			if (remaining == 0)
 				break;
 
-			UINT32 nextCluster = 0;
-			Kernel::IO::BlockIoStatus status = Kernel::IO::BlockIoStatus::Unsupported;
-			switch (m_type)
+			// Only look up the next cluster if more data remains to be read
+			if (clusterIndex + 1 < clustersRequired)
 			{
-			case FATType::FAT16:
-				status = FAT16Helpers::GetNextCluster(*m_device, cluster, m_fat16, m_partitionStartLba, sectorScratch, sizeof(sectorScratch), &nextCluster);
-				if (status == Kernel::IO::BlockIoStatus::Success && (FAT16Helpers::IsEndOfChain(static_cast<UINT16>(nextCluster)) || FAT16Helpers::IsBadCluster(static_cast<UINT16>(nextCluster)) || FAT16Helpers::IsFreeCluster(static_cast<UINT16>(nextCluster))))
-					return Kernel::IO::BlockIoStatus::IoError;
-				break;
-			case FATType::FAT32:
-				status = FAT32Helpers::GetNextCluster(*m_device, cluster, m_fat32, m_partitionStartLba, sectorScratch, sizeof(sectorScratch), &nextCluster);
-				nextCluster &= 0x0FFFFFFF;
-				if (status == Kernel::IO::BlockIoStatus::Success && (FAT32Helpers::IsEndOfChain(nextCluster) || FAT32Helpers::IsBadCluster(nextCluster) || FAT32Helpers::IsFreeCluster(nextCluster)))
-					return Kernel::IO::BlockIoStatus::IoError;
-				break;
-			case FATType::ExFAT:
-				status = ExFATHelpers::GetNextCluster(*m_device, cluster, m_exfat, m_partitionStartLba, isContiguous, sectorScratch, sizeof(sectorScratch), &nextCluster);
-				if (status == Kernel::IO::BlockIoStatus::Success && (ExFATHelpers::IsEndOfChain(nextCluster) || ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster)))
-					return Kernel::IO::BlockIoStatus::IoError;
-				break;
-			default:
-				return Kernel::IO::BlockIoStatus::Unsupported;
+				UINT32 nextCluster = 0;
+				Kernel::IO::BlockIoStatus status = Kernel::IO::BlockIoStatus::Unsupported;
+				switch (m_type)
+				{
+				case FATType::FAT16:
+					status = FAT16Helpers::GetNextCluster(*m_device, cluster, m_fat16, m_partitionStartLba, sectorScratch, sizeof(sectorScratch), &nextCluster);
+					if (status == Kernel::IO::BlockIoStatus::Success && (FAT16Helpers::IsBadCluster(static_cast<UINT16>(nextCluster)) || FAT16Helpers::IsFreeCluster(static_cast<UINT16>(nextCluster))))
+						return Kernel::IO::BlockIoStatus::IoError;
+					break;
+				case FATType::FAT32:
+					status = FAT32Helpers::GetNextCluster(*m_device, cluster, m_fat32, m_partitionStartLba, sectorScratch, sizeof(sectorScratch), &nextCluster);
+					nextCluster &= 0x0FFFFFFF;
+					if (status == Kernel::IO::BlockIoStatus::Success && (FAT32Helpers::IsBadCluster(nextCluster) || FAT32Helpers::IsFreeCluster(nextCluster)))
+						return Kernel::IO::BlockIoStatus::IoError;
+					break;
+				case FATType::ExFAT:
+					status = ExFATHelpers::GetNextCluster(*m_device, cluster, m_exfat, m_partitionStartLba, isContiguous, sectorScratch, sizeof(sectorScratch), &nextCluster);
+					if (status == Kernel::IO::BlockIoStatus::Success && (ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster)))
+						return Kernel::IO::BlockIoStatus::IoError;
+					break;
+				default:
+					return Kernel::IO::BlockIoStatus::Unsupported;
+				}
+				if (status != Kernel::IO::BlockIoStatus::Success)
+					return status;
+				cluster = nextCluster;
 			}
-			if (status != Kernel::IO::BlockIoStatus::Success)
-				return status;
-			cluster = nextCluster;
 		}
 
 		if (remaining != 0)

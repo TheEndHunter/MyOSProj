@@ -2,14 +2,14 @@
 #include <TypeDefs.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::MSDOS
+namespace Boot::FileTypes::MSDOS
 {
 #pragma pack(push, 1)
 	struct DOSHeader
 	{
 	public:
 		DOSHeader();
-		DOSHeader(Common::FileSystem::FileHandle* handle);
+		DOSHeader(Boot::FileSystem::FileHandle* handle);
 
 		union
 		{

@@ -112,6 +112,12 @@
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|x64'">stdclatest</LanguageStandard_C>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -156,7 +162,8 @@
     <ClInclude Include="System\BitMathCompat.h" />
     <ClInclude Include="System\Boot\BootInformation.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
-    <ClInclude Include="System\Console.h" />
+    <ClInclude Include="System\IO\Partitions\Partitioning.h" />
+    <ClInclude Include="System\KernelConsole.h" />
     <ClInclude Include="System\Environment\IsChar.h" />
     <ClInclude Include="System\Environment\KernelErrors.h" />
     <ClInclude Include="System\Environment\String.h" />
@@ -191,6 +198,7 @@
     <ClInclude Include="System\MemoryManagement\MemFuncs.h" />
     <ClInclude Include="System\Memory\PageAllocator.h" />
     <ClInclude Include="System\Optional.h" />
+    <ClInclude Include="System\Synchronization\SpinLock.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <ItemGroup>
@@ -220,14 +228,15 @@
     <ClCompile Include="Graphics\Pixel.cpp" />
     <ClCompile Include="Graphics\PixelBitMask.cpp" />
     <ClCompile Include="Graphics\RenderContext.cpp" />
-    <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
-    <ClCompile Include="System\Console.cpp" />
+    <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />
+    <ClCompile Include="System\KernelConsole.cpp" />
     <ClCompile Include="System\Environment\String.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR16.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR32.cpp" />
+    <ClCompile Include="System\Environment\Unicode\UTFCHAR8.cpp" />
     <ClCompile Include="System\Interrupts\InterruptArchitecture.cpp" />
     <ClCompile Include="System\IO\Drivers\Ahci.cpp" />
     <ClCompile Include="System\IO\Drivers\AtaPio.cpp" />
@@ -246,6 +255,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="CRT\StackProbeRISCV.asm" />
+    <None Include="System\Environment\Unicode\GenerateCaseFolding.tt" />
   </ItemGroup>
   <ItemGroup Condition="'$(Platform)' == 'Win32'">
     <MASM Include="System\MemoryManagement\GDT\X86\GDTLoadX86.asm" />
@@ -263,6 +273,9 @@
   <ItemGroup>
     <MASM Include="System\Interrupts\InterruptStubsX64.asm" Condition="'$(Platform)' == 'x64'" />
     <MASM Include="System\Interrupts\InterruptStubsX86.asm" Condition="'$(Platform)' == 'Win32'" />
+  </ItemGroup>
+  <ItemGroup>
+    <Text Include="System\Environment\Unicode\CaseFolding.txt" />
   </ItemGroup>
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" Condition="'$(Platform)' == 'Win32' Or '$(Platform)' == 'x64'" />

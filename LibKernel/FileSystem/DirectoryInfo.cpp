@@ -1,6 +1,6 @@
 #include "DirectoryInfo.h"
 
-namespace Common::FileSystem
+namespace Kernel::FileSystem
 {
 	DirectoryInfo DirectoryInfo::Create(const FileInfo& info)
 	{

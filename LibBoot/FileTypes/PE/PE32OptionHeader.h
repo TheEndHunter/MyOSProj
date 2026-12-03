@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <FileSystem/FileHandle.h>
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 #pragma pack(push, 1)
 	struct PE32OptionHeader

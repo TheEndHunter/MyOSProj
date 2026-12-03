@@ -12,7 +12,7 @@
 namespace Bootloader
 {
 	using namespace Efi;
-	using namespace Common::System::Environment;
+	using namespace Boot::System::Environment;
 
 	static void ClearConIn(SystemTable* systemTable)
 	{

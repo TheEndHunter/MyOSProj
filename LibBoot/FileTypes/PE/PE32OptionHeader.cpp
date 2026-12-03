@@ -1,6 +1,6 @@
 #include "PE32OptionHeader.h"
 
-namespace Common::FileTypes::PE
+namespace Boot::FileTypes::PE
 {
 	PE32OptionHeader::PE32OptionHeader()
 	{

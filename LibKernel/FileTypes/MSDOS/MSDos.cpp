@@ -1,6 +1,6 @@
 #include <FileTypes/MSDos/MSDos.h>
 
-namespace Common::FileTypes::MSDOS
+namespace Kernel::FileTypes::MSDOS
 {
 	const CHAR DosHeaderSignature[2] = { 'M', 'Z' };
 
@@ -40,7 +40,7 @@ namespace Common::FileTypes::MSDOS
 		PEHeaderOffset = 0;
 	}
 
-	DOSHeader::DOSHeader(Common::FileSystem::FileHandle* handle)
+	DOSHeader::DOSHeader(Kernel::FileSystem::FileHandle* handle)
 	{
 		handle->SetPosition(0UL);
 		handle->Read<UINT16>(&Magic.Value);

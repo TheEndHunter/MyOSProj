@@ -2,7 +2,7 @@
 #include <TypeDefs.h>
 #include <System/Environment/Unicode/UTFTemplate.h>
 
-namespace Common::System::Environment
+namespace Kernel::System::Environment
 {
 	template<>
 	class UTF<CHAR16>
@@ -86,13 +86,13 @@ namespace Common::System::Environment
 	static CHAR16* FromUTF8String(const CHAR8* str);
 
 	/// Buffer overload: writes UTF-16 code units into outBuffer. Returns Optional<writtenUnits> or empty Optional when buffer too small or input null.
-	static Common::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR16* outBuffer, UINT64 outBufferSize);
+	static Kernel::System::Optional<UINT64> FromUTF8String(const CHAR8* src, CHAR16* outBuffer, UINT64 outBufferSize);
 
 	/// Convert C string (ASCII) to UTF-16. Returns heap-allocated buffer (caller must delete[]).
 	static CHAR16* FromCString(const CHAR* str);
 
 	/// Buffer overload for FromCString: writes UTF-16 to outBuffer and returns written length or empty Optional if buffer too small.
-	static Common::System::Optional<UINT64> FromCString(const CHAR* src, CHAR16* outBuffer, UINT64 outBufferSize);
+	static Kernel::System::Optional<UINT64> FromCString(const CHAR* src, CHAR16* outBuffer, UINT64 outBufferSize);
 
 		/// Returns a heap-allocated UCS-2-safe CHAR16 buffer where any surrogate pairs or non-BMP
 		/// code points are replaced by U+FFFD. Caller must delete[] the returned buffer.
@@ -102,21 +102,21 @@ namespace Common::System::Environment
 		static CHAR8* ToUTF8String(const CHAR16* str);
 
 		/// Buffer overload: writes UTF-8 bytes into outBuffer. Returns Optional<writtenBytes> or empty Optional when buffer too small or input null.
-		static Common::System::Optional<UINT64> ToUTF8String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize);
+		static Kernel::System::Optional<UINT64> ToUTF8String(const CHAR16* src, CHAR8* outBuffer, UINT64 outBufferSize);
 
 		/// Narrow UTF-16 to C string (CHAR) lossy: characters > 0xFF replaced with '?'. Returns heap-allocated CHAR* (caller must delete[]).
 		static CHAR* ToCString(const CHAR16* str);
 
 		/// Buffer overload for ToCString: writes narrow bytes to outBuffer and returns written length or empty Optional if buffer too small.
-		static Common::System::Optional<UINT64> ToCString(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize);
+		static Kernel::System::Optional<UINT64> ToCString(const CHAR16* src, CHAR* outBuffer, UINT64 outBufferSize);
 
 	static void FreeSplit(CHAR16** arr, UINT64 count);
 	static void Free(CHAR16* str);
 
-        static Common::System::Optional<UINT64> IndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> IndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> LastIndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
-        static Common::System::Optional<UINT64> LastIndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> IndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> IndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const CHAR16* str, const CHAR16* value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
+        static Kernel::System::Optional<UINT64> LastIndexOf(const CHAR16* str, const CHAR16 value, UINT64 startIndex = 0, StringCulture culture = InvariantCulture);
 
 		static CHAR16** Split(const CHAR16* str, const CHAR16* separator, OUT UINT64* count);
 		static CHAR16** Split(const CHAR16* str, const CHAR16 separator, OUT UINT64* count);

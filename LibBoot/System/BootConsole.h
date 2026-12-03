@@ -9,7 +9,7 @@
 #include <SystemTable.h>
 
 
-namespace Common::System
+namespace Boot::System
 {
 	enum class ConsoleColour : UINT8
 	{
@@ -69,7 +69,7 @@ namespace Common::System
 		void SetCursorPosition(UINT32 x, UINT32 y);
 		void SetCursorPosition(Numerics::Vect2D<UINT32> pos);
 		void SetCursorVisibility(BOOLEAN visible);
-		Common::Numerics::Vect2D<UINT32> GetCursorPosition();
+		Boot::Numerics::Vect2D<UINT32> GetCursorPosition();
 		BOOLEAN GetCursorVisibility();
 
 		UINT64 GetScreenCharWidth();

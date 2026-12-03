@@ -1,6 +1,6 @@
 #include "VolumeInfo.h"
 
-namespace Common::FileSystem
+namespace Boot::FileSystem
 {
 	VolumeInfo VolumeInfo::Create(Efi::EFI_FILE_SYSTEM_INFO* info)
 	{

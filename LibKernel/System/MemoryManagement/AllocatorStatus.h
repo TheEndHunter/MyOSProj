@@ -1,7 +1,7 @@
 #pragma once
 #include <TypeDefs.h>
 
-namespace Common::System::MemoryManagement
+namespace Kernel::System::MemoryManagement
 {
 	enum class AllocatorStatus : UINT64
 	{

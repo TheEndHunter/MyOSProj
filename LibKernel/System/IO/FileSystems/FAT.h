@@ -4,7 +4,7 @@
 
 #pragma pack(push, 1)
 
-namespace Common::System::IO::FileSystems::FAT
+namespace Kernel::System::IO::FileSystems::FAT
 {
     struct FAT16BootSector
     {
