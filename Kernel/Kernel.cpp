@@ -1,6 +1,7 @@
 // Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
 
 #include "TypeDefs.h"
+#include<CRT/CRT_Stubs.h>
 #include <System/Boot/BootInformation.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
@@ -10,14 +11,65 @@
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
-#include <System/IO/FileSystems/FAT.h>
 #include <System/IO/Partitions/Partitioning.h>	
+#include <FileSystem/VirtualFileSystem.h>
 
 namespace
 {
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
 	Kernel::IO::Pci::PciDeviceIdentity g_pciDevices[128]{};
 	UINT8 g_sectorZero[4096]{};
+	UINTN g_nextMountIndex = 0;
+	void WriteDecimal(Kernel::System::Console& console, UINTN value);
+
+	BOOLEAN MountVolume(Kernel::System::Console& console, const Kernel::FileSystem::VolumeHandle& volume)
+	{
+		if (g_nextMountIndex >= 32)
+		{
+			constexpr CHAR8 capacityMessage[] = u8"\r\nVFS mount table capacity reached.\r\n";
+			console.Write(capacityMessage, sizeof(capacityMessage) - 1);
+			return FALSE;
+		}
+		CHAR16 mountPath[16] = { u'\\', u'v', u'o', u'l' };
+		CHAR16 digits[10]{};
+		UINTN digitCount = 0;
+		UINTN value = g_nextMountIndex++;
+		do
+		{
+			digits[digitCount++] = static_cast<CHAR16>(u'0' + value % 10);
+			value /= 10;
+		} while (value != 0);
+		for (UINTN index = 0; index < digitCount; ++index)
+			mountPath[4 + index] = digits[digitCount - index - 1];
+		mountPath[4 + digitCount] = 0;
+
+		const CHAR8* driverName = nullptr;
+		const Kernel::FileSystem::FileStatus status = Kernel::FileSystem::VirtualFileSystem::MountVolume(
+			volume, mountPath, &driverName);
+		if (status != Kernel::FileSystem::FileStatus::Success)
+		{
+			constexpr CHAR8 mountFailure[] = u8"\r\nFilesystem mount failed for volume ";
+			console.Write(mountFailure, sizeof(mountFailure) - 1);
+			WriteDecimal(console, g_nextMountIndex - 1);
+			constexpr CHAR8 statusLabel[] = u8" (status ";
+			console.Write(statusLabel, sizeof(statusLabel) - 1);
+			WriteDecimal(console, static_cast<UINTN>(status));
+			console.Write(")\r\n", 3);
+			return FALSE;
+		}
+
+		constexpr CHAR8 mountMessage[] = u8"\r\nMounted ";
+		console.Write(mountMessage, sizeof(mountMessage) - 1);
+		UINTN driverNameLength = 0;
+		while (driverName != nullptr && driverName[driverNameLength] != 0)
+			++driverNameLength;
+		console.Write(driverName, driverNameLength);
+		constexpr CHAR8 atMessage[] = u8" at volume ";
+		console.Write(atMessage, sizeof(atMessage) - 1);
+		WriteDecimal(console, g_nextMountIndex - 1);
+		console.Write("\r\n", 2);
+		return TRUE;
+	}
 
 	void WriteDecimal(Kernel::System::Console& console, UINTN value)
 	{
@@ -37,31 +89,35 @@ namespace kernel
 {
 	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
-		if (bootInformation == nullptr ||
-			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
+		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return;
 
 		if (Kernel::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation) != Kernel::System::MemoryManagement::AllocatorStatus::Success)
 			return;
+		
+		CRT_Initialize();
+
 		if (Kernel::System::Interrupts::InterruptDispatcher::Initialize() != Kernel::System::Interrupts::InterruptStatus::Success)
 			return;
+
+
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 		if (Kernel::System::Interrupts::InterruptArchitecture::Initialize() != Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			return;
 #endif
 
 		Kernel::Graphics::RenderContext* renderContext = Kernel::Graphics::RenderContext::Initialize(bootInformation);
-
-		if (renderContext == nullptr || !renderContext->IsInitialized())
-			return;
-		renderContext->ClearScreen(Kernel::Graphics::Colour(16, 32, 48));
-		renderContext->DrawFilledRectangle(200, 200, 200, 200, 10,
-			Kernel::Graphics::Colours::White, Kernel::Graphics::Colours::Red);
-		renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Kernel::Graphics::Colours::Magenta);
+		const BOOLEAN graphicsAvailable = renderContext != nullptr && renderContext->IsInitialized();
+		if (graphicsAvailable)
+		{
+			renderContext->ClearScreen(Kernel::Graphics::Colour(16, 32, 48));
+			renderContext->DrawFilledRectangle(200, 200, 200, 200, 10,
+				Kernel::Graphics::Colours::White, Kernel::Graphics::Colours::Red);
+			renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Kernel::Graphics::Colours::Magenta);
+		}
 
 		Kernel::System::Console console;
-		if (console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) != Kernel::System::Console::Status::Success)
+		if (graphicsAvailable && console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) != Kernel::System::Console::Status::Success)
 			return;
 
 		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
@@ -150,6 +206,13 @@ namespace kernel
 			console.Write(noDiskMessage, sizeof(noDiskMessage) - 1);
 			return;
 		}
+		const Kernel::FileSystem::FileStatus registrationStatus = Kernel::FileSystem::RegisterBuiltInFileSystems();
+		if (registrationStatus != Kernel::FileSystem::FileStatus::Success)
+		{
+			constexpr CHAR8 vfsRegistrationFailed[] = u8"\r\nBuilt-in filesystem registration failed.\r\n";
+			console.Write(vfsRegistrationFailed, sizeof(vfsRegistrationFailed) - 1);
+			return;
+		}
 
 		const Kernel::IO::BlockDevice* bootDisk = useAhci
 			? Kernel::IO::Drivers::AhciController::GetDevice(0)
@@ -192,66 +255,25 @@ namespace kernel
 				UINTN partitionCount = 0;
 				const auto queryStatus = Kernel::IO::Partitions::PartitionParser::QueryMap(*device, partitions, 32, &partitionCount);
 
-				if (queryStatus != Kernel::IO::BlockIoStatus::Success || partitionCount == 0)
+				if (queryStatus == Kernel::IO::BlockIoStatus::Unsupported ||
+					(queryStatus == Kernel::IO::BlockIoStatus::Success && partitionCount == 0))
 				{
-					// Optional Fallback: Try mounting the entire block device as a raw volume (e.g. superfloppy)
-					Kernel::System::IO::FileSystems::FAT::FATVolume volume;
-					if (Kernel::System::IO::FileSystems::FAT::FATVolume::Mount(*device, 0, device->BlockCount, &volume) == Kernel::IO::BlockIoStatus::Success)
-					{
-						constexpr CHAR8 mountMessage[] = u8"Mounted raw/unpartitioned filesystem: ";
-						console.Write(mountMessage, sizeof(mountMessage) - 1);
-
-						const auto fileSystemType = volume.GetType();
-						if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT16)
-						{
-							constexpr CHAR8 typeMessage[] = u8"FAT16\r\n";
-							console.Write(typeMessage, sizeof(typeMessage) - 1);
-						}
-						else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT32)
-						{
-							constexpr CHAR8 typeMessage[] = u8"FAT32\r\n";
-							console.Write(typeMessage, sizeof(typeMessage) - 1);
-						}
-						else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
-						{
-							constexpr CHAR8 typeMessage[] = u8"exFAT\r\n";
-							console.Write(typeMessage, sizeof(typeMessage) - 1);
-						}
-					}
+					MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
+						const_cast<Kernel::IO::BlockDevice*>(device), 0, device->BlockCount));
+					continue;
+				}
+				if (queryStatus != Kernel::IO::BlockIoStatus::Success)
+				{
+					constexpr CHAR8 partitionQueryFailed[] = u8"\r\nPartition map validation failed; raw-volume fallback skipped.\r\n";
+					console.Write(partitionQueryFailed, sizeof(partitionQueryFailed) - 1);
 					continue;
 				}
 
-				// Iterate through all discovered partitions
 				for (UINTN p = 0; p < partitionCount; ++p)
 				{
 					const auto& partition = partitions[p];
-
-					Kernel::System::IO::FileSystems::FAT::FATVolume volume;
-					if (Kernel::System::IO::FileSystems::FAT::FATVolume::Mount(*device, partition.StartingLba, partition.SectorCount, &volume) != Kernel::IO::BlockIoStatus::Success)
-						continue;
-
-					constexpr CHAR8 mountMessage[] = u8"Mounted partition (Start LBA: ";
-					console.Write(mountMessage, sizeof(mountMessage) - 1);
-					WriteDecimal(console, static_cast<UINTN>(partition.StartingLba));
-					constexpr CHAR8 typeLabelMsg[] = u8") filesystem: ";
-					console.Write(typeLabelMsg, sizeof(typeLabelMsg) - 1);
-
-					const auto fileSystemType = volume.GetType();
-					if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT16)
-					{
-						constexpr CHAR8 typeMessage[] = u8"FAT16\r\n";
-						console.Write(typeMessage, sizeof(typeMessage) - 1);
-					}
-					else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::FAT32)
-					{
-						constexpr CHAR8 typeMessage[] = u8"FAT32\r\n";
-						console.Write(typeMessage, sizeof(typeMessage) - 1);
-					}
-					else if (fileSystemType == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
-					{
-						constexpr CHAR8 typeMessage[] = u8"exFAT\r\n";
-						console.Write(typeMessage, sizeof(typeMessage) - 1);
-					}
+					MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
+						const_cast<Kernel::IO::BlockDevice*>(device), partition.StartingLba, partition.SectorCount));
 				}
 			}
 		}
@@ -268,5 +290,6 @@ namespace kernel
 				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
 			}
 		}
+		CRT_Terminate();
 	}
 }

@@ -22,9 +22,6 @@ namespace Kernel::Memory
 		static VOID_PTR AllocatePages(UINTN pageCount);
 		static VOID_PTR AllocatePagesZeroed(UINTN pageCount);
 		static Status FreePages(VOID_PTR address, UINTN pageCount);
-		static VOID_PTR Allocate(UINTN size);
-		static VOID_PTR AllocateZeroed(UINTN size);
-		static Status Free(VOID_PTR address);
 		static Status GetLastStatus();
 	};
 }

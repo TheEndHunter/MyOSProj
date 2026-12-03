@@ -10,83 +10,53 @@ namespace Kernel::FileSystem::ESP
 
 		struct FileReadContext
 		{
-			Kernel::System::IO::FileSystems::FAT::FATVolume* Volume;
-			Kernel::IO::BlockDevice* Device;
+			const FileSystemDriver* Driver = nullptr;
+			void* FileSystemContext = nullptr;
+			void* DriverFileContext = nullptr;
 			Kernel::System::MemoryManagement::Allocator* Allocator;
-			UINT64 FileSize;
-			CHAR16 FileName[MaxPathLength];
+			CHAR16 FileName[MaxPathLength]{};
 		};
-
-		FileStatus ConvertStatus(Kernel::IO::BlockIoStatus status)
-		{
-			using Kernel::IO::BlockIoStatus;
-			switch (status)
-			{
-			case BlockIoStatus::Success: return FileStatus::Success;
-			case BlockIoStatus::NotFound: return FileStatus::NotFound;
-			case BlockIoStatus::ReadOnly: return FileStatus::ReadOnly;
-			case BlockIoStatus::InvalidParameters: return FileStatus::InvalidParameters;
-			case BlockIoStatus::Unsupported: return FileStatus::Unsupported;
-			case BlockIoStatus::NotReady: return FileStatus::NotOpen;
-			default: return FileStatus::IoError;
-			}
-		}
 
 		FileStatus ReadAt(void* opaque, UINT64 offset, UINTN requested, UINTN* bytesRead, void* buffer)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || bytesRead == nullptr || (requested != 0 && buffer == nullptr))
+			if (context == nullptr || context->Driver == nullptr || context->Driver->ReadAt == nullptr ||
+				bytesRead == nullptr || (requested != 0 && buffer == nullptr))
 				return FileStatus::InvalidParameters;
 			*bytesRead = 0;
-			if (offset >= context->FileSize || requested == 0)
-				return FileStatus::Success;
-			if (context->FileSize > MAX_UINTN)
-				return FileStatus::Unsupported;
-
-			void* fileBuffer = context->Allocator->Allocate(static_cast<UINTN>(context->FileSize));
-			if (fileBuffer == nullptr)
-				return FileStatus::NotEnoughMemory;
-			UINTN fileBytesRead = 0;
-			const Kernel::IO::BlockIoStatus readStatus = context->Volume->ReadRootFile(context->FileName,
-				static_cast<UINTN>(context->FileSize), fileBuffer, &fileBytesRead);
-			if (readStatus != Kernel::IO::BlockIoStatus::Success || fileBytesRead != context->FileSize)
-			{
-				context->Allocator->Free(fileBuffer);
-				return readStatus == Kernel::IO::BlockIoStatus::Success ? FileStatus::IoError : ConvertStatus(readStatus);
-			}
-
-			UINT64 available = context->FileSize - offset;
-			UINTN bytesToCopy = requested;
-			if (available < bytesToCopy)
-				bytesToCopy = static_cast<UINTN>(available);
-			const UINT8* source = static_cast<const UINT8*>(fileBuffer) + static_cast<UINTN>(offset);
-			UINT8* destination = static_cast<UINT8*>(buffer);
-			for (UINTN index = 0; index < bytesToCopy; ++index)
-				destination[index] = source[index];
-			*bytesRead = bytesToCopy;
-			context->Allocator->Free(fileBuffer);
-			return FileStatus::Success;
+			return context->Driver->ReadAt(context->FileSystemContext, context->DriverFileContext,
+				offset, requested, bytesRead, buffer);
 		}
 
 		FileStatus FlushFile(void* opaque)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			return context == nullptr || context->Device == nullptr
-				? FileStatus::InvalidParameters : ConvertStatus(context->Device->Flush());
+			if (context == nullptr || context->Driver == nullptr)
+				return FileStatus::InvalidParameters;
+			return context->Driver->FlushFile == nullptr ? FileStatus::Unsupported
+				: context->Driver->FlushFile(context->FileSystemContext, context->DriverFileContext);
 		}
 
 		FileStatus CloseFileContext(void* opaque)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || context->Allocator == nullptr)
+			if (context == nullptr || context->Allocator == nullptr || context->Driver == nullptr)
 				return FileStatus::InvalidParameters;
+			const FileStatus status = context->Driver->CloseFile == nullptr ? FileStatus::Success
+				: context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
+			if (status != FileStatus::Success)
+				return status;
 			context->Allocator->Free(context);
-			return FileStatus::Success;
+			return status;
 		}
 
-		FileStatus DeleteFileContext(void*)
+		FileStatus DeleteFileContext(void* opaque)
 		{
-			return FileStatus::Unsupported;
+			auto* context = static_cast<FileReadContext*>(opaque);
+			if (context == nullptr || context->Driver == nullptr)
+				return FileStatus::InvalidParameters;
+			return context->Driver->DeleteFile == nullptr ? FileStatus::Unsupported
+				: context->Driver->DeleteFile(context->FileSystemContext, context->FileName);
 		}
 
 		const FileOperations ReadOnlyOperations = { ReadAt, nullptr, FlushFile, CloseFileContext, DeleteFileContext };
@@ -104,15 +74,6 @@ namespace Kernel::FileSystem::ESP
 			return TRUE;
 		}
 
-		BOOLEAN IsRootPath(const CHAR16* path)
-		{
-			if (path == nullptr || path[0] == 0)
-				return FALSE;
-			for (UINTN index = 0; path[index] != 0; ++index)
-				if (path[index] != ESP_FS_Context::DirectorySeparatorChar)
-					return FALSE;
-			return TRUE;
-		}
 	}
 
 	const ESP_FS_Context ESP_FS_Context::EmptyFS{};
@@ -122,11 +83,32 @@ namespace Kernel::FileSystem::ESP
 		ESP_FS_Context result{};
 		if (status == nullptr)
 			return result;
-		*status = ConvertStatus(volume.Mount(&result._fatVolume));
+		*status = RegisterBuiltInFileSystems();
 		if (*status != FileStatus::Success)
-			return EmptyFS;
+			return result;
+		*status = VirtualFileSystem::MountVolumeContext(volume, &result._fileSystem);
+		if (*status != FileStatus::Success)
+			return result;
 		result._volume = volume;
 		return result;
+	}
+
+	ESP_FS_Context::ESP_FS_Context(ESP_FS_Context&& other) noexcept
+		: LastStatus(other.LastStatus), _volume(other._volume), _fileSystem(other._fileSystem),
+		  _isVolumeOpen(other._isVolumeOpen)
+	{
+		for (UINTN index = 0; index < MaxPathLength; ++index)
+			_pathBuffer[index] = other._pathBuffer[index];
+		other._fileSystem = MountedFileSystemContext{};
+		other._volume = VolumeHandle{};
+		other._isVolumeOpen = FALSE;
+		other.LastStatus = FileStatus::NotOpen;
+	}
+
+	ESP_FS_Context::~ESP_FS_Context()
+	{
+		if (_fileSystem.IsMounted())
+			LastStatus = VirtualFileSystem::UnmountVolumeContext(&_fileSystem);
 	}
 
 	ESP_FS_Context ESP_FS_Context::GetFileSystem(Kernel::IO::BlockDevice* device, UINT64 firstBlock, UINT64 blockCount, OUT FileStatus* status)
@@ -164,7 +146,7 @@ namespace Kernel::FileSystem::ESP
 
 	BOOLEAN ESP_FS_Context::OpenVolume()
 	{
-		if (!_fatVolume.IsMounted())
+		if (!_fileSystem.IsMounted())
 		{
 			LastStatus = FileStatus::NotOpen;
 			return FALSE;
@@ -189,9 +171,12 @@ namespace Kernel::FileSystem::ESP
 			LastStatus = FileStatus::InvalidParameters;
 			return FALSE;
 		}
-		if (!IsRootPath(path))
+		const FileInfo information = GetFileInfo(path);
+		if (LastStatus != FileStatus::Success)
+			return FALSE;
+		if ((information.Attribute & FileAttribute::Directory) == 0)
 		{
-			LastStatus = FileStatus::Unsupported;
+			LastStatus = FileStatus::NotFound;
 			return FALSE;
 		}
 		LastStatus = FileStatus::Success;
@@ -200,7 +185,7 @@ namespace Kernel::FileSystem::ESP
 
 	void ESP_FS_Context::CloseDirectory()
 	{
-		LastStatus = _fatVolume.IsMounted() ? FileStatus::Success : FileStatus::NotOpen;
+		LastStatus = _fileSystem.IsMounted() ? FileStatus::Success : FileStatus::NotOpen;
 	}
 
 	FileHandle ESP_FS_Context::OpenFile(FileInfo* fileInfo, FileMode mode, UINT64 attributes)
@@ -220,21 +205,12 @@ namespace Kernel::FileSystem::ESP
 		CHAR16* fullPath = GetFullPath(path);
 		if (fullPath == nullptr)
 			return Empty_FileHandle;
-		const CHAR16* name = fullPath[0] == DirectorySeparatorChar ? fullPath + 1 : fullPath;
+		const CHAR16* name = fullPath;
+		while (*name == DirectorySeparatorChar || *name == u'/')
+			++name;
 		if (*name == 0)
 		{
 			LastStatus = FileStatus::InvalidParameters;
-			return Empty_FileHandle;
-		}
-		for (const CHAR16* cursor = name; *cursor != 0; ++cursor)
-			if (*cursor == DirectorySeparatorChar)
-			{
-				LastStatus = FileStatus::Unsupported;
-				return Empty_FileHandle;
-			}
-		if (fileInfo->FileSize > MAX_UINTN)
-		{
-			LastStatus = FileStatus::Unsupported;
 			return Empty_FileHandle;
 		}
 		Kernel::System::MemoryManagement::Allocator* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
@@ -260,17 +236,31 @@ namespace Kernel::FileSystem::ESP
 		}
 		for (UINTN index = 0; index <= nameLength; ++index)
 			context->FileName[index] = name[index];
-		context->Volume = &_fatVolume;
-		context->Device = _volume.Device;
+		context->Driver = _fileSystem.Driver;
+		context->FileSystemContext = _fileSystem.Context;
 		context->Allocator = allocator;
-		context->FileSize = fileInfo->FileSize;
 		FileInfo openInfo = *fileInfo;
+		const FileStatus openStatus = context->Driver == nullptr || context->Driver->OpenFile == nullptr
+			? FileStatus::Unsupported
+			: context->Driver->OpenFile(context->FileSystemContext, context->FileName, mode,
+				&openInfo, &context->DriverFileContext);
+		if (openStatus != FileStatus::Success)
+		{
+			if (context->DriverFileContext != nullptr && context->Driver != nullptr && context->Driver->CloseFile != nullptr)
+				context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
+			allocator->Free(context);
+			LastStatus = openStatus;
+			return Empty_FileHandle;
+		}
+		openInfo.Size = sizeof(FileInfo);
 		openInfo.FileName = context->FileName;
 		FileHandle handle{};
 		LastStatus = FileHandle::Create(&ReadOnlyOperations, context, &openInfo, mode,
-			attributes | fileInfo->Attribute, &handle);
+			attributes | openInfo.Attribute, &handle);
 		if (LastStatus != FileStatus::Success)
 		{
+			if (context->Driver->CloseFile != nullptr)
+				context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
 			allocator->Free(context);
 			return Empty_FileHandle;
 		}
@@ -301,19 +291,19 @@ namespace Kernel::FileSystem::ESP
 
 	BOOLEAN ESP_FS_Context::IsRootDirectory() const
 	{
-		return _fatVolume.IsMounted() ? TRUE : FALSE;
+		return _fileSystem.IsMounted() ? TRUE : FALSE;
 	}
 
 	BOOLEAN ESP_FS_Context::ReturnToRootDirectory()
 	{
-		LastStatus = _fatVolume.IsMounted() ? FileStatus::Success : FileStatus::NotOpen;
+		LastStatus = _fileSystem.IsMounted() ? FileStatus::Success : FileStatus::NotOpen;
 		return LastStatus == FileStatus::Success;
 	}
 
 	BOOLEAN ESP_FS_Context::CheckAttribute(const CHAR16* path, UINT64 attribute)
 	{
-		const DirectoryInfo info = GetDirectoryInfo(path);
-		return (info.Attribute & attribute) == attribute;
+		const FileInfo info = GetFileInfo(path);
+		return LastStatus == FileStatus::Success && (info.Attribute & attribute) == attribute;
 	}
 
 	BOOLEAN ESP_FS_Context::IsDirectory(const CHAR16* path)
@@ -359,41 +349,19 @@ namespace Kernel::FileSystem::ESP
 
 	BOOLEAN ESP_FS_Context::DirectoryExists(const CHAR16* path)
 	{
-		if (!IsEmpty(path) && IsRootPath(path) && _fatVolume.IsMounted())
-		{
-			LastStatus = FileStatus::Success;
-			return TRUE;
-		}
-		LastStatus = _fatVolume.IsMounted() ? FileStatus::NotFound : FileStatus::NotOpen;
-		return FALSE;
+		const FileInfo information = GetFileInfo(path);
+		return LastStatus == FileStatus::Success && (information.Attribute & FileAttribute::Directory) != 0;
 	}
 
 	BOOLEAN ESP_FS_Context::FileExists(const CHAR16* path)
 	{
-		if (IsEmpty(path) || !_fatVolume.IsMounted())
-		{
-			LastStatus = _fatVolume.IsMounted() ? FileStatus::InvalidParameters : FileStatus::NotOpen;
-			return FALSE;
-		}
-		CHAR16* fullPath = GetFullPath(path);
-		if (fullPath == nullptr)
-			return FALSE;
-		const CHAR16* name = fullPath + 1;
-		for (const CHAR16* cursor = name; *cursor != 0; ++cursor)
-			if (*cursor == DirectorySeparatorChar)
-			{
-				LastStatus = FileStatus::Unsupported;
-				return FALSE;
-			}
-		UINTN bytesRead = 0;
-		const Kernel::IO::BlockIoStatus status = _fatVolume.ReadRootFile(name, 0, nullptr, &bytesRead);
-		LastStatus = status == Kernel::IO::BlockIoStatus::OutOfRange ? FileStatus::Success : ConvertStatus(status);
-		return status == Kernel::IO::BlockIoStatus::Success || status == Kernel::IO::BlockIoStatus::OutOfRange;
+		const FileInfo information = GetFileInfo(path);
+		return LastStatus == FileStatus::Success && (information.Attribute & FileAttribute::Directory) == 0;
 	}
 
 	VolumeInfo ESP_FS_Context::GetVolumeInfo() const
 	{
-		return _fatVolume.IsMounted() ? _volume.Info : Empty_VolInfo;
+		return _fileSystem.IsMounted() ? _volume.Info : Empty_VolInfo;
 	}
 
 	VolumeLabel ESP_FS_Context::GetVolumeLabel() const
@@ -403,7 +371,7 @@ namespace Kernel::FileSystem::ESP
 
 	DirectoryInfo ESP_FS_Context::GetDirectoryInfo() const
 	{
-		if (!_fatVolume.IsMounted())
+		if (!_fileSystem.IsMounted())
 			return Empty_DirectoryInfo;
 		DirectoryInfo info{};
 		info.Size = sizeof(DirectoryInfo);
@@ -414,9 +382,9 @@ namespace Kernel::FileSystem::ESP
 
 	DirectoryInfo ESP_FS_Context::GetDirectoryInfo(const CHAR16* path)
 	{
-		if (DirectoryExists(path))
-			return GetDirectoryInfo();
-		return Empty_DirectoryInfo;
+		const FileInfo fileInformation = GetFileInfo(path);
+		return LastStatus == FileStatus::Success && (fileInformation.Attribute & FileAttribute::Directory) != 0
+			? DirectoryInfo::Create(fileInformation) : Empty_DirectoryInfo;
 	}
 
 	FileInfo* ESP_FS_Context::EnumerateFiles(OUT UINT64* length)
@@ -429,8 +397,32 @@ namespace Kernel::FileSystem::ESP
 
 	FileInfo ESP_FS_Context::GetFileInfo(const CHAR16* path)
 	{
-		LastStatus = IsEmpty(path) ? FileStatus::InvalidParameters : FileStatus::Unsupported;
-		return Empty_FileInfo;
+		if (IsEmpty(path))
+		{
+			LastStatus = FileStatus::InvalidParameters;
+			return Empty_FileInfo;
+		}
+		if (!_fileSystem.IsMounted() || _fileSystem.Driver == nullptr)
+		{
+			LastStatus = FileStatus::NotOpen;
+			return Empty_FileInfo;
+		}
+		CHAR16* fullPath = GetFullPath(path);
+		if (fullPath == nullptr)
+			return Empty_FileInfo;
+		const CHAR16* relativePath = fullPath;
+		while (*relativePath == DirectorySeparatorChar || *relativePath == u'/')
+			++relativePath;
+		FileInfo information{};
+		if (_fileSystem.Driver->GetFileInfo == nullptr)
+			LastStatus = FileStatus::Unsupported;
+		else
+			LastStatus = _fileSystem.Driver->GetFileInfo(_fileSystem.Context, relativePath, &information);
+		if (LastStatus != FileStatus::Success)
+			return Empty_FileInfo;
+		information.Size = sizeof(FileInfo);
+		information.FileName = path;
+		return information;
 	}
 
 	BOOLEAN ESP_FS_Context::operator==(const ESP_FS_Context& right) const

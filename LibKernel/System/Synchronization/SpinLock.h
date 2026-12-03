@@ -12,20 +12,28 @@ namespace Kernel::System::Synchronization
     private:
         volatile long LockState = 0;
 
+        static void CpuRelax()
+        {
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+            _mm_pause();
+#elif defined(_MSC_VER) && (defined(_M_ARM) || defined(_M_ARM64))
+            __yield();
+#elif !defined(_MSC_VER) && (defined(__i386__) || defined(__x86_64__))
+            __builtin_ia32_pause();
+#elif !defined(_MSC_VER) && defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+        }
+
     public:
         void Acquire()
         {
 #if defined(_MSC_VER)
             while (_InterlockedExchange(&LockState, 1) != 0)
-            {
-                // Emit CPU pause hint to reduce bus contention in spin loops
-                _mm_pause();
-            }
+                CpuRelax();
 #else
             while (__atomic_exchange_n(&LockState, 1, __ATOMIC_ACQUIRE) != 0)
-            {
-                __builtin_ia32_pause();
-            }
+                CpuRelax();
 #endif
         }
 

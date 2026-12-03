@@ -100,7 +100,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <PreprocessorDefinitions>$(Configuration);$(Platform);$(ConfigurationType);%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <ExceptionHandling>false</ExceptionHandling>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
@@ -130,11 +130,13 @@
     <ClInclude Include="FileSystem\FileInfo.h" />
     <ClInclude Include="FileSystem\FileMode.h" />
     <ClInclude Include="FileSystem\FileStatus.h" />
+    <ClInclude Include="FileSystem\VirtualFileSystem.h" />
     <ClInclude Include="FileSystem\VolumeHandle.h" />
     <ClInclude Include="FileSystem\VolumeInfo.h" />
     <ClInclude Include="FileTypes\ELF\ELF.h" />
     <ClInclude Include="FileTypes\ELF\ELF32.h" />
     <ClInclude Include="FileTypes\ELF\ELF64.h" />
+    <ClInclude Include="..\LibCommon\Executable\ELF\ELFCommon.h" />
     <ClInclude Include="FileTypes\ELF\ELFCommon.h" />
     <ClInclude Include="FileTypes\MSDOS\MSDos.h" />
     <ClInclude Include="FileTypes\PCSF\PCSF1.h" />
@@ -161,7 +163,9 @@
     <ClInclude Include="System\Array.h" />
     <ClInclude Include="System\BitMathCompat.h" />
     <ClInclude Include="System\Boot\BootInformation.h" />
+    <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
+    <ClInclude Include="System\IO\FileSystems\Ext.h" />
     <ClInclude Include="System\IO\Partitions\Partitioning.h" />
     <ClInclude Include="System\KernelConsole.h" />
     <ClInclude Include="System\Environment\IsChar.h" />
@@ -196,6 +200,7 @@
     <ClInclude Include="System\MemoryManagement\GDT\X86\GDTX86.h" />
     <ClInclude Include="System\MemoryManagement\KernelAllocator.h" />
     <ClInclude Include="System\MemoryManagement\MemFuncs.h" />
+    <ClInclude Include="System\Memory\KernelHeapAllocator.h" />
     <ClInclude Include="System\Memory\PageAllocator.h" />
     <ClInclude Include="System\Optional.h" />
     <ClInclude Include="System\Synchronization\SpinLock.h" />
@@ -204,9 +209,11 @@
   <ItemGroup>
     <ClCompile Include="Debugging\Debugger.cpp" />
     <ClCompile Include="CRT\CRT_Stubs.cpp" />
+    <ClCompile Include="FileSystem\BuiltInFileSystems.cpp" />
     <ClCompile Include="FileSystem\DirectoryInfo.cpp" />
     <ClCompile Include="FileSystem\ESP\ESP_FS_Context.cpp" />
     <ClCompile Include="FileSystem\FileInfo.cpp" />
+    <ClCompile Include="FileSystem\VirtualFileSystem.cpp" />
     <ClCompile Include="FileSystem\VolumeHandle.cpp" />
     <ClCompile Include="FileSystem\VolumeInfo.cpp" />
     <ClCompile Include="FileTypes\ELF\ELF.cpp" />
@@ -230,6 +237,7 @@
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
+    <ClCompile Include="System\IO\FileSystems\Ext.cpp" />
     <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />
     <ClCompile Include="System\KernelConsole.cpp" />
     <ClCompile Include="System\Environment\String.cpp" />
@@ -249,6 +257,7 @@
     <ClCompile Include="System\MemoryManagement\Allocator.cpp" />
     <ClCompile Include="System\MemoryManagement\KernelAllocator.cpp" />
     <ClCompile Include="System\MemoryManagement\MemFuncs.cpp" />
+    <ClCompile Include="System\Memory\KernelHeapAllocator.cpp" />
     <ClCompile Include="System\Environment\Unicode.cpp" />
     <ClCompile Include="System\Graphics\KernelGraphics.cpp" />
     <ClCompile Include="System\Memory\PageAllocator.cpp" />

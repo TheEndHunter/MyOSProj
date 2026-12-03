@@ -1,11 +1,7 @@
 #pragma once
 
 #include <TypeDefs.h>
-
-namespace Kernel::System::Boot
-{
-	struct BootInformation;
-}
+#include <System/Boot/BootInformation.h>
 
 namespace Kernel::Graphics
 {

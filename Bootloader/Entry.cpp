@@ -1,25 +1,141 @@
 #include "Entry.h"
 #include <ResetType.h>
 #include <Protocols/IO/Console/ConsoleColor.h>
-#include <Graphics/Colour.h>
+#include <Protocols/Graphics/GraphicsOutputProtocol.h>
+#include <Protocols/Graphics/GraphicsPixelFormat.h>
 #include <System/Environment/Unicode.h>
 #include <FileSystem/ESP/ESP_FS_Context.h>
 #include <System/MemoryManagement/Allocator.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 #include <FileTypes/PE/PE32.h>
-#include <Graphics/RenderContext.h>
 #include <EFIConsole.h>
 #include <Debugging/Debugger.h>
 #include <CRT/CRT_Stubs.h>
 #include <System/Environment/KernelErrors.h>
 #include <Protocols/IO/Serial/SerialIOProtocol.h>
+#if defined(_M_IX86) || defined(_M_X64)
+extern "C" unsigned __int64 __readcr3(void);
+#pragma intrinsic(__readcr3)
+#endif
 #include "BootServicesHandoff.h"
 
 namespace Bootloader
 {
+    namespace
+    {
+        Efi::Status InitializeFramebuffer(Efi::SystemTable* systemTable, Boot::FramebufferInformation* framebuffer)
+        {
+            if (systemTable == nullptr || systemTable->BootServices == nullptr || framebuffer == nullptr)
+                return Efi::Status::InvalidParameter;
+
+            *framebuffer = {};
+            auto* services = systemTable->BootServices;
+            if (services->LocateProtocol == nullptr || services->FreePool == nullptr)
+                return Efi::Status::Unsupported;
+
+            Efi::GraphicsOutputProtocol* graphics = nullptr;
+            Efi::Status status = services->LocateProtocol(&Efi::GraphicsOutputProtocol_GUID, nullptr, reinterpret_cast<VOID_PTR_PTR>(&graphics));
+            if (status != Efi::Status::Success)
+                return status;
+            if (graphics == nullptr || graphics->Mode == nullptr || graphics->QueryMode == nullptr || graphics->SetMode == nullptr || graphics->Mode->MaxMode == 0)
+                return Efi::Status::Unsupported;
+
+            UINT32 selectedMode = graphics->Mode->MaxMode;
+            UINT64 bestArea = 0;
+            UINT64 bestWideArea = 0;
+            BOOLEAN foundWideMode = FALSE;
+            for (UINT32 mode = 0; mode < graphics->Mode->MaxMode; ++mode)
+            {
+                UINTN informationSize = 0;
+                Efi::GraphicsOutputModeInformation* information = nullptr;
+                const Efi::Status queryStatus = graphics->QueryMode(graphics, mode, &informationSize, &information);
+                if (queryStatus == Efi::Status::Success && information != nullptr && informationSize >= sizeof(*information) &&
+                    information->HorizontalResolution != 0 && information->VerticalResolution != 0 &&
+                    information->PixelsPerScanLine >= information->HorizontalResolution &&
+                    information->PixelFormat <= Efi::PixelBitMask &&
+                    (information->PixelFormat != Efi::PixelBitMask ||
+                        (information->PixelInformation.RedMask != 0 && information->PixelInformation.GreenMask != 0 &&
+                            information->PixelInformation.BlueMask != 0 &&
+                            (information->PixelInformation.RedMask & information->PixelInformation.GreenMask) == 0 &&
+                            (information->PixelInformation.RedMask & information->PixelInformation.BlueMask) == 0 &&
+                            (information->PixelInformation.GreenMask & information->PixelInformation.BlueMask) == 0 &&
+                            (information->PixelInformation.ReservedMask & (information->PixelInformation.RedMask |
+                                information->PixelInformation.GreenMask | information->PixelInformation.BlueMask)) == 0)))
+                {
+                    const UINT64 area = static_cast<UINT64>(information->HorizontalResolution) * information->VerticalResolution;
+                    const BOOLEAN isWide = static_cast<UINT64>(information->HorizontalResolution) * 9 ==
+                        static_cast<UINT64>(information->VerticalResolution) * 16;
+                    if (isWide && (!foundWideMode || area > bestWideArea))
+                    {
+                        selectedMode = mode;
+                        bestWideArea = area;
+                        foundWideMode = TRUE;
+                    }
+                    else if (!foundWideMode && area > bestArea)
+                    {
+                        selectedMode = mode;
+                        bestArea = area;
+                    }
+                }
+
+                if (information != nullptr)
+                {
+                    status = services->FreePool(information);
+                    if (status != Efi::Status::Success)
+                        return status;
+                }
+            }
+
+            if (selectedMode == graphics->Mode->MaxMode)
+                return Efi::Status::Unsupported;
+
+            status = graphics->SetMode(graphics, selectedMode);
+            if (status != Efi::Status::Success)
+                return status;
+
+            const Efi::GraphicsOutputProtocolMode* currentMode = graphics->Mode;
+            if (currentMode == nullptr || currentMode->Info == nullptr || currentMode->FrameBufferBase == nullptr ||
+                currentMode->FrameBufferSize == 0 || currentMode->Info->HorizontalResolution == 0 ||
+                currentMode->Info->VerticalResolution == 0 ||
+                currentMode->Info->PixelsPerScanLine < currentMode->Info->HorizontalResolution ||
+                currentMode->Info->PixelFormat > Efi::PixelBitMask ||
+                (currentMode->Info->PixelFormat == Efi::PixelBitMask &&
+                    (currentMode->Info->PixelInformation.RedMask == 0 || currentMode->Info->PixelInformation.GreenMask == 0 ||
+                        currentMode->Info->PixelInformation.BlueMask == 0 ||
+                        (currentMode->Info->PixelInformation.RedMask & currentMode->Info->PixelInformation.GreenMask) != 0 ||
+                        (currentMode->Info->PixelInformation.RedMask & currentMode->Info->PixelInformation.BlueMask) != 0 ||
+                        (currentMode->Info->PixelInformation.GreenMask & currentMode->Info->PixelInformation.BlueMask) != 0 ||
+                        (currentMode->Info->PixelInformation.ReservedMask & (currentMode->Info->PixelInformation.RedMask |
+                            currentMode->Info->PixelInformation.GreenMask | currentMode->Info->PixelInformation.BlueMask)) != 0)))
+                return Efi::Status::CompromisedData;
+
+            const UINT64 maximumValue = static_cast<UINT64>(-1);
+            const UINT64 pixelsPerScanLine = currentMode->Info->PixelsPerScanLine;
+            const UINT64 height = currentMode->Info->VerticalResolution;
+            if (height > maximumValue / pixelsPerScanLine ||
+                pixelsPerScanLine * height > maximumValue / sizeof(UINT32) ||
+                pixelsPerScanLine * height * sizeof(UINT32) > currentMode->FrameBufferSize)
+                return Efi::Status::CompromisedData;
+
+            framebuffer->BaseAddress = reinterpret_cast<UINT64>(currentMode->FrameBufferBase);
+            framebuffer->Size = currentMode->FrameBufferSize;
+            framebuffer->Width = currentMode->Info->HorizontalResolution;
+            framebuffer->Height = currentMode->Info->VerticalResolution;
+            framebuffer->PixelsPerScanLine = currentMode->Info->PixelsPerScanLine;
+            framebuffer->PixelFormat = static_cast<UINT32>(currentMode->Info->PixelFormat);
+            if (currentMode->Info->PixelFormat == Efi::PixelBitMask)
+            {
+                framebuffer->RedMask = currentMode->Info->PixelInformation.RedMask;
+                framebuffer->GreenMask = currentMode->Info->PixelInformation.GreenMask;
+                framebuffer->BlueMask = currentMode->Info->PixelInformation.BlueMask;
+                framebuffer->ReservedMask = currentMode->Info->PixelInformation.ReservedMask;
+            }
+            return Efi::Status::Success;
+        }
+    }
+
     using namespace Boot::FileSystem;
     using namespace Boot::System::Environment;
-    using namespace Boot::Graphics;
     using namespace Boot::FileTypes::PE;
     using namespace Efi;
 
@@ -159,84 +275,14 @@ namespace Bootloader
 		ClearConOut(sysTbl);
 
 
-        RenderContext* render = RenderContext::Initialize(sysTbl, imgHndl);
-        if (render == nullptr)
-        {
-            ThrowException(sysTbl, imgHndl, u"Unable to initialize render context", Efi::Status::DeviceError);
-        }
-        MonitorContext* monitor = render->GetMonitorContext();
-        PrintInfoLine(sysTbl, u"Renderer Initalized");
 
-        /*
-        * Select highest resolution
-        */
+        Boot::FramebufferInformation framebuffer{};
+        const Status framebufferStatus = InitializeFramebuffer(sysTbl, &framebuffer);
+        if (framebufferStatus == Status::Success)
+            PrintInfoLine(sysTbl, u"GOP framebuffer selected");
+        else
+            PrintWarningLine(sysTbl, u"No usable GOP framebuffer; continuing without graphics: ", framebufferStatus);
 
-        MonitorMode* info = nullptr;
-
-        UINT32 modes = monitor->GetMaxMode();
-        UINT32 highestResMode = 0;
-        UINT64 maxArea = 0;
-
-        // Define your target aspect ratio (e.g., 16:9)
-        const UINT64 targetNum = 16;
-        const UINT64 targetDen = 9;
-
-        bool foundExactAspectRatio = false;
-
-        // Pass 1: Look for the highest resolution matching the target aspect ratio
-        for (UINT32 i = 0; i < modes; i++)
-        {
-            info = monitor->GetMode(i);
-            if (info == nullptr || info->VerticalResolution == 0) continue;
-
-            UINT64 w = info->HorizontalResolution;
-            UINT64 h = info->VerticalResolution;
-
-            // Check aspect ratio using cross-multiplication (w * targetDen == h * targetNum)
-            if (w * targetDen == h * targetNum)
-            {
-                UINT64 area = w * h;
-                if (area > maxArea)
-                {
-                    maxArea = area;
-                    highestResMode = i;
-                    foundExactAspectRatio = true;
-                }
-            }
-        }
-
-        // Pass 2 (Fallback): If no mode matches the exact aspect ratio, 
-        // fall back to finding the absolute highest resolution available.
-        if (!foundExactAspectRatio)
-        {
-            maxArea = 0;
-            for (UINT32 i = 0; i < modes; i++)
-            {
-                info = monitor->GetMode(i);
-                if (info == nullptr || info->VerticalResolution == 0) continue;
-
-                UINT64 area = (UINT64)info->HorizontalResolution * (UINT64)info->VerticalResolution;
-                if (area > maxArea)
-                {
-                    maxArea = area;
-                    highestResMode = i;
-                }
-            }
-        }
-
-        // Optional: Retrieve final dimensions if needed after the loop
-        // info = monitor->GetMode(highestResMode);
-        // UINT64 maxH = info->HorizontalResolution;
-        // UINT64 maxV = info->VerticalResolution;
-
-        if (!monitor->SetMode(highestResMode))
-        {
-			ThrowException(sysTbl, imgHndl, u"Could Not Set Highest Resolution Mode", Efi::Status::DeviceError);
-        }/*
-
-        PrintInfoLine(sysTbl, u"Highest Resolution Mode Set");
-        PrintLine(sysTbl, u"Press any key to continue...");
-        WaitForAnyKey(sysTbl);*/
 		ClearConOut(sysTbl);
 
         sysTbl->ConOut->SetCursorPosition(sysTbl->ConOut, 0, 0);
@@ -348,46 +394,23 @@ namespace Bootloader
             //ThrowException(sysTbl, imgHndl, u"Invalid PE32 Section Header", Efi::Status::InvalidParameter);
         }
 
-        if (!krnlPE.IsDataBufferValid())
-        {
-            ThrowException(sysTbl, imgHndl, u"Could Not Map or Relocate Kernel Image", Efi::Status::LoadError);
-        }
+#if defined(ARM64)
+        constexpr MachineTypes expectedMachine = MachineTypes::Arm64;
+        constexpr UINT16 expectedOptionalHeaderMagic = 0x020b;
+#elif defined(x64)
+        constexpr MachineTypes expectedMachine = MachineTypes::Amd64;
+        constexpr UINT16 expectedOptionalHeaderMagic = 0x020b;
+#elif defined(x86)
+        constexpr MachineTypes expectedMachine = MachineTypes::I386;
+        constexpr UINT16 expectedOptionalHeaderMagic = 0x010b;
+#else
+#error "Unsupported bootloader architecture"
+#endif
+        if (krnlPE.PE32hdr.Machine != expectedMachine || krnlPE.OptHdrCommon.Magic.Value != expectedOptionalHeaderMagic)
+            ThrowException(sysTbl, imgHndl, u"Kernel PE architecture does not match the bootloader", Efi::Status::InvalidParameter);
 
-        UINTN imgBase;
-        if (krnlPE.PE32hdr.Machine == MachineTypes::I386)
-        {
-            if (krnlPE.OptHdrCommon.Magic.Value == 0x010b)
-            {
-                imgBase = krnlPE.OptHdr.PE32->ImageBase;
-            }
-            else if (krnlPE.OptHdrCommon.Magic.Value == 0x020b)
-            {
-                imgBase = krnlPE.OptHdr.PE32PLUS->ImageBase;
-            }
-            else
-            {
-                ThrowException(sysTbl, imgHndl, u"Invalid Magic Value", Efi::Status::InvalidParameter);
-            }
-        }
-        else if (krnlPE.PE32hdr.Machine == MachineTypes::Amd64)
-        {
-            if (krnlPE.OptHdrCommon.Magic.Value == 0x010b)
-            {
-                imgBase = krnlPE.OptHdr.PE32->ImageBase;
-            }
-            else if (krnlPE.OptHdrCommon.Magic.Value == 0x020b)
-            {
-                imgBase = krnlPE.OptHdr.PE32PLUS->ImageBase;
-            }
-            else
-            {
-                ThrowException(sysTbl, imgHndl, u"Invalid Magic Value", Efi::Status::InvalidParameter);
-            }
-        }
-        else
-        {
-            ThrowException(sysTbl, imgHndl, u"Invalid Machine Type", Efi::Status::InvalidParameter);
-        }
+        if (!krnlPE.IsDataBufferValid())
+            ThrowException(sysTbl, imgHndl, u"Could Not Map or Relocate Kernel Image", Efi::Status::LoadError);
 
 		if (!sysFs.IsRootDirectory())
 		{
@@ -398,22 +421,6 @@ namespace Bootloader
             }
 		}
 
-        ESP::ESP_FS_Context efiFs = ESP::ESP_FS_Context::GetFileSystem(sysTbl, imgHndl, u"EFI", &fsStatus);
-        PrintLine(sysTbl, u"Got efiFS");
-        if (efiFs == ESP::ESP_FS_Context::EmptyFS)
-        {
-            ThrowException(sysTbl, imgHndl, u"Could Not Locate File System with Label: \"EFI\"", fsStatus);
-        }
-
-		ESP::ESP_FS_Context libFs = ESP::ESP_FS_Context::GetFileSystem(sysTbl, imgHndl, u"LIBS", &fsStatus);
-        PrintLine(sysTbl, u"Got libFS");
-        if (libFs == ESP::ESP_FS_Context::EmptyFS)
-        {
-            ThrowException(sysTbl, imgHndl, u"Could Not Locate File System with Label: \"LIBS\"", fsStatus);
-        }
-
-
-		render->ClearScreen(TRUE);
         ClearConOut(sysTbl);
         sysTbl->ConOut->SetCursorPosition(sysTbl->ConOut, 0, 0);
 
@@ -468,18 +475,12 @@ namespace Bootloader
             PrintWarningLine(sysTbl, u"Could not enable serial-only debugger output", serialOnlyStatus);
         }
 
-        if (!libFs.OpenVolume())
-        {
-            ThrowException(sysTbl, imgHndl, u"Could Not Open LIBS Volume", libFs.LastStatus);
-            return libFs.LastStatus;
-        }
-
-        Boot::FileSystem::FileInfo fontInfo = libFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
+        Boot::FileSystem::FileInfo fontInfo = sysFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
         if (fontInfo == Boot::FileSystem::Empty_FileInfo || fontInfo.FileSize == 0 ||
             fontInfo.FileSize > static_cast<UINT64>(static_cast<UINTN>(-1)))
         {
-            ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", libFs.LastStatus);
-            return libFs.LastStatus;
+            ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", sysFs.LastStatus);
+            return sysFs.LastStatus;
         }
 
         const UINTN fontSize = static_cast<UINTN>(fontInfo.FileSize);
@@ -490,11 +491,11 @@ namespace Bootloader
             return Status::OutOfResources;
         }
 
-        Boot::FileSystem::FileHandle fontHandle = libFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Boot::FileSystem::FileMode::Read, Boot::FileSystem::FileAttribute::ReadOnly);
-        if (libFs.LastStatus != Status::Success || !fontHandle.IsValid())
+        Boot::FileSystem::FileHandle fontHandle = sysFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Boot::FileSystem::FileMode::Read, Boot::FileSystem::FileAttribute::ReadOnly);
+        if (sysFs.LastStatus != Status::Success || !fontHandle.IsValid())
         {
-            ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", libFs.LastStatus);
-            return libFs.LastStatus;
+            ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", sysFs.LastStatus);
+            return sysFs.LastStatus;
         }
 
         UINTN fontBytesRead = fontSize;
@@ -511,26 +512,52 @@ namespace Bootloader
         debug.PrintInfoLine(u"Kernel font data read");
 
         Boot::BootInformation bootInformation{};
+        Boot::BootModule* bootModules = static_cast<Boot::BootModule*>(alloc->AllocateZeroed(sizeof(Boot::BootModule)));
+        if (bootModules == nullptr)
+        {
+            ThrowException(sysTbl, imgHndl, u"Could Not Allocate Boot Module Descriptor", Status::OutOfResources);
+            return Status::OutOfResources;
+        }
+        bootModules[0].PhysicalAddress = reinterpret_cast<UINT64>(fontData);
+        bootModules[0].FileSize = fontSize;
+        bootModules[0].AllocationSize = fontSize;
+        bootModules[0].Type = Boot::BootModuleType::Font;
+        bootModules[0].Flags = Boot::BootModuleFlags::Required;
+        const char fontModuleName[] = "ZapVGA09.psf";
+        for (UINTN index = 0; index < sizeof(fontModuleName); ++index)
+            bootModules[0].Name[index] = fontModuleName[index];
+
+        Boot::ReservedRange reservedRanges[1]{};
+        reservedRanges[0] = { reinterpret_cast<UINT64>(krnlPE.DataBuffer), krnlPE.SizeOfDataBuffer,
+            Boot::ReservedRangeType::KernelImage, Boot::ReservedRangeFlags::PreserveUntilKernelOwns };
+
         bootInformation.Version = Boot::BootInformationVersion;
-        bootInformation.Size = sizeof(bootInformation);
+        bootInformation.StructureSize = sizeof(bootInformation);
         bootInformation.AcpiRootPointer = Handoff::GetAcpiRootPointer(sysTbl);
         bootInformation.DeviceTreeAddress = Handoff::GetDeviceTreeAddress(sysTbl);
-        bootInformation.FontData = static_cast<const UINT8*>(fontData);
-        bootInformation.FontSize = fontSize;
-        bootInformation.Framebuffer.BaseAddress = reinterpret_cast<UINT64>(monitor->GetFrameBuffer());
-        bootInformation.Framebuffer.Size = monitor->GetFrameBufferSize();
-        bootInformation.Framebuffer.Width = monitor->GetHorizontalResolution();
-        bootInformation.Framebuffer.Height = monitor->GetVerticalResolution();
-        bootInformation.Framebuffer.PixelsPerScanLine = monitor->GetPixelsPerScanLine();
-        bootInformation.Framebuffer.PixelFormat = static_cast<UINT32>(monitor->GetPixelFormat());
-        const Boot::Graphics::PixelBitMask pixelBitMask = monitor->GetPixelBitMask();
-        bootInformation.Framebuffer.RedMask = pixelBitMask.RedMask;
-        bootInformation.Framebuffer.GreenMask = pixelBitMask.GreenMask;
-        bootInformation.Framebuffer.BlueMask = pixelBitMask.BlueMask;
-        bootInformation.Framebuffer.ReservedMask = pixelBitMask.AlphaMask;
+        bootInformation.BootModulesAddress = reinterpret_cast<UINT64>(bootModules);
+        bootInformation.BootModuleCount = 1;
+        bootInformation.ReservedRangesAddress = reinterpret_cast<UINT64>(reservedRanges);
+        bootInformation.ReservedRangeCount = sizeof(reservedRanges) / sizeof(reservedRanges[0]);
+        bootInformation.Framebuffer = framebuffer;
         bootInformation.KernelImageBase = reinterpret_cast<UINT64>(krnlPE.DataBuffer);
         bootInformation.KernelImageSize = krnlPE.SizeOfDataBuffer;
         bootInformation.KernelEntryPoint = reinterpret_cast<UINT64>(krnlPE.GetEntryPoint());
+#if defined(ARM64)
+        bootInformation.CpuArchitecture = Boot::Architecture::Arm64;
+#elif defined(x64)
+        bootInformation.CpuArchitecture = Boot::Architecture::X64;
+#elif defined(x86)
+        bootInformation.CpuArchitecture = Boot::Architecture::X86;
+#endif
+        UINT8 stackMarker = 0;
+        bootInformation.CurrentStackPointer = reinterpret_cast<UINT64>(&stackMarker);
+        bootInformation.Flags = Boot::BootInformationFlags::HasCurrentStackPointer;
+#if defined(_M_IX86) || defined(_M_X64)
+        bootInformation.PageTableRoot = static_cast<UINT64>(__readcr3()) & ~static_cast<UINT64>(0xFFF);
+        if (bootInformation.PageTableRoot != 0)
+            bootInformation.Flags = bootInformation.Flags | Boot::BootInformationFlags::HasPageTableRoot;
+#endif
 
         Boot::BootInformation* handoffInformation = nullptr;
         debug.PrintInfoLine(u"Kernel image base");

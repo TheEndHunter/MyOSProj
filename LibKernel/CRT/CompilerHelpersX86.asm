@@ -58,7 +58,7 @@ __allmul PROC
     mov ecx, dword ptr [esp + 4]
     imul ecx, dword ptr [esp + 16]
     add edx, ecx
-    ret
+    ret 16
 __allmul ENDP
 
 __aulldiv PROC
@@ -71,6 +71,12 @@ __aulldiv PROC
     mov edx, dword ptr [esp + 32]
     mov ebx, dword ptr [esp + 36]
     mov ebp, dword ptr [esp + 40]
+    ; Raise the processor's normal divide-error exception for zero divisor.
+    mov ecx, ebx
+    or ecx, ebp
+    jnz divide_nonzero
+    div ecx
+divide_nonzero:
     xor esi, esi
     xor edi, edi
     mov ecx, 64
@@ -106,7 +112,7 @@ divide_next:
     pop edi
     pop esi
     pop ebx
-    ret
+    ret 16
 __aulldiv ENDP
 
 __aullrem PROC
@@ -119,6 +125,12 @@ __aullrem PROC
     mov edx, dword ptr [esp + 32]
     mov ebx, dword ptr [esp + 36]
     mov ebp, dword ptr [esp + 40]
+    ; Raise the processor's normal divide-error exception for zero divisor.
+    mov ecx, ebx
+    or ecx, ebp
+    jnz remainder_nonzero
+    div ecx
+remainder_nonzero:
     xor esi, esi
     xor edi, edi
     mov ecx, 64
@@ -156,7 +168,7 @@ remainder_next:
     pop edi
     pop esi
     pop ebx
-    ret
+    ret 16
 __aullrem ENDP
 
 END

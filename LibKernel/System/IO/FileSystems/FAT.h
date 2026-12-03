@@ -188,6 +188,18 @@ namespace Kernel::System::IO::FileSystems::FAT
     static_assert(sizeof(ExFATFileNameEntry) == 32, "exFAT structure framing layout alignment exception!");
 
     // Pass MBRPartitionEntry::StartingLBA or GPTPartitionEntry::start_lba as the partition start.
+    namespace FAT12Helpers
+    {
+        UINT64 CalculateSectorAddress(UINT32 cluster_number, const FAT16BootSector& boot_sector, UINT64 partition_start_lba);
+        UINT64 GetRootDirectorySector(const FAT16BootSector& boot_sector, UINT64 partition_start_lba);
+        UINT64 GetFATEntrySector(UINT32 cluster_number, const FAT16BootSector& boot_sector, UINT64 partition_start_lba);
+        UINT32 GetFATEntryOffset(UINT32 cluster_number, const FAT16BootSector& boot_sector);
+        bool IsValid(const FAT16BootSector& boot_sector);
+        bool IsEndOfChain(UINT16 fat_entry_value);
+        bool IsBadCluster(UINT16 fat_entry_value);
+        bool IsFreeCluster(UINT16 fat_entry_value);
+        Kernel::IO::BlockIoStatus GetNextCluster(const Kernel::IO::BlockDevice& device, UINT32 current_cluster, const FAT16BootSector& boot_sector, UINT64 partition_start_lba, UINT8* sector_scratch_pad, UINTN scratch_pad_size, UINT32* next_cluster);
+    }
     namespace FAT16Helpers
     {
         UINT64 CalculateSectorAddress(UINT32 cluster_number, const FAT16BootSector& boot_sector, UINT64 partition_start_lba);
@@ -268,6 +280,21 @@ namespace Kernel::System::IO::FileSystems::FAT
         FAT32,
         ExFAT
     };
+
+    struct FATFileReference
+    {
+        FATType Type = FATType::Unknown;
+        FATDirectoryEntry FatEntry{};
+        ExFATHelpers::AssembledExFATRecord ExFatEntry{};
+    };
+
+    struct FATDirectoryEntryInfo
+    {
+        CHAR16 Name[256]{};
+        UINT64 FileSize = 0;
+        UINT8 Attributes = 0;
+    };
+
     FATType DetectFileSystem(const void* boot_sector_buffer);
 
     class FATVolume
@@ -282,6 +309,9 @@ namespace Kernel::System::IO::FileSystems::FAT
         ExFATBootSector m_exfat{};
 
         Kernel::IO::BlockIoStatus ReadFileData(UINT32 firstCluster, UINT64 fileSize, bool isContiguous, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
+        Kernel::IO::BlockIoStatus ReadFileDataAt(UINT32 firstCluster, UINT64 fileSize, bool isContiguous, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead) const;
+        Kernel::IO::BlockIoStatus ResolveFATFilePath(const CHAR16* path, FATFileReference* file) const;
+        Kernel::IO::BlockIoStatus ReadRootFileInternal(const CHAR16* fileName, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead, BOOLEAN requireComplete, FATFileReference* cachedFile) const;
 
     public:
         static Kernel::IO::BlockIoStatus Mount(const Kernel::IO::BlockDevice& device, UINT64 partitionStartLba, UINT64 partitionBlockCount, FATVolume* volume);
@@ -291,8 +321,13 @@ namespace Kernel::System::IO::FileSystems::FAT
         UINT64 GetPartitionStartLba() const { return m_partitionStartLba; }
         UINT64 GetPartitionBlockCount() const { return m_partitionBlockCount; }
         Kernel::IO::BlockIoStatus ReadRootFile(const CHAR16* fileName, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
+        Kernel::IO::BlockIoStatus ReadRootFileAt(const CHAR16* fileName, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead, FATFileReference* cachedFile = nullptr) const;
+        Kernel::IO::BlockIoStatus EnumerateDirectory(const CHAR16* path, FATDirectoryEntryInfo* entries,
+            UINTN capacity, UINTN* count) const;
         Kernel::IO::BlockIoStatus ReadFile(const FATDirectoryEntry& entry, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
+        Kernel::IO::BlockIoStatus ReadFileAt(const FATDirectoryEntry& entry, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead) const;
         Kernel::IO::BlockIoStatus ReadFile(const ExFATHelpers::AssembledExFATRecord& entry, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
+        Kernel::IO::BlockIoStatus ReadFileAt(const ExFATHelpers::AssembledExFATRecord& entry, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead) const;
     };
 
     namespace DirectoryHelpers

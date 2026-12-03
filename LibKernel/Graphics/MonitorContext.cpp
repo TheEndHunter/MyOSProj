@@ -9,8 +9,7 @@ namespace Kernel::Graphics
 
 	MonitorContext::MonitorContext(const Kernel::System::Boot::BootInformation* bootInformation) : MonitorContext()
 	{
-		if (bootInformation == nullptr || bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
+		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return;
 
 		const auto& framebuffer = bootInformation->Framebuffer;
@@ -29,7 +28,7 @@ namespace Kernel::Graphics
 		_mode.Format = static_cast<PixelFormat>(framebuffer.PixelFormat);
 		_mode.BitMask = PixelBitMask(framebuffer.RedMask, framebuffer.GreenMask, framebuffer.BlueMask, framebuffer.ReservedMask);
 		_mode.PixelsPerScanLine = framebuffer.PixelsPerScanLine;
-		_mode.FrameBufferSize = framebuffer.Size;
+		_mode.FrameBufferSize = static_cast<UINTN>(framebuffer.Size);
 		_mode.FrameBufferBase = reinterpret_cast<VOID_PTR>(static_cast<UINTN>(framebuffer.BaseAddress));
 		_initialized = TRUE;
 	}

@@ -153,7 +153,7 @@ namespace Kernel::System::MemoryManagement
 		AllocatorStatus* kernelStatus = KernelAllocator::GetStatusStorage();
 		if (_allocatorInstance == nullptr)
 		{
-			VOID_PTR allocatorStorage = KernelAllocator::AllocatePage(1);
+			VOID_PTR allocatorStorage = KernelAllocator::Allocate(sizeof(Allocator));
 			if (allocatorStorage == nullptr)
 			{
 				return *kernelStatus;

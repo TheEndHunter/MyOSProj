@@ -2,11 +2,7 @@
 
 #include <TypeDefs.h>
 #include <Graphics/MonitorMode.h>
-
-namespace Kernel::System::Boot
-{
-	struct BootInformation;
-}
+#include <System/Boot/BootInformation.h>
 
 namespace Kernel::Graphics
 {

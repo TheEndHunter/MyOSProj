@@ -2,11 +2,7 @@
 
 #include <TypeDefs.h>
 #include <FileTypes/PCSF/PCSF1.h>
-
-namespace Kernel::System::Boot
-{
-	struct BootInformation;
-}
+#include <System/Boot/BootInformation.h>
 
 namespace Kernel::Graphics::Font
 {

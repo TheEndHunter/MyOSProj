@@ -1,4 +1,3 @@
 #pragma once
 
-#include <System/Boot/BootInformation.h>
-}
+#include <LibCommon/BootProtocol/BootInformation.h>

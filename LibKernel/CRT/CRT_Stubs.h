@@ -1,11 +1,11 @@
-﻿#pragma once
+#pragma once
 #include <TypeDefs.h>
 
 // Public freestanding CRT API used by bootloader and kernel. Use standard
 // C signatures to avoid conflicts with compiler-provided declarations.
 extern "C" {
     int CDECL atexit(void (CDECL* func)(void));
-    void CDECL exit(int status);
+    [[noreturn]] void CDECL exit(int status);
     void CDECL SetPlatformExitHandler(void (CDECL* handler)(int));
     int CDECL GetExitCode(void);
 
@@ -25,9 +25,19 @@ extern "C" {
     int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end);
 }
 
+// Select the executable format independently of the compiler.
+// PE support here specifically targets the Microsoft C++ ABI.
+#if defined(__ELF__)
+#define CRT_FORMAT_ELF 1
+#elif defined(_WIN32) && defined(_MSC_VER)
+#define CRT_FORMAT_PE 1
+#else
+#error "Unsupported CRT target: use ELF or Microsoft-ABI PE/COFF"
+#endif
+
 // Macro to place objects into a specific section so they are picked up by
 // the CRT init/term iterators. Works for MSVC and GCC/Clang.
-#if defined(_MSC_VER)
+#if defined(CRT_FORMAT_PE)
 #define CRT_ALLOCATE(section) __declspec(allocate(section))
 #elif defined(__GNUC__)
 #define CRT_ALLOCATE(section) __attribute__((section(section)))
@@ -43,6 +53,7 @@ extern "C" {
 
 // Extern declarations for section anchor arrays so other modules can reference
 // them without defining them. These are defined in CRT_Stubs.cpp.
+#if defined(CRT_FORMAT_PE)
 extern "C" {
     extern void (CDECL* __xc_a[])(void);
     extern void (CDECL* __xc_z[])(void);
@@ -53,10 +64,20 @@ extern "C" {
     extern void (CDECL* __xt_a[])(void);
     extern void (CDECL* __xt_z[])(void);
 
+}
+#else
+extern "C" {
+    extern CRT_PVFV __preinit_array_start[], __preinit_array_end[];
+    extern CRT_PVFV __init_array_start[], __init_array_end[];
+    extern CRT_PVFV __fini_array_start[], __fini_array_end[];
+}
+#endif
+extern "C" {
     extern unsigned int __CRT_ANCHORS_DEFINED;
+    void CRT_STUBS_SENTINEL(void);
 }
 
-#if defined(_MSC_VER)
+#if defined(CRT_FORMAT_PE)
 // Force-link the TU that defines this custom CRT's anchors. This does not make
 // the linker infer that a custom kernel entry point invokes CRT_Initialize.
 #if defined(_M_IX86)
@@ -93,5 +114,6 @@ extern "C" {
 // - Only one TU (LibKernel/CRT/CRT_Stubs.cpp) should define the anchor
 //   arrays and the guard symbol. Other TUs should include this header to
 //   reference them.
-// - Use `CRT_ALLOCATE(".CRT$XCU")` to place constructor pointers into the
-//   proper MSVC subsection.
+// - PE: CRT_ALLOCATE(".CRT$XCU") for explicit constructor entries.
+// - ELF: compiler-generated .init_array or explicit .init_array entries.
+// - Runtime lifecycle and atexit access must be externally serialized.

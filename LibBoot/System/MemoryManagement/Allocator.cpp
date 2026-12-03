@@ -142,48 +142,6 @@ namespace Boot::System::MemoryManagement
 		return *_lastStatus;
 	}
 
-	AllocatorStatus Allocator::SetKernelAllocator(const Boot::BootInformation* bootInformation)
-	{
-		const AllocatorStatus initializeStatus = KernelAllocator::Initialize(bootInformation);
-		if (initializeStatus != AllocatorStatus::Success)
-		{
-			return initializeStatus;
-		}
-
-		AllocatorStatus* kernelStatus = KernelAllocator::GetStatusStorage();
-		if (_allocatorInstance == nullptr)
-		{
-			VOID_PTR allocatorStorage = KernelAllocator::AllocatePage(1);
-			if (allocatorStorage == nullptr)
-			{
-				return *kernelStatus;
-			}
-			_allocatorInstance = new(allocatorStorage) Allocator(
-				kernelStatus,
-				KernelAllocator::Allocate,
-				KernelAllocator::AllocateZeroed,
-				KernelAllocator::AllocatePage,
-				KernelAllocator::AllocatePageZeroed,
-				KernelAllocator::Free,
-				KernelAllocator::FreePage);
-		}
-		else
-		{
-			_allocatorInstance->_lastStatus = kernelStatus;
-			_allocatorInstance->_allocFunc = KernelAllocator::Allocate;
-			_allocatorInstance->_allocZeroedFunc = KernelAllocator::AllocateZeroed;
-			_allocatorInstance->_allocPageFunc = KernelAllocator::AllocatePage;
-			_allocatorInstance->_allocPageZeroedFunc = KernelAllocator::AllocatePageZeroed;
-			_allocatorInstance->_freeFunc = KernelAllocator::Free;
-			_allocatorInstance->_freePageFunc = KernelAllocator::FreePage;
-			_allocatorInstance->_initialized = TRUE;
-		}
-
-		*_allocatorInstance->_lastStatus = AllocatorStatus::Success;
-		_init = TRUE;
-		return AllocatorStatus::Success;
-	}
-
 #pragma endregion
 }
 

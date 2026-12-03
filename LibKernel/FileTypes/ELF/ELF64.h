@@ -1,10 +1,11 @@
 #pragma once
 #include <TypeDefs.h>
-#include <FileTypes/ELF/ELFCommon.h>
+#include <LibCommon/Executable/ELF/ELF64Format.h>
 #include <FileSystem/FileHandle.h>
 
 namespace Kernel::FileTypes::ELF
 {
+	using namespace MyOS::Common::Executable::ELF;
 
 	/* Symbol Binding
 		STB_LOCAL	0

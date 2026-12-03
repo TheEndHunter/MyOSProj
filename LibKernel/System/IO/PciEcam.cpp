@@ -156,9 +156,7 @@ namespace Kernel::IO::Pci
 	{
 		if (regionCount == nullptr || (regionCapacity != 0 && regions == nullptr)) return PciEcamStatus::InvalidParameters;
 		*regionCount = 0;
-		if (bootInformation == nullptr ||
-			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
+		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return PciEcamStatus::InvalidBootInformation;
 
 		PciEcamRegion localRegions[MaximumEcamRegions]{};

@@ -1,10 +1,9 @@
 #include <System/Memory/PageAllocator.h>
+#include <System/Synchronization/SpinLock.h>
 
 namespace
 {
 	constexpr UINTN PageSize = 4096;
-	constexpr UINTN AllocationAlignment = 16;
-	constexpr UINT64 AllocationMagic = 0x4B4D454D414C4C4F;
 
 	struct FreePageBlock
 	{
@@ -12,13 +11,8 @@ namespace
 		UINTN PageCount;
 	};
 
-	struct alignas(AllocationAlignment) AllocationHeader
-	{
-		UINT64 Magic;
-		UINTN PageCount;
-	};
-
 	FreePageBlock* FreeBlocks = nullptr;
+	Kernel::System::Synchronization::SpinLock AllocatorLock;
 	BOOLEAN IsInitialized = FALSE;
 	Kernel::Memory::Status LastStatus = Kernel::Memory::Status::NotInitialized;
 
@@ -80,34 +74,6 @@ namespace
 		return TRUE;
 	}
 
-	void ZeroMemory(VOID_PTR buffer, UINTN size)
-	{
-		auto* bytes = static_cast<UINT8*>(buffer);
-		for (UINTN index = 0; index < size; ++index)
-			bytes[index] = 0;
-	}
-
-	VOID_PTR AllocateHeapPages(UINTN size, BOOLEAN zeroed)
-	{
-		if (size == 0) size = 1;
-		if (size > static_cast<UINTN>(-1) - sizeof(AllocationHeader) - (PageSize - 1))
-		{
-			LastStatus = Kernel::Memory::Status::OutOfMemory;
-			return nullptr;
-		}
-
-		const UINTN pageCount = (size + sizeof(AllocationHeader) + PageSize - 1) / PageSize;
-		VOID_PTR allocation = zeroed
-			? Kernel::Memory::PageAllocator::AllocatePagesZeroed(pageCount)
-			: Kernel::Memory::PageAllocator::AllocatePages(pageCount);
-		if (allocation == nullptr)
-			return nullptr;
-
-		auto* header = static_cast<AllocationHeader*>(allocation);
-		header->Magic = AllocationMagic;
-		header->PageCount = pageCount;
-		return static_cast<UINT8*>(allocation) + sizeof(AllocationHeader);
-	}
 }
 
 namespace Kernel::Memory
@@ -116,16 +82,38 @@ namespace Kernel::Memory
 	{
 		if (IsInitialized)
 			return LastStatus = Status::AlreadyInitialized;
-		if (bootInformation == nullptr ||
-			bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation) ||
-			bootInformation->MemoryMap == nullptr || bootInformation->MemoryRegionCount == 0)
+		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return LastStatus = Status::InvalidBootInformation;
 
 		const UINTN maximumAddress = static_cast<UINTN>(-1);
-		for (UINTN index = 0; index < bootInformation->MemoryRegionCount; ++index)
+		if (bootInformation->MemoryRegionCount > maximumAddress ||
+			bootInformation->MemoryMapAddress > maximumAddress ||
+			bootInformation->MemoryMapSize > maximumAddress - static_cast<UINTN>(bootInformation->MemoryMapAddress) ||
+			bootInformation->ReservedRangeCount > maximumAddress / sizeof(Kernel::System::Boot::ReservedRange) ||
+			(bootInformation->ReservedRangeCount != 0 &&
+				(bootInformation->ReservedRangesAddress > maximumAddress ||
+					bootInformation->ReservedRangeCount * sizeof(Kernel::System::Boot::ReservedRange) >
+					maximumAddress - static_cast<UINTN>(bootInformation->ReservedRangesAddress))))
+			return LastStatus = Status::InvalidBootInformation;
+
+		const UINTN regionCount = static_cast<UINTN>(bootInformation->MemoryRegionCount);
+		const auto* regions = reinterpret_cast<const Kernel::System::Boot::MemoryRegion*>(
+			static_cast<UINTN>(bootInformation->MemoryMapAddress));
+		const UINTN reservedRangeCount = static_cast<UINTN>(bootInformation->ReservedRangeCount);
+		const auto* reservedRanges = reservedRangeCount == 0 ? nullptr :
+			reinterpret_cast<const Kernel::System::Boot::ReservedRange*>(static_cast<UINTN>(bootInformation->ReservedRangesAddress));
+
+		for (UINTN index = 0; index < reservedRangeCount; ++index)
 		{
-			const auto& region = bootInformation->MemoryMap[index];
+			const auto& range = reservedRanges[index];
+			if (range.Size == 0 || range.BaseAddress > static_cast<UINT64>(maximumAddress) ||
+				range.Size > static_cast<UINT64>(maximumAddress) - range.BaseAddress)
+				return LastStatus = Status::InvalidBootInformation;
+		}
+
+		for (UINTN index = 0; index < regionCount; ++index)
+		{
+			const auto& region = regions[index];
 			if (region.Type != Kernel::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
 				continue;
 			if (region.BaseAddress > maximumAddress || region.PageCount > maximumAddress)
@@ -137,23 +125,57 @@ namespace Kernel::Memory
 		}
 
 		FreeBlocks = nullptr;
-		for (UINTN index = 0; index < bootInformation->MemoryRegionCount; ++index)
+		for (UINTN index = 0; index < regionCount; ++index)
 		{
-			const auto& region = bootInformation->MemoryMap[index];
+			const auto& region = regions[index];
 			if (region.Type != Kernel::System::Boot::MemoryRegionType::Usable || region.PageCount == 0)
 				continue;
 
 			UINTN start = static_cast<UINTN>(region.BaseAddress);
-			UINTN pageCount = static_cast<UINTN>(region.PageCount);
+			const UINTN end = start + static_cast<UINTN>(region.PageCount) * PageSize;
 			if (start == 0)
 			{
 				start += PageSize;
-				--pageCount;
+				if (start >= end)
+					continue;
 			}
-			if (pageCount != 0 && !InsertFreeRange(start, pageCount))
+			UINTN cursor = start;
+			while (cursor < end)
 			{
-				FreeBlocks = nullptr;
-				return LastStatus = Status::InvalidBootInformation;
+				UINTN nextReservedStart = end;
+				UINTN coveringReservedEnd = cursor;
+				for (UINTN rangeIndex = 0; rangeIndex < reservedRangeCount; ++rangeIndex)
+				{
+					const auto& range = reservedRanges[rangeIndex];
+					const UINTN rangeStart = static_cast<UINTN>(range.BaseAddress) & ~(PageSize - 1);
+					const UINTN unroundedRangeEnd = static_cast<UINTN>(range.BaseAddress + range.Size);
+					const UINTN rangeEnd = unroundedRangeEnd > maximumAddress - (PageSize - 1)
+						? maximumAddress
+						: (unroundedRangeEnd + PageSize - 1) & ~(PageSize - 1);
+					if (rangeStart <= cursor && rangeEnd > cursor)
+					{
+						if (rangeEnd > coveringReservedEnd)
+							coveringReservedEnd = rangeEnd;
+					}
+					else if (rangeStart > cursor && rangeStart < nextReservedStart)
+					{
+						nextReservedStart = rangeStart;
+					}
+				}
+
+				if (coveringReservedEnd > cursor)
+				{
+					cursor = coveringReservedEnd < end ? coveringReservedEnd : end;
+					continue;
+				}
+
+				const UINTN freeEnd = nextReservedStart < end ? nextReservedStart : end;
+				if (freeEnd <= cursor || !InsertFreeRange(cursor, (freeEnd - cursor) / PageSize))
+				{
+					FreeBlocks = nullptr;
+					return LastStatus = Status::InvalidBootInformation;
+				}
+				cursor = freeEnd;
 			}
 		}
 
@@ -166,6 +188,7 @@ namespace Kernel::Memory
 
 	VOID_PTR PageAllocator::AllocatePages(UINTN pageCount)
 	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
 		if (!IsInitialized)
 			return LastStatus = Status::NotInitialized, nullptr;
 		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize)
@@ -210,15 +233,23 @@ namespace Kernel::Memory
 	VOID_PTR PageAllocator::AllocatePagesZeroed(UINTN pageCount)
 	{
 		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize)
+		{
+			Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
 			return LastStatus = Status::InvalidParameters, nullptr;
+		}
 		VOID_PTR allocation = AllocatePages(pageCount);
 		if (allocation != nullptr)
-			ZeroMemory(allocation, pageCount * PageSize);
+		{
+			auto* bytes = static_cast<UINT8*>(allocation);
+			for (UINTN index = 0; index < pageCount * PageSize; ++index)
+				bytes[index] = 0;
+		}
 		return allocation;
 	}
 
 	Status PageAllocator::FreePages(VOID_PTR address, UINTN pageCount)
 	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
 		if (!IsInitialized)
 			return LastStatus = Status::NotInitialized;
 		if (address == nullptr || pageCount == 0)
@@ -231,34 +262,9 @@ namespace Kernel::Memory
 		return LastStatus = Status::Success;
 	}
 
-	VOID_PTR PageAllocator::Allocate(UINTN size)
-	{
-		return AllocateHeapPages(size, FALSE);
-	}
-
-	VOID_PTR PageAllocator::AllocateZeroed(UINTN size)
-	{
-		return AllocateHeapPages(size, TRUE);
-	}
-
-	Status PageAllocator::Free(VOID_PTR address)
-	{
-		if (address == nullptr)
-			return LastStatus = Status::Success;
-		if (!IsInitialized)
-			return LastStatus = Status::NotInitialized;
-
-		auto* header = reinterpret_cast<AllocationHeader*>(static_cast<UINT8*>(address) - sizeof(AllocationHeader));
-		if (header->Magic != AllocationMagic || header->PageCount == 0)
-			return LastStatus = Status::InvalidParameters;
-
-		const UINTN pageCount = header->PageCount;
-		header->Magic = 0;
-		return FreePages(header, pageCount);
-	}
-
 	Status PageAllocator::GetLastStatus()
 	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
 		return LastStatus;
 	}
 }

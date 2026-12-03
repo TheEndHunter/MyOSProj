@@ -13,7 +13,8 @@ namespace Kernel::IO
 		ReadOnly,
 		Unsupported,
 		IoError,
-		NotFound
+		NotFound,
+		BufferTooSmall
 	};
 
 	struct BlockDeviceOperations

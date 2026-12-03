@@ -31,9 +31,8 @@
     <ClInclude Include="Debugging\Debugger.h" />
     <ClInclude Include="FileSystem\DirectoryInfo.h" />
     <ClInclude Include="BootInformation.h" />
-    <ClInclude Include="System\IO\FileSystems\FAT.h" />
-    <ClInclude Include="System\IO\Partitions\GPT.h" />
-    <ClInclude Include="System\IO\Partitions\MBR.h" />
+    <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
+    <ClInclude Include="FileTypes\ELF\ELFCommon.h" />
     <ClInclude Include="System\Environment\KernelErrors.h" />
     <ClInclude Include="System\Environment\String.h" />
     <ClInclude Include="System\Environment\StringComparisonMode.h" />
@@ -47,10 +46,6 @@
     <ClInclude Include="System\Environment\Unicode\UnicodeCaseFolding.h" />
     <ClInclude Include="System\Environment\Unicode\UTFCHAR.h" />
     <ClInclude Include="FileSystem\VolumeHandle.h" />
-    <ClInclude Include="FileTypes\ELF\ELF.h" />
-    <ClInclude Include="FileTypes\ELF\ELF64.h" />
-    <ClInclude Include="FileTypes\ELF\ELF32.h" />
-    <ClInclude Include="FileTypes\ELF\ELFCommon.h" />
     <ClInclude Include="FileTypes\MSDOS\MSDos.h" />
     <ClInclude Include="FileTypes\PE\PE32DataDirectory.h" />
     <ClInclude Include="FileTypes\PE\PE32DLLCharacteristics.h" />
@@ -60,16 +55,6 @@
     <ClInclude Include="FileTypes\PE\PE32OptionHeader32.h" />
     <ClInclude Include="FileTypes\PE\PE32OptionHeader64.h" />
     <ClInclude Include="FileTypes\PE\PE32SectionHeader.h" />
-    <ClInclude Include="FileTypes\PCSF\PCSF1.h" />
-    <ClInclude Include="FileTypes\PCSF\PCSF2.h" />
-    <ClInclude Include="Graphics\Colour.h" />
-    <ClInclude Include="Graphics\Font\FontManager.h" />
-    <ClInclude Include="Graphics\MonitorContext.h" />
-    <ClInclude Include="Graphics\MonitorMode.h" />
-    <ClInclude Include="Graphics\Pixel.h" />
-    <ClInclude Include="Graphics\PixelBitMask.h" />
-    <ClInclude Include="Graphics\PixelFormat.h" />
-    <ClInclude Include="Graphics\RenderContext.h" />
     <ClInclude Include="Numerics\Math.h" />
     <ClInclude Include="Numerics\NumberBase.h" />
     <ClInclude Include="Numerics\Vectors.h" />
@@ -81,12 +66,7 @@
     <ClInclude Include="System\MemoryManagement\Allocator.h" />
     <ClInclude Include="System\MemoryManagement\AllocatorStatus.h" />
     <ClInclude Include="System\BitMathCompat.h" />
-    <ClInclude Include="System\BootConsole.h" />
     <ClInclude Include="System\MemoryManagement\EfiAllocator.h" />
-    <ClInclude Include="System\MemoryManagement\GDT\GDT.h" />
-    <ClInclude Include="System\MemoryManagement\GDT\X64\GDTX64.h" />
-    <ClInclude Include="System\MemoryManagement\GDT\X86\GDTX86.h" />
-    <ClInclude Include="System\MemoryManagement\KernelAllocator.h" />
     <ClInclude Include="System\MemoryManagement\MemFuncs.h" />
     <ClInclude Include="System\Environment\Unicode.h" />
     <ClInclude Include="System\Optional.h" />
@@ -107,9 +87,6 @@
     <ClCompile Include="FileSystem\VolumeHandle.cpp" />
     <ClCompile Include="FileSystem\VolumeInfo.cpp" />
     <ClCompile Include="FileSystem\VolumeInfo.h" />
-    <ClCompile Include="FileTypes\ELF\ELF.cpp" />
-    <ClCompile Include="FileTypes\ELF\ELF32.cpp" />
-    <ClCompile Include="FileTypes\ELF\ELF64.cpp" />
     <ClCompile Include="FileTypes\MSDOS\MSDos.cpp" />
     <ClCompile Include="FileTypes\PE\PE32.cpp" />
     <ClCompile Include="FileTypes\PE\PE32DataDirectory.cpp" />
@@ -118,46 +95,19 @@
     <ClCompile Include="FileTypes\PE\PE32OptionHeader32.cpp" />
     <ClCompile Include="FileTypes\PE\PE32OptionHeader64.cpp" />
     <ClCompile Include="FileTypes\PE\PE32SectionHeader.cpp" />
-    <ClCompile Include="Graphics\Font\FontManager.cpp" />
-    <ClCompile Include="FileTypes\PCSF\PCSF1.cpp" />
-    <ClCompile Include="FileTypes\PCSF\PCSF2.cpp" />
-    <ClCompile Include="Graphics\MonitorContext.cpp" />
-    <ClCompile Include="Graphics\MonitorMode.cpp" />
-    <ClCompile Include="Graphics\Pixel.cpp" />
-    <ClCompile Include="Graphics\PixelBitMask.cpp" />
-    <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR32.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR8.cpp" />
-    <ClCompile Include="System\IO\FileSystems\FAT.cpp" />
     <ClCompile Include="System\MemoryManagement\Allocator.cpp" />
-    <ClCompile Include="System\BootConsole.cpp" />
     <ClCompile Include="System\MemoryManagement\EfiAllocator.cpp" />
-    <ClCompile Include="System\MemoryManagement\GDT\GDT.cpp" />
-    <ClCompile Include="System\MemoryManagement\KernelAllocator.cpp" />
     <ClCompile Include="System\MemoryManagement\MemFuncs.cpp" />
     <ClCompile Include="TypeDefs.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR16.cpp" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(Platform)' == 'Win32'">
-    <MASM Include="System\MemoryManagement\GDT\X86\GDTLoadX86.asm" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(Platform)' == 'x64'">
-    <MASM Include="System\MemoryManagement\GDT\X64\GDTLoadX64.asm" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\UEFI\UEFI.vcxproj">
       <Project>{c2e4250f-7a7a-4567-8d76-5f42f610b204}</Project>
     </ProjectReference>
-  </ItemGroup>
-  <ItemGroup>
-    <Content Include=".\Assets\Fonts\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <DeploymentContent>true</DeploymentContent>
-      <RelativeDirectory>.\Assets\Fonts\**\</RelativeDirectory>
-      <ItemType>Asset</ItemType>
-    </Content>
   </ItemGroup>
   <ItemGroup>
     <Text Include="System\Environment\Unicode\CaseFolding.txt" />
@@ -303,7 +253,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointExceptions>false</FloatingPointExceptions>
@@ -345,7 +295,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointExceptions>false</FloatingPointExceptions>
@@ -384,7 +334,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointExceptions>false</FloatingPointExceptions>
@@ -426,7 +376,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointExceptions>false</FloatingPointExceptions>
@@ -460,7 +410,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
       <PreprocessorDefinitions>$(Configuration);$(Platform);$(ConfigurationType);DEBUG;;USE_TYPE_DEFS;USECOMMONTYPES</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <ConformanceMode>true</ConformanceMode>
@@ -493,7 +443,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <ClCompile>
       <PreprocessorDefinitions>$(Configuration);$(Platform);$(ConfigurationType);RELEASE;NDEBUG;;USE_TYPE_DEFS;USECOMMONTYPES</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories);$(SolutionDir)UEFI\;</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <ConformanceMode>true</ConformanceMode>

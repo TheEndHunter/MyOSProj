@@ -10,27 +10,34 @@
     <File Path="README.md" />
     <File Path="UEFI_Spec_Final_2.11.pdf" />
   </Folder>
+  <Folder Name="/LibCommon/">
+    <File Path="LibCommon\Alignment.h" />
+    <File Path="LibCommon\BinaryReader.h" />
+    <File Path="LibCommon\BootProtocol\BootInformation.h" />
+    <File Path="LibCommon\CheckedArithmetic.h" />
+    <File Path="LibCommon\Endianness.h" />
+    <File Path="LibCommon\Executable\ELF\ELFCommon.h" />
+    <File Path="LibCommon\Executable\ELF\ELF32Format.h" />
+    <File Path="LibCommon\Executable\ELF\ELF64Format.h" />
+    <File Path="LibCommon\Executable\PE\PEFormat.h" />
+    <File Path="LibCommon\FixedWidth.h" />
+  </Folder>
   <Project Path="UEFI\UEFI.vcxproj" Id="c2e4250f-7a7a-4567-8d76-5f42f610b204" />
   <Project Path="LibCPP\LibCPP.vcxproj" Id="30033bc1-4c5f-45c5-932e-c667f58138da" />
   <Project Path="LibKernel/LibKernel.vcxproj" Id="9a2a0109-2b01-4d73-9d1b-3c9d33d103a7" />
   <Project Path="LibBoot\LibBoot.vcxproj" Id="c23c7061-59fe-4df9-a5d5-113d3dc74b32">
-    <BuildDependency Project="LibCPP\LibCPP.vcxproj" />
   </Project>
   <Project Path="Bootloader\Bootloader.vcxproj" Id="93114b72-b03a-45c4-9928-f71537dfcbf1" />
   <Project Path="ImageBuilder\ImageBuilder.csproj">
     <Platform Solution="*|ARM64" Project="ARM64" />
     <Platform Solution="*|x64" Project="x64" />
   </Project>
-  <Project Path="Kernel\Kernel.vcxproj" Id="dacf7e02-b3a0-449f-9cb3-47f52848ff6e">
-    <BuildDependency Project="Bootloader\Bootloader.vcxproj" />
-  </Project>
+  <Project Path="Kernel\Kernel.vcxproj" Id="dacf7e02-b3a0-449f-9cb3-47f52848ff6e" />
   <Project Path="QemuManager\QemuRunner.csproj">
     <BuildDependency Project="Bootloader\Bootloader.vcxproj" />
     <BuildDependency Project="ImageBuilder\ImageBuilder.csproj" />
     <BuildDependency Project="Kernel\Kernel.vcxproj" />
-    <BuildDependency Project="LibBoot\LibBoot.vcxproj" />
-    <BuildDependency Project="LibCPP\LibCPP.vcxproj" />
-    <BuildDependency Project="UEFI\UEFI.vcxproj" />
+
     <Platform Solution="*|ARM64" Project="ARM64" />
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />

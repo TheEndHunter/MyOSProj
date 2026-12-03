@@ -1,12 +1,13 @@
 #pragma once
 #include <TypeDefs.h>
 #include <FileSystem/FileHandle.h>
-#include <FileTypes/ELF/ELFCommon.h>
+#include <LibCommon/Executable/ELF/ELFCommon.h>
 #include <FileTypes/ELF/ELF32.h>
 #include <FileTypes/ELF/ELF64.h>
 
 namespace Kernel::FileTypes::ELF
 {
+	using namespace MyOS::Common::Executable::ELF;
 #pragma pack(push, 1)
 	struct ELF
 	{

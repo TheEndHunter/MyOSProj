@@ -1,141 +1,138 @@
-#include "CRT_Stubs.h"
-// Mark this TU as the CRT stubs implementation so it may define anchors
 #define CRT_STUBS_TU
+#include "CRT_Stubs.h"
 
-// We implement explicit CRT init/term handling in this translation unit.
-// Other modules should use CRT_ALLOCATE to place constructors/destructors
-// into the proper sections.
+#if defined(_MSC_VER) && !defined(__clang__)
+extern "C" void __fastfail(unsigned int);
+#pragma intrinsic(__fastfail)
+#endif
 
-// Minimal freestanding implementation of atexit/exit without using the
-// C++ standard library (STL). Suitable for freestanding boot or kernel
-// environments.
+// Freestanding runtime. Lifecycle and callback registration must be serialized
+// by the caller; each independently initialized image needs its own state.
+namespace {
+    using ExitHandler = void (CDECL*)(int);
+    using Address = decltype(sizeof(0)); // Pointer-sized on supported targets.
+    static_assert(sizeof(Address) == sizeof(void*), "Unsupported pointer size");
+    constexpr int MaxHandlers = 256;
+    CRT_PVFV handlers[MaxHandlers] = {};
+    int handlerCount = 0;
+    int exitCode = 0;
+    ExitHandler platformExit = nullptr;
+    enum class State { Cold, Initializing, Ready, Terminating, Terminated, Failed };
+    State state = State::Cold;
+    bool draining = false;
 
-extern "C"
-{
-    void* CDECL memset(void* destination, int value, UINTN count)
+    void RunExitHandlers()
     {
-        volatile UINT8* bytes = static_cast<volatile UINT8*>(destination);
-        for (UINTN index = 0; index < count; ++index)
-        {
-            bytes[index] = static_cast<UINT8>(value);
+        draining = true;
+        while (handlerCount > 0) {
+            const auto fn = handlers[--handlerCount];
+            handlers[handlerCount] = nullptr;
+            if (fn) fn();
         }
-        return destination;
+        draining = false;
     }
 
-    // Platform exit handler can be registered by the bootloader to perform
-    // environment-specific termination (reboot, halt, etc.).
-    static void (CDECL* _platform_exit_handler)(int) = nullptr;
-
-    // Simple fixed-capacity storage for registered handlers to avoid dynamic
-    // allocations and any dependency on the C++ runtime.
-    static const int __ATEXIT_MAX = 256;
-    static void (CDECL* __atexit_handlers[256])(void) = { 0 };
-    static int __atexit_count = 0;
-    static int __exit_code = 0;
-    static int __crt_state = 0;
-
-    // Register a function to be called on exit. Returns 0 on success, non-zero on failure.
-    int CDECL atexit(void (CDECL* func)(void))
+    [[noreturn]] void ExitFallback()
     {
-        if (func == nullptr)
-        {
-            return 1; // failure
-        }
-        if (__atexit_count >= __ATEXIT_MAX)
-        {
-            return 1; // capacity exhausted
-        }
-        __atexit_handlers[__atexit_count++] = func;
-        return 0; // success
+#if defined(_MSC_VER) && !defined(__clang__)
+        // Custom OS must treat fast-fail as a fatal trap, never resume it.
+        __fastfail(7);
+#else
+        __builtin_trap();
+#endif
     }
 
-    // Run registered handlers in reverse order (as required by the C runtime)
-    static void __run_atexit_handlers()
+    // Linker tables are address ranges, not single C++ array objects.
+    template<class F>
+    Address TableAddress(F* p) { return reinterpret_cast<Address>(p); }
+
+#if defined(CRT_FORMAT_ELF)
+    void RunReverse(CRT_PVFV* start, CRT_PVFV* end)
     {
-        while (__atexit_count > 0)
-        {
-            --__atexit_count;
-            void (CDECL * fn)(void) = __atexit_handlers[__atexit_count];
-            if (fn != nullptr)
-            {
-                fn();
-            }
-            __atexit_handlers[__atexit_count] = nullptr;
+        const Address first = TableAddress(start);
+        Address pos = TableAddress(end);
+        while (pos > first) {
+            pos -= sizeof(CRT_PVFV);
+            const auto fn = *reinterpret_cast<CRT_PVFV*>(pos);
+            if (fn) fn();
         }
     }
+#endif
+}
 
-    // exit: store status, run handlers, call CRT termination, and invoke
-    // platform exit if provided. In freestanding environments this function
-    // should not attempt to return control to an OS; the platform handler
-    // should perform system reset/shutdown. If none is provided, exit simply
-    // returns after running handlers and CRT terminators.
-    void CDECL exit(int status)
+extern "C" {
+    int CDECL atexit(CRT_PVFV fn)
     {
-        __exit_code = status;
+        if (!fn || handlerCount >= MaxHandlers || state == State::Terminated ||
+            state == State::Failed || (state == State::Terminating && !draining))
+            return 1;
+        handlers[handlerCount++] = fn;
+        return 0;
+    }
+
+    [[noreturn]] void CDECL exit(int status)
+    {
+        exitCode = status;
         CRT_Terminate();
-
-        if (_platform_exit_handler)
-        {
-            _platform_exit_handler(status);
-        }
-
-        // Otherwise, return to caller. Caller is expected to handle the stored
-        // exit code appropriately in freestanding boot or kernel environments.
+        if (platformExit) platformExit(status);
+        ExitFallback();
     }
 
     void CDECL SetPlatformExitHandler(void (CDECL* handler)(int))
     {
-        _platform_exit_handler = handler;
+        platformExit = handler;
     }
 
-    int CDECL GetExitCode()
-    {
-        return __exit_code;
-    }
-}
+    int CDECL GetExitCode(void) { return exitCode; }
 
-// Convenience wrappers
-extern "C" {
     int CDECL CRT_Initialize(void)
     {
-        if (__crt_state == 2)
-        {
-            return 0;
-        }
-        if (__crt_state != 0)
-        {
-            return -1;
-        }
-
-        __crt_state = 1;
+        if (state == State::Ready) return 0;
+        if (state != State::Cold) return -1;
+        state = State::Initializing;
         const int status = _CRT_INIT();
-        if (status != 0)
-        {
-            __crt_state = -1;
+        if (status != 0) {
+            // No automatic rollback: caller owns the failed boot/load policy.
+            state = State::Failed;
             return status;
         }
-
-        __crt_state = 2;
+        state = State::Ready;
         return 0;
     }
 
     void CDECL CRT_Terminate(void)
-	{
-        if (__crt_state != 2)
-        {
-            return;
-        }
+    {
+        if (state != State::Ready) return;
+        state = State::Terminating;
+        RunExitHandlers();
+        _CRT_TERM();
+        state = State::Terminated;
+    }
 
-        __crt_state = 3;
-        __run_atexit_handlers();
-		_CRT_TERM();
-	}
+    void CDECL _initterm(CRT_PVFV* start, CRT_PVFV* end)
+    {
+        const Address last = TableAddress(end);
+        for (Address pos = TableAddress(start); pos < last; pos += sizeof(CRT_PVFV)) {
+            const auto fn = *reinterpret_cast<CRT_PVFV*>(pos);
+            if (fn) fn();
+        }
+    }
+
+    int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end)
+    {
+        const Address last = TableAddress(end);
+        for (Address pos = TableAddress(start); pos < last; pos += sizeof(CRT_PIFV)) {
+            const auto fn = *reinterpret_cast<CRT_PIFV*>(pos);
+            if (fn) {
+                const int status = fn();
+                if (status != 0) return status;
+            }
+        }
+        return 0;
+    }
 }
 
-// Provide CRT initialization/termination arrays and functions here so that
-// the same library that provides atexit/exit also supplies _CRT_INIT/_CRT_TERM.
-#if defined(_MSC_VER)
-// Define the sections for initializers and terminators
+#if defined(CRT_FORMAT_PE)
 #pragma section(".CRT$XCA", long, read)
 #pragma section(".CRT$XCZ", long, read)
 #pragma section(".CRT$XIA", long, read)
@@ -148,7 +145,6 @@ extern "C" {
 extern "C"
 {
     // Define the anchor arrays in this TU only
-#if defined(_MSC_VER)
     __declspec(allocate(".CRT$XCA")) CRT_PVFV __xc_a[] = { nullptr };
     __declspec(allocate(".CRT$XCZ")) CRT_PVFV __xc_z[] = { nullptr };
     __declspec(allocate(".CRT$XIA")) CRT_PIFV __xi_a[] = { nullptr };
@@ -157,112 +153,36 @@ extern "C"
     __declspec(allocate(".CRT$XPZ")) CRT_PVFV __xp_z[] = { nullptr };
     __declspec(allocate(".CRT$XTA")) CRT_PVFV __xt_a[] = { nullptr };
     __declspec(allocate(".CRT$XTZ")) CRT_PVFV __xt_z[] = { nullptr };
-#else
-    __attribute__((weak)) CRT_PVFV __xc_a[] __attribute__((section(".CRT$XCA"))) = { nullptr };
-    __attribute__((weak)) CRT_PVFV __xc_z[] __attribute__((section(".CRT$XCZ"))) = { nullptr };
-    __attribute__((weak)) CRT_PIFV __xi_a[] __attribute__((section(".CRT$XIA"))) = { nullptr };
-    __attribute__((weak)) CRT_PIFV __xi_z[] __attribute__((section(".CRT$XIZ"))) = { nullptr };
-    __attribute__((weak)) CRT_PVFV __xp_a[] __attribute__((section(".CRT$XPA"))) = { nullptr };
-    __attribute__((weak)) CRT_PVFV __xp_z[] __attribute__((section(".CRT$XPZ"))) = { nullptr };
-    __attribute__((weak)) CRT_PVFV __xt_a[] __attribute__((section(".CRT$XTA"))) = { nullptr };
-    __attribute__((weak)) CRT_PVFV __xt_z[] __attribute__((section(".CRT$XTZ"))) = { nullptr };
-#endif
-    int CDECL _CRT_INIT(void) {
+
+    int CDECL _CRT_INIT(void)
+    {
         const int status = _initterm_e(__xi_a, __xi_z);
-        if (status != 0) {
-            return status;
-        }
-        _initterm(__xc_a, __xc_z);
-        return 0;
-	}
-
-    void CDECL _CRT_TERM() {
-		// Run pre-terminators and terminators
-        _initterm(__xp_a, __xp_z);
-        _initterm(__xt_a, __xt_z);
-	}
-
-    // MSVC-compatible helpers for initializing linker-collected function ranges.
-    void CDECL _initterm(CRT_PVFV* start, CRT_PVFV* end) {
-		while (start < end) {
-			if (*start != nullptr) {
-                (*start)();
-			}
-			++start;
-		}
-	}
-
-    int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end) {
-        while (start < end) {
-            if (*start != nullptr) {
-                const int status = (*start)();
-                if (status != 0) {
-                    return status;
-                }
-            }
-            ++start;
-        }
-		return 0;
-	}
-}
-
-#else
-extern "C"
-{
-    // Define anchor arrays for non-MSVC toolchains (weak symbols not necessary
-    // since this TU is the unique definition).
-    CRT_PVFV __xc_a[] = { nullptr };
-    CRT_PVFV __xc_z[] = { nullptr };
-    CRT_PIFV __xi_a[] = { nullptr };
-    CRT_PIFV __xi_z[] = { nullptr };
-    CRT_PVFV __xp_a[] = { nullptr };
-    CRT_PVFV __xp_z[] = { nullptr };
-    CRT_PVFV __xt_a[] = { nullptr };
-    CRT_PVFV __xt_z[] = { nullptr };
-
-    // In non-MSVC freestanding builds we don't expect C++ exceptions.
-    // Provide simple stubs for the MSVC-compatible helpers that call the
-    // init ranges if present.
-    void CDECL _initterm(CRT_PVFV* start, CRT_PVFV* end) {
-        while (start < end) {
-            if (*start != nullptr) {
-                (*start)();
-            }
-            ++start;
-        }
-    }
-
-    int CDECL _initterm_e(CRT_PIFV* start, CRT_PIFV* end) {
-        while (start < end) {
-            if (*start != nullptr) {
-                const int status = (*start)();
-                if (status != 0) {
-                    return status;
-                }
-            }
-            ++start;
-        }
-        return 0;
-    }
-
-    int CDECL _CRT_INIT() {
-        const int status = _initterm_e(__xi_a, __xi_z);
-        if (status != 0) {
-            return status;
-        }
+        if (status != 0) return status;
         _initterm(__xc_a, __xc_z);
         return 0;
     }
-
-    void CDECL _CRT_TERM() {
+    void CDECL _CRT_TERM(void)
+    {
         _initterm(__xp_a, __xp_z);
         _initterm(__xt_a, __xt_z);
     }
 }
+#elif defined(CRT_FORMAT_ELF)
+extern "C" {
+    int CDECL _CRT_INIT(void)
+    {
+        _initterm(__preinit_array_start, __preinit_array_end);
+        _initterm(__init_array_start, __init_array_end);
+        return 0;
+    }
+    void CDECL _CRT_TERM(void)
+    {
+        RunReverse(__fini_array_start, __fini_array_end);
+    }
+}
 #endif
 
-// Link-time guard and sentinel ensure this TU is included exactly once.
 extern "C" {
     unsigned int __CRT_ANCHORS_DEFINED = 1;
-    void CRT_STUBS_SENTINEL(void) { }
+    void CRT_STUBS_SENTINEL(void) {}
 }

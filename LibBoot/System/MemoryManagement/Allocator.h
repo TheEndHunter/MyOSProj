@@ -1,6 +1,5 @@
 #pragma once
 #include <TypeDefs.h>
-#include <System/MemoryManagement/KernelAllocator.h>
 #include <System/MemoryManagement/AllocatorStatus.h>
 
 namespace Efi
@@ -30,7 +29,6 @@ namespace Boot::System::MemoryManagement
 	{
 		friend class Allocator;
 		friend class EfiAllocator;
-		friend class KernelAllocator;
 	private:
 		static BOOLEAN _init;
 		static Allocator* _allocatorInstance;
@@ -41,8 +39,6 @@ namespace Boot::System::MemoryManagement
 		static  Allocator* GetInstance();
 		static AllocatorStatus SetWithExistingAllocator(Allocator* allocator);
 		static AllocatorStatus SetEfiAllocator(Efi::SystemTable* systemTable);
-		// Switches callbacks; call only after EFI allocations are no longer freed via this facade.
-		static AllocatorStatus SetKernelAllocator(const Boot::BootInformation* bootInformation);
 
 		VOID_PTR	Allocate(UINTN length);
 		VOID_PTR	AllocateZeroed(UINTN length);

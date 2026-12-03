@@ -3,7 +3,7 @@
 #include <FileSystem/DirectoryInfo.h>
 #include <FileSystem/FileHandle.h>
 #include <FileSystem/VolumeHandle.h>
-#include <System/IO/FileSystems/FAT.h>
+#include <FileSystem/VirtualFileSystem.h>
 #include <System/Environment/StringComparisonMode.h>
 
 namespace Kernel::FileSystem::ESP
@@ -48,11 +48,16 @@ namespace Kernel::FileSystem::ESP
 		FileStatus LastStatus = FileStatus::NotOpen;
 		BOOLEAN operator==(const ESP_FS_Context& right) const;
 		BOOLEAN operator!=(const ESP_FS_Context& right) const { return !(*this == right); }
+		ESP_FS_Context(const ESP_FS_Context&) = delete;
+		ESP_FS_Context& operator=(const ESP_FS_Context&) = delete;
+		ESP_FS_Context(ESP_FS_Context&& other) noexcept;
+		ESP_FS_Context& operator=(ESP_FS_Context&& other) = delete;
+		~ESP_FS_Context();
 
 	private:
 		ESP_FS_Context() = default;
 		VolumeHandle _volume{};
-		Kernel::System::IO::FileSystems::FAT::FATVolume _fatVolume{};
+		MountedFileSystemContext _fileSystem{};
 		BOOLEAN _isVolumeOpen = FALSE;
 		CHAR16 _pathBuffer[256]{};
 	};

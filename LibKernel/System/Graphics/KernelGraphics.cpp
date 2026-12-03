@@ -10,20 +10,20 @@ namespace Kernel::Graphics
 
 	BOOLEAN Framebuffer::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
-		if (bootInformation == nullptr || bootInformation->Version != Kernel::System::Boot::BootInformationVersion ||
-			bootInformation->Size < sizeof(Kernel::System::Boot::BootInformation))
+		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return FALSE;
 
 		const auto& info = bootInformation->Framebuffer;
 		const UINTN maximumAddress = static_cast<UINTN>(-1);
-		if (info.BaseAddress == 0 || info.BaseAddress > maximumAddress || info.Size > maximumAddress - static_cast<UINTN>(info.BaseAddress) ||
+		if (info.BaseAddress == 0 || info.BaseAddress > maximumAddress ||
+			info.Size > maximumAddress - static_cast<UINTN>(info.BaseAddress) ||
 			info.Width == 0 || info.Height == 0 ||
 			info.PixelsPerScanLine < info.Width || info.PixelsPerScanLine > maximumAddress / info.Height ||
 			static_cast<UINTN>(info.PixelsPerScanLine) * info.Height > info.Size / sizeof(UINT32))
 			return FALSE;
 
 		_pixels = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(info.BaseAddress));
-		_size = info.Size;
+		_size = static_cast<UINTN>(info.Size);
 		_width = info.Width;
 		_height = info.Height;
 		_pixelsPerScanLine = info.PixelsPerScanLine;

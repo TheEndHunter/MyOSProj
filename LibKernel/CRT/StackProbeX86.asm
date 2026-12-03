@@ -12,14 +12,17 @@ __chkstk label near
     cmp     eax, 4096
     jb      @done
     sub     ecx, 4096       ; Move down one page
-    test    [ecx], eax      ; Touch the page
+    test    byte ptr [ecx], 0 ; Touch the page
     sub     eax, 4096       ; Decrease remaining size
     jmp     @page_loop
 
 @done:
+    test    eax, eax
+    jz      @allocate
     sub     ecx, eax
-    test    [ecx], eax      ; Touch final partial page
+    test    byte ptr [ecx], 0 ; Touch final partial page
     
+@allocate:
     mov     eax, esp        ; Save current stack pointer
     mov     esp, ecx        ; Set new stack pointer (allocation complete)
     mov     ecx, [eax]      ; Restore original ECX
