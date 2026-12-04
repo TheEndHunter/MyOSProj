@@ -112,7 +112,7 @@
         }
 
 
-        private static long BuildVirtualDisc<Disc>(Disc disc, ImageConfig profile, DiscFormat format) where Disc : DiscUtils.VirtualDisk
+        private static long BuildVirtualDisc<Disc>(Disc disc, ImageConfig profile) where Disc : DiscUtils.VirtualDisk
         {
             var gptTable = GuidPartitionTable.Initialize(disc);
             var partTable = disc.Partitions;
@@ -303,7 +303,7 @@
                         Console.ForegroundColor = c;
                         return;
                     }
-                    long size = BuildVirtualDisc(vhd, profile, format);
+                    long size = BuildVirtualDisc(vhd, profile);
                     Console.WriteLine($"Capacity:{diskSize / Sizes.OneMiB}MB Used:{size / Sizes.OneMiB}MB Free:{diskSize - size / Sizes.OneMiB}MB");
                     vhdStream.Close();
                 }
@@ -351,7 +351,7 @@
                         return;
                     }
 
-                    long size = BuildVirtualDisc(vhdx, profile, format);
+                    long size = BuildVirtualDisc(vhdx, profile);
 
                     if (size > diskSize)
                     {

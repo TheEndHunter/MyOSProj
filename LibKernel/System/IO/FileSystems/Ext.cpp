@@ -1,4 +1,5 @@
 #include "Ext.h"
+#include <System/Environment/Unicode.h>
 
 namespace Kernel::System::IO::FileSystems::Ext
 {
@@ -35,6 +36,59 @@ namespace Kernel::System::IO::FileSystems::Ext
 		UINT64 Minimum(UINT64 left, UINT64 right)
 		{
 			return left < right ? left : right;
+		}
+
+		BOOLEAN EncodeUtf8(const CHAR16* source, UINTN sourceLength, UINT8* destination,
+			UINTN destinationCapacity, UINTN* destinationLength)
+		{
+			if (source == nullptr || destination == nullptr || destinationLength == nullptr)
+				return FALSE;
+			*destinationLength = 0;
+
+			UINTN sourceOffset = 0;
+			while (sourceOffset < sourceLength)
+			{
+				const Kernel::System::Environment::UnicodeDecodeResult decoded =
+					Kernel::System::Environment::Unicode::DecodeUtf16(source + sourceOffset, sourceLength - sourceOffset);
+				if (!decoded.IsValid || decoded.CodePoint == 0 || decoded.CodePoint == '/')
+					return FALSE;
+				sourceOffset += decoded.UnitsConsumed;
+
+				UINT8 encoded[4]{};
+				UINTN encodedLength = 0;
+				if (decoded.CodePoint <= 0x7F)
+				{
+					encoded[0] = static_cast<UINT8>(decoded.CodePoint);
+					encodedLength = 1;
+				}
+				else if (decoded.CodePoint <= 0x7FF)
+				{
+					encoded[0] = static_cast<UINT8>(0xC0 | (decoded.CodePoint >> 6));
+					encoded[1] = static_cast<UINT8>(0x80 | (decoded.CodePoint & 0x3F));
+					encodedLength = 2;
+				}
+				else if (decoded.CodePoint <= 0xFFFF)
+				{
+					encoded[0] = static_cast<UINT8>(0xE0 | (decoded.CodePoint >> 12));
+					encoded[1] = static_cast<UINT8>(0x80 | ((decoded.CodePoint >> 6) & 0x3F));
+					encoded[2] = static_cast<UINT8>(0x80 | (decoded.CodePoint & 0x3F));
+					encodedLength = 3;
+				}
+				else
+				{
+					encoded[0] = static_cast<UINT8>(0xF0 | (decoded.CodePoint >> 18));
+					encoded[1] = static_cast<UINT8>(0x80 | ((decoded.CodePoint >> 12) & 0x3F));
+					encoded[2] = static_cast<UINT8>(0x80 | ((decoded.CodePoint >> 6) & 0x3F));
+					encoded[3] = static_cast<UINT8>(0x80 | (decoded.CodePoint & 0x3F));
+					encodedLength = 4;
+				}
+
+				if (encodedLength > destinationCapacity - *destinationLength)
+					return FALSE;
+				for (UINTN index = 0; index < encodedLength; ++index)
+					destination[(*destinationLength)++] = encoded[index];
+			}
+			return TRUE;
 		}
 	}
 
@@ -333,6 +387,8 @@ namespace Kernel::System::IO::FileSystems::Ext
 					const UINT8* extent = node + 12 + index * 12;
 					const UINT64 logicalStart = ReadUInt32(extent);
 					const UINT16 rawLength = ReadUInt16(extent + 4);
+					if (rawLength == 0)
+						return Kernel::IO::BlockIoStatus::IoError;
 					const BOOLEAN uninitialized = rawLength > 0x8000;
 					const UINT32 extentLength = uninitialized ? rawLength - 0x8000 : rawLength;
 					const UINT64 physicalStart = static_cast<UINT64>(ReadUInt32(extent + 8)) |
@@ -393,8 +449,13 @@ namespace Kernel::System::IO::FileSystems::Ext
 			return Kernel::IO::BlockIoStatus::InvalidParameters;
 		if ((directory.Flags & InodeFlagIndexedDirectory) != 0)
 			return Kernel::IO::BlockIoStatus::Unsupported;
+		UINT8 encodedName[255]{};
+		UINTN encodedNameLength = 0;
+		if (!EncodeUtf8(name, nameLength, encodedName, sizeof(encodedName), &encodedNameLength))
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
 
-		const UINT64 blockCount = (directory.Size + m_blockSize - 1) / m_blockSize;
+		const UINT64 blockCount = directory.Size / m_blockSize +
+			(directory.Size % m_blockSize != 0 ? 1 : 0);
 		UINT8 directoryBlock[4096]{};
 		for (UINT64 logicalBlock = 0; logicalBlock < blockCount; ++logicalBlock)
 		{
@@ -425,10 +486,10 @@ namespace Kernel::System::IO::FileSystems::Ext
 				{
 					if (entryInode > m_inodeCount)
 						return Kernel::IO::BlockIoStatus::IoError;
-					BOOLEAN matches = entryNameLength == nameLength;
-					for (UINTN index = 0; matches && index < nameLength; ++index)
+					BOOLEAN matches = entryNameLength == encodedNameLength;
+					for (UINTN index = 0; matches && index < encodedNameLength; ++index)
 					{
-						if (name[index] > 0x7F || static_cast<UINT8>(name[index]) != directoryBlock[offset + 8 + index])
+						if (encodedName[index] != directoryBlock[offset + 8 + index])
 							matches = FALSE;
 					}
 					if (matches)
@@ -466,8 +527,6 @@ namespace Kernel::System::IO::FileSystems::Ext
 			{
 				if (componentLength == 255)
 					return Kernel::IO::BlockIoStatus::InvalidParameters;
-				if (path[pathIndex] > 0x7F)
-					return Kernel::IO::BlockIoStatus::Unsupported;
 				component[componentLength++] = path[pathIndex++];
 			}
 			if (componentLength == 0)
@@ -512,7 +571,8 @@ namespace Kernel::System::IO::FileSystems::Ext
 		if ((directory.Flags & InodeFlagIndexedDirectory) != 0)
 			return Kernel::IO::BlockIoStatus::Unsupported;
 		UINT8 blockBuffer[4096]{};
-		const UINT64 blockCount = (directory.Size + m_blockSize - 1) / m_blockSize;
+		const UINT64 blockCount = directory.Size / m_blockSize +
+			(directory.Size % m_blockSize != 0 ? 1 : 0);
 		for (UINT64 logicalBlock = 0; logicalBlock < blockCount; ++logicalBlock)
 		{
 			UINT64 physicalBlock = 0;
@@ -549,12 +609,32 @@ namespace Kernel::System::IO::FileSystems::Ext
 						if (*count >= capacity)
 							return Kernel::IO::BlockIoStatus::BufferTooSmall;
 						ExtDirectoryEntry entry{};
-						for (UINTN index = 0; index < nameLength; ++index)
+						const auto* utf8Name = reinterpret_cast<const CHAR8*>(blockBuffer + offset + 8);
+						UINTN utf8Offset = 0;
+						UINTN utf16Length = 0;
+						while (utf8Offset < nameLength)
 						{
-							const UINT8 character = blockBuffer[offset + 8 + index];
-							if (character > 0x7F)
+							const Kernel::System::Environment::UnicodeDecodeResult decoded =
+								Kernel::System::Environment::Unicode::DecodeUtf8(utf8Name + utf8Offset, nameLength - utf8Offset);
+							if (!decoded.IsValid)
 								return Kernel::IO::BlockIoStatus::Unsupported;
-							entry.Name[index] = static_cast<CHAR16>(character);
+							if (decoded.CodePoint == 0 || decoded.CodePoint == '/')
+								return Kernel::IO::BlockIoStatus::IoError;
+							utf8Offset += decoded.UnitsConsumed;
+							if (decoded.CodePoint <= 0xFFFF)
+							{
+								if (utf16Length >= 255)
+									return Kernel::IO::BlockIoStatus::IoError;
+								entry.Name[utf16Length++] = static_cast<CHAR16>(decoded.CodePoint);
+							}
+							else
+							{
+								if (utf16Length > 253)
+									return Kernel::IO::BlockIoStatus::IoError;
+								const UINT32 supplementary = decoded.CodePoint - 0x10000;
+								entry.Name[utf16Length++] = static_cast<CHAR16>(0xD800 + (supplementary >> 10));
+								entry.Name[utf16Length++] = static_cast<CHAR16>(0xDC00 + (supplementary & 0x3FF));
+							}
 						}
 						Inode child{};
 						status = ReadInode(inodeNumber, &child);
@@ -623,11 +703,11 @@ namespace Kernel::System::IO::FileSystems::Ext
 				for (UINTN index = 0; index < bytesThisBlock; ++index)
 					output[index] = blockBuffer[blockOffset + index];
 			}
+			*bytesRead += bytesThisBlock;
 			offset += bytesThisBlock;
 			output += bytesThisBlock;
 			remaining -= bytesThisBlock;
 		}
-		*bytesRead = bytesToRead;
 		return Kernel::IO::BlockIoStatus::Success;
 	}
 }

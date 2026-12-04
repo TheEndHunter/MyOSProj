@@ -10,40 +10,50 @@ namespace Kernel::FileSystem::ESP
 
 		struct FileReadContext
 		{
-			const FileSystemDriver* Driver = nullptr;
-			void* FileSystemContext = nullptr;
+			MountedFileSystemContext FileSystem{};
 			void* DriverFileContext = nullptr;
-			Kernel::System::MemoryManagement::Allocator* Allocator;
+			Kernel::System::MemoryManagement::Allocator* Allocator = nullptr;
+			BOOLEAN DriverClosed = FALSE;
 			CHAR16 FileName[MaxPathLength]{};
 		};
 
 		FileStatus ReadAt(void* opaque, UINT64 offset, UINTN requested, UINTN* bytesRead, void* buffer)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || context->Driver == nullptr || context->Driver->ReadAt == nullptr ||
+			if (context == nullptr || context->DriverClosed || !context->FileSystem.IsMounted() ||
+				context->FileSystem.Driver->ReadAt == nullptr ||
 				bytesRead == nullptr || (requested != 0 && buffer == nullptr))
 				return FileStatus::InvalidParameters;
 			*bytesRead = 0;
-			return context->Driver->ReadAt(context->FileSystemContext, context->DriverFileContext,
+			return context->FileSystem.Driver->ReadAt(context->FileSystem.Context, context->DriverFileContext,
 				offset, requested, bytesRead, buffer);
 		}
 
 		FileStatus FlushFile(void* opaque)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || context->Driver == nullptr)
+			if (context == nullptr || context->DriverClosed || !context->FileSystem.IsMounted())
 				return FileStatus::InvalidParameters;
-			return context->Driver->FlushFile == nullptr ? FileStatus::Unsupported
-				: context->Driver->FlushFile(context->FileSystemContext, context->DriverFileContext);
+			return context->FileSystem.Driver->FlushFile == nullptr ? FileStatus::Unsupported
+				: context->FileSystem.Driver->FlushFile(context->FileSystem.Context, context->DriverFileContext);
 		}
 
 		FileStatus CloseFileContext(void* opaque)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || context->Allocator == nullptr || context->Driver == nullptr)
+			if (context == nullptr || context->Allocator == nullptr)
 				return FileStatus::InvalidParameters;
-			const FileStatus status = context->Driver->CloseFile == nullptr ? FileStatus::Success
-				: context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
+			if (!context->DriverClosed)
+			{
+				if (!context->FileSystem.IsMounted())
+					return FileStatus::NotOpen;
+				const FileStatus closeStatus = context->FileSystem.Driver->CloseFile == nullptr ? FileStatus::Success
+					: context->FileSystem.Driver->CloseFile(context->FileSystem.Context, context->DriverFileContext);
+				if (closeStatus != FileStatus::Success)
+					return closeStatus;
+				context->DriverClosed = TRUE;
+			}
+			const FileStatus status = VirtualFileSystem::UnmountVolumeContext(&context->FileSystem);
 			if (status != FileStatus::Success)
 				return status;
 			context->Allocator->Free(context);
@@ -53,10 +63,10 @@ namespace Kernel::FileSystem::ESP
 		FileStatus DeleteFileContext(void* opaque)
 		{
 			auto* context = static_cast<FileReadContext*>(opaque);
-			if (context == nullptr || context->Driver == nullptr)
+			if (context == nullptr || context->DriverClosed || !context->FileSystem.IsMounted())
 				return FileStatus::InvalidParameters;
-			return context->Driver->DeleteFile == nullptr ? FileStatus::Unsupported
-				: context->Driver->DeleteFile(context->FileSystemContext, context->FileName);
+			return context->FileSystem.Driver->DeleteFile == nullptr ? FileStatus::Unsupported
+				: context->FileSystem.Driver->DeleteFile(context->FileSystem.Context, context->FileName);
 		}
 
 		const FileOperations ReadOnlyOperations = { ReadAt, nullptr, FlushFile, CloseFileContext, DeleteFileContext };
@@ -236,18 +246,30 @@ namespace Kernel::FileSystem::ESP
 		}
 		for (UINTN index = 0; index <= nameLength; ++index)
 			context->FileName[index] = name[index];
-		context->Driver = _fileSystem.Driver;
-		context->FileSystemContext = _fileSystem.Context;
 		context->Allocator = allocator;
+		LastStatus = VirtualFileSystem::MountVolumeContext(_volume, &context->FileSystem);
+		if (LastStatus != FileStatus::Success)
+		{
+			allocator->Free(context);
+			return Empty_FileHandle;
+		}
 		FileInfo openInfo = *fileInfo;
-		const FileStatus openStatus = context->Driver == nullptr || context->Driver->OpenFile == nullptr
+		const FileStatus openStatus = context->FileSystem.Driver->OpenFile == nullptr
 			? FileStatus::Unsupported
-			: context->Driver->OpenFile(context->FileSystemContext, context->FileName, mode,
+			: context->FileSystem.Driver->OpenFile(context->FileSystem.Context, context->FileName, mode,
 				&openInfo, &context->DriverFileContext);
 		if (openStatus != FileStatus::Success)
 		{
-			if (context->DriverFileContext != nullptr && context->Driver != nullptr && context->Driver->CloseFile != nullptr)
-				context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
+			FileStatus cleanupStatus = FileStatus::Success;
+			if (context->DriverFileContext != nullptr && context->FileSystem.Driver->CloseFile != nullptr)
+				cleanupStatus = context->FileSystem.Driver->CloseFile(context->FileSystem.Context, context->DriverFileContext);
+			if (cleanupStatus == FileStatus::Success)
+				cleanupStatus = VirtualFileSystem::UnmountVolumeContext(&context->FileSystem);
+			if (cleanupStatus != FileStatus::Success)
+			{
+				LastStatus = cleanupStatus;
+				return Empty_FileHandle;
+			}
 			allocator->Free(context);
 			LastStatus = openStatus;
 			return Empty_FileHandle;
@@ -259,8 +281,15 @@ namespace Kernel::FileSystem::ESP
 			attributes | openInfo.Attribute, &handle);
 		if (LastStatus != FileStatus::Success)
 		{
-			if (context->Driver->CloseFile != nullptr)
-				context->Driver->CloseFile(context->FileSystemContext, context->DriverFileContext);
+			FileStatus cleanupStatus = context->FileSystem.Driver->CloseFile == nullptr ? FileStatus::Success
+				: context->FileSystem.Driver->CloseFile(context->FileSystem.Context, context->DriverFileContext);
+			if (cleanupStatus == FileStatus::Success)
+				cleanupStatus = VirtualFileSystem::UnmountVolumeContext(&context->FileSystem);
+			if (cleanupStatus != FileStatus::Success)
+			{
+				LastStatus = cleanupStatus;
+				return Empty_FileHandle;
+			}
 			allocator->Free(context);
 			return Empty_FileHandle;
 		}
@@ -389,10 +418,115 @@ namespace Kernel::FileSystem::ESP
 
 	FileInfo* ESP_FS_Context::EnumerateFiles(OUT UINT64* length)
 	{
-		if (length != nullptr)
-			*length = 0;
-		LastStatus = length == nullptr ? FileStatus::InvalidParameters : FileStatus::Unsupported;
-		return nullptr;
+		if (length == nullptr)
+		{
+			LastStatus = FileStatus::InvalidParameters;
+			return nullptr;
+		}
+		*length = 0;
+		if (!_fileSystem.IsMounted() || _fileSystem.Driver == nullptr)
+		{
+			LastStatus = FileStatus::NotOpen;
+			return nullptr;
+		}
+		if (_fileSystem.Driver->Enumerate == nullptr)
+		{
+			LastStatus = FileStatus::Unsupported;
+			return nullptr;
+		}
+		auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
+		if (allocator == nullptr || !allocator->IsInitalized())
+		{
+			LastStatus = FileStatus::NotOpen;
+			return nullptr;
+		}
+
+		UINTN capacity = 16;
+		VfsDirectoryEntry* entries = nullptr;
+		UINTN count = 0;
+		for (;;)
+		{
+			if (capacity > MAX_UINTN / sizeof(VfsDirectoryEntry))
+			{
+				LastStatus = FileStatus::NotEnoughSpace;
+				return nullptr;
+			}
+			entries = static_cast<VfsDirectoryEntry*>(allocator->AllocateZeroed(capacity * sizeof(VfsDirectoryEntry)));
+			if (entries == nullptr)
+			{
+				LastStatus = FileStatus::NotEnoughMemory;
+				return nullptr;
+			}
+			count = 0;
+			LastStatus = _fileSystem.Driver->Enumerate(_fileSystem.Context, RootPath, entries, capacity, &count);
+			if (LastStatus != FileStatus::NotEnoughSpace)
+				break;
+			allocator->Free(entries);
+			entries = nullptr;
+			if (capacity > MAX_UINTN / 2)
+			{
+				LastStatus = FileStatus::NotEnoughSpace;
+				return nullptr;
+			}
+			capacity *= 2;
+		}
+		if (LastStatus != FileStatus::Success)
+		{
+			allocator->Free(entries);
+			return nullptr;
+		}
+		if (count > capacity || count > MAX_UINTN / sizeof(FileInfo) ||
+			count > MAX_UINTN / (256 * sizeof(CHAR16)))
+		{
+			allocator->Free(entries);
+			LastStatus = FileStatus::IoError;
+			return nullptr;
+		}
+		if (count == 0)
+		{
+			allocator->Free(entries);
+			LastStatus = FileStatus::Success;
+			return nullptr;
+		}
+
+		const UINTN informationBytes = count * sizeof(FileInfo);
+		const UINTN namesBytes = count * 256 * sizeof(CHAR16);
+		if (namesBytes > MAX_UINTN - informationBytes)
+		{
+			allocator->Free(entries);
+			LastStatus = FileStatus::NotEnoughSpace;
+			return nullptr;
+		}
+		auto* result = static_cast<FileInfo*>(allocator->AllocateZeroed(informationBytes + namesBytes));
+		if (result == nullptr)
+		{
+			allocator->Free(entries);
+			LastStatus = FileStatus::NotEnoughMemory;
+			return nullptr;
+		}
+		auto* names = reinterpret_cast<CHAR16*>(reinterpret_cast<UINT8*>(result) + informationBytes);
+		for (UINTN index = 0; index < count; ++index)
+		{
+			UINTN nameLength = 0;
+			while (nameLength < 256 && entries[index].Name[nameLength] != 0)
+				++nameLength;
+			if (nameLength == 256)
+			{
+				allocator->Free(result);
+				allocator->Free(entries);
+				LastStatus = FileStatus::IoError;
+				return nullptr;
+			}
+			result[index] = entries[index].Info;
+			result[index].Size = sizeof(FileInfo);
+			result[index].FileName = names + index * 256;
+			for (UINTN character = 0; character <= nameLength; ++character)
+				names[index * 256 + character] = entries[index].Name[character];
+		}
+		allocator->Free(entries);
+		*length = count;
+		LastStatus = FileStatus::Success;
+		return result;
 	}
 
 	FileInfo ESP_FS_Context::GetFileInfo(const CHAR16* path)

@@ -1,10 +1,48 @@
 #include "ELF64.h"
+#include <LibCommon/BinaryReader.h>
 
 namespace Boot::FileTypes::ELF
 {
+    struct ELFReadContext
+    {
+        Boot::FileSystem::FileHandle* Handle;
+    };
+
+    static bool ReadELFFileAt(void* context, MyOS::Common::UInt64 offset, void* destination, MyOS::Common::Size size)
+    {
+        auto* readContext = static_cast<ELFReadContext*>(context);
+        if (readContext == nullptr || readContext->Handle == nullptr || !readContext->Handle->IsValid() || size > MAX_UINTN)
+            return false;
+
+        UINTN bytesRead = static_cast<UINTN>(size);
+        return readContext->Handle->ReadAt(offset, bytesRead, &bytesRead, destination) == Efi::Status::Success && bytesRead == size;
+    }
+
+    static bool ReadELFAt(Boot::FileSystem::FileHandle* handle, UINT64 offset, void* destination, UINTN size)
+    {
+        if (handle == nullptr || !handle->IsValid())
+            return false;
+        ELFReadContext context{ handle };
+        const MyOS::Common::BinaryReader reader(&context, ReadELFFileAt, handle->Size);
+        return reader.ReadAt(offset, destination, size);
+    }
+
 	ELF64::ELF64(Boot::FileSystem::FileHandle* handle)
 	{
-        handle->Read<ElfHeader64>(&EntryHeader);
+        if (!ReadELFAt(handle, 0, &EntryHeader, sizeof(EntryHeader)))
+        {
+            return;
+        }
+
+        if (EntryHeader.Common.Identity.Class != ELFClass::ELF64 ||
+            EntryHeader.Common.Identity.DataType != ELFDataType::LSB ||
+            EntryHeader.Version != 1 ||
+            EntryHeader.HdrSize != sizeof(ElfHeader64) ||
+            (EntryHeader.ProgramHdrEntries != 0 && EntryHeader.ProgramHdrSize != sizeof(ElfProgramHeader64)) ||
+            (EntryHeader.SectionHdrEntries != 0 && EntryHeader.SectionHdrSize != sizeof(ElfSectionHeader64)))
+        {
+            return;
+        }
 
         // Validate ELF identity and supported features
         if (!ValidateMagic(EntryHeader.Common.Identity) ||
@@ -22,16 +60,29 @@ namespace Boot::FileTypes::ELF
             return;
         }
 
-        handle->SetPosition(EntryHeader.ProgramHdrOffset);
+        if (EntryHeader.ProgramHdrEntries > MAX_UINTN / sizeof(ElfProgramHeader64))
+        {
+            return;
+        }
         ProgHeader = reinterpret_cast<ElfProgramHeader64*>(new ElfProgramHeader64[EntryHeader.ProgramHdrEntries]);
         if (ProgHeader == nullptr)
         {
             Valid = false;
             return;
         }
-        handle->Read<ElfProgramHeader64>(ProgHeader, EntryHeader.ProgramHdrEntries);
+        if (!ReadELFAt(handle, EntryHeader.ProgramHdrOffset, ProgHeader, sizeof(ElfProgramHeader64) * EntryHeader.ProgramHdrEntries))
+        {
+            delete[] ProgHeader;
+            ProgHeader = nullptr;
+            return;
+        }
 
-        handle->SetPosition(EntryHeader.SectionHdrOffset);
+        if (EntryHeader.SectionHdrEntries > MAX_UINTN / sizeof(ElfSectionHeader64))
+        {
+            delete[] ProgHeader;
+            ProgHeader = nullptr;
+            return;
+        }
         SectHeader = reinterpret_cast<ElfSectionHeader64*>(new ElfSectionHeader64[EntryHeader.SectionHdrEntries]);
         if (SectHeader == nullptr)
         {
@@ -40,7 +91,14 @@ namespace Boot::FileTypes::ELF
             Valid = false;
             return;
         }
-        handle->Read<ElfSectionHeader64>(SectHeader,EntryHeader.SectionHdrEntries);
+        if (!ReadELFAt(handle, EntryHeader.SectionHdrOffset, SectHeader, sizeof(ElfSectionHeader64) * EntryHeader.SectionHdrEntries))
+        {
+            delete[] ProgHeader;
+            delete[] SectHeader;
+            ProgHeader = nullptr;
+            SectHeader = nullptr;
+            return;
+        }
 
         Valid = true;
 	}

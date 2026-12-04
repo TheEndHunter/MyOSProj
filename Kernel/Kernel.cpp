@@ -8,6 +8,9 @@
 #include <Graphics/RenderContext.h>
 #include <System/KernelConsole.h>
 #include <System/MemoryManagement/Allocator.h>
+#include <System/Memory/VirtualMemoryManager.h>
+#include <System/Processes/ProcessManager.h>
+#include <System/Architecture/CpuArchitecture.h>
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
@@ -18,6 +21,9 @@ namespace
 {
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
 	Kernel::IO::Pci::PciDeviceIdentity g_pciDevices[128]{};
+	constexpr UINTN MaximumPartitionAdapters = 32;
+	Kernel::IO::Partitions::PartitionBlockDevice g_partitionAdapters[MaximumPartitionAdapters]{};
+	UINTN g_partitionAdapterCount = 0;
 	UINT8 g_sectorZero[4096]{};
 	UINTN g_nextMountIndex = 0;
 	void WriteDecimal(Kernel::System::Console& console, UINTN value);
@@ -83,6 +89,19 @@ namespace
 		while (length != 0)
 			console.Write(&digits[--length], 1);
 	}
+
+	void WriteDecimal64(Kernel::System::Console& console, UINT64 value)
+	{
+		CHAR8 digits[20]{};
+		UINTN length = 0;
+		do
+		{
+			digits[length++] = static_cast<CHAR8>('0' + value % 10);
+			value /= 10;
+		} while (value != 0);
+		while (length != 0)
+			console.Write(&digits[--length], 1);
+	}
 }
 
 namespace kernel
@@ -122,6 +141,43 @@ namespace kernel
 
 		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
 		console.Write(startupMessage, sizeof(startupMessage) - 1);
+
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+		const Kernel::Memory::VirtualMemoryStatus virtualMemoryStatus =
+			Kernel::Memory::VirtualMemoryManager::Initialize(bootInformation);
+		if (virtualMemoryStatus != Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			constexpr CHAR8 virtualMemoryFailure[] = u8"\r\nVirtual memory initialization failed.\r\n";
+			console.Write(virtualMemoryFailure, sizeof(virtualMemoryFailure) - 1);
+#if defined(KERNEL_ARCH_X64)
+			return;
+#else
+			constexpr CHAR8 retainedFirmwareMappings[] = u8"ARM64 boot will retain the firmware page tables.\r\n";
+			console.Write(retainedFirmwareMappings, sizeof(retainedFirmwareMappings) - 1);
+#endif
+		}
+#if defined(KERNEL_ARCH_X64)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nx64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
+			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
+		}
+#else
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nARM64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
+			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
+		}
+#endif
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			Kernel::System::Processes::ProcessManager::Initialize() !=
+			Kernel::System::Processes::ProcessStatus::Success)
+		{
+			constexpr CHAR8 processManagerFailure[] = u8"\r\nProcess manager initialization failed.\r\n";
+			console.Write(processManagerFailure, sizeof(processManagerFailure) - 1);
+			return;
+		}
+#endif
 
 		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
 		console.Write(utf8Message, sizeof(utf8Message) - 1);
@@ -272,8 +328,43 @@ namespace kernel
 				for (UINTN p = 0; p < partitionCount; ++p)
 				{
 					const auto& partition = partitions[p];
+					if (g_partitionAdapterCount >= MaximumPartitionAdapters)
+					{
+						constexpr CHAR8 adapterCapacity[] = u8"\r\nPartition adapter capacity reached; remaining partitions skipped.\r\n";
+						console.Write(adapterCapacity, sizeof(adapterCapacity) - 1);
+						break;
+					}
+					auto& partitionAdapter = g_partitionAdapters[g_partitionAdapterCount];
+					const auto adapterStatus = Kernel::IO::Partitions::PartitionBlockDevice::Create(
+						*device, partition, &partitionAdapter);
+					if (adapterStatus != Kernel::IO::BlockIoStatus::Success)
+					{
+						constexpr CHAR8 adapterFailure[] = u8"\r\nPartition block-device creation failed (status ";
+						constexpr CHAR8 suffix[] = u8")";
+						console.Write(adapterFailure, sizeof(adapterFailure) - 1);
+						WriteDecimal(console, static_cast<UINTN>(adapterStatus));
+						console.Write(suffix, sizeof(suffix) - 1);
+						constexpr CHAR8 partitionDetails[] = u8" device=";
+						constexpr CHAR8 schemeLabel[] = u8", scheme=";
+						constexpr CHAR8 startLabel[] = u8", start=";
+						constexpr CHAR8 countLabel[] = u8", sectors=";
+						constexpr CHAR8 deviceCountLabel[] = u8", device-blocks=";
+						console.Write(partitionDetails, sizeof(partitionDetails) - 1);
+						WriteDecimal(console, deviceIndex);
+						console.Write(schemeLabel, sizeof(schemeLabel) - 1);
+						WriteDecimal(console, static_cast<UINTN>(partition.Scheme));
+						console.Write(startLabel, sizeof(startLabel) - 1);
+						WriteDecimal64(console, partition.StartingLba);
+						console.Write(countLabel, sizeof(countLabel) - 1);
+						WriteDecimal64(console, partition.SectorCount);
+						console.Write(deviceCountLabel, sizeof(deviceCountLabel) - 1);
+						WriteDecimal64(console, device->BlockCount);
+						console.Write("\r\n", 2);
+						continue;
+					}
+					++g_partitionAdapterCount;
 					MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
-						const_cast<Kernel::IO::BlockDevice*>(device), partition.StartingLba, partition.SectorCount));
+						&partitionAdapter.Device, 0, partitionAdapter.BlockCount));
 				}
 			}
 		}
@@ -291,5 +382,6 @@ namespace kernel
 			}
 		}
 		CRT_Terminate();
+		Kernel::System::Architecture::CpuArchitecture::Halt();
 	}
 }

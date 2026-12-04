@@ -4,8 +4,6 @@
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 
-extern "C" void CDECL MemoryFence();
-
 namespace
 {
 	using Kernel::IO::BlockDevice;
@@ -110,6 +108,9 @@ namespace
 		CommandHeader* CommandList = nullptr;
 		VOID_PTR ReceivedFis = nullptr;
 		CommandTable* Table = nullptr;
+		Kernel::Memory::DmaBuffer CommandListAllocation;
+		Kernel::Memory::DmaBuffer ReceivedFisAllocation;
+		Kernel::Memory::DmaBuffer TableAllocation;
 		UINT64 BlockCount = 0;
 		UINT32 BlockSize = 512;
 		BOOLEAN Present = FALSE;
@@ -121,12 +122,28 @@ namespace
 	{
 		volatile UINT32* Registers = nullptr;
 		VOID_PTR TransferBuffer = nullptr;
+		Kernel::Memory::DmaBuffer TransferBufferAllocation;
 		UINTN TransferPages = 0;
 		BOOLEAN Supports64BitDma = FALSE;
 		BOOLEAN MsiEnabled = FALSE;
 		UINT32 PortsImplemented = 0;
 		Port Ports[32]{};
 	};
+
+	constexpr UINT64 Dma32AddressLimitExclusive = 0x100000000ULL;
+
+	BOOLEAN AllocateDmaBuffer(const Controller& controller, UINTN pageCount,
+		Kernel::Memory::DmaBuffer& allocation, VOID_PTR* address)
+	{
+		if (address == nullptr)
+			return FALSE;
+		const UINT64 addressLimit = controller.Supports64BitDma ? 0 : Dma32AddressLimitExclusive;
+		if (Kernel::Memory::DmaBuffer::Allocate(allocation, pageCount, addressLimit) !=
+			Kernel::Memory::Status::Success)
+			return FALSE;
+		*address = allocation.GetVirtualAddress();
+		return *address != nullptr;
+	}
 
 	Controller Controllers[MaximumControllers]{};
 	UINTN ControllerCount = 0;
@@ -144,11 +161,6 @@ namespace
 	void WriteRegister(volatile UINT32* base, UINT32 offset, UINT32 value)
 	{
 		base[offset / sizeof(UINT32)] = value;
-	}
-
-	BOOLEAN IsDmaAddressSupported(const Controller& controller, const VOID_PTR address)
-	{
-		return controller.Supports64BitDma || reinterpret_cast<UINTN>(address) <= 0xFFFFFFFFU;
 	}
 
 	BOOLEAN WaitForMask(volatile UINT32* base, UINT32 offset, UINT32 mask, BOOLEAN set)
@@ -247,8 +259,9 @@ namespace
 		port.Table[0] = {};
 		port.CommandList[0].Flags = static_cast<UINT16>(5 | (write ? 1U << 6 : 0));
 		port.CommandList[0].PrdtLength = byteCount == 0 ? 0 : 1;
-		port.CommandList[0].CommandTableBase = static_cast<UINT32>(reinterpret_cast<UINTN>(port.Table));
-		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(static_cast<UINT64>(reinterpret_cast<UINTN>(port.Table)) >> 32);
+		const UINT64 tablePhysicalAddress = port.TableAllocation.GetPhysicalAddress();
+		port.CommandList[0].CommandTableBase = static_cast<UINT32>(tablePhysicalAddress);
+		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(tablePhysicalAddress >> 32);
 
 		auto* fis = reinterpret_cast<RegisterFis*>(port.Table->CommandFis);
 		fis->Type = FisRegisterHostToDevice;
@@ -272,8 +285,7 @@ namespace
 				auto* destination = static_cast<UINT8*>(port.Owner->TransferBuffer);
 				for (UINTN index = 0; index < byteCount; ++index) destination[index] = source[index];
 			}
-			const UINTN dmaAddress = reinterpret_cast<UINTN>(port.Owner->TransferBuffer);
-			if (!IsDmaAddressSupported(*port.Owner, port.Owner->TransferBuffer)) return FALSE;
+			const UINTN dmaAddress = static_cast<UINTN>(port.Owner->TransferBufferAllocation.GetPhysicalAddress());
 			port.Table->Prdt[0] = {
 				static_cast<UINT32>(dmaAddress),
 				static_cast<UINT32>(static_cast<UINT64>(dmaAddress) >> 32),
@@ -282,11 +294,36 @@ namespace
 			};
 		}
 
+		using Kernel::Memory::DmaDirection;
+		if (port.CommandListAllocation.PrepareForDevice(DmaDirection::Bidirectional) != Kernel::Memory::Status::Success)
+			return FALSE;
+		if (port.ReceivedFisAllocation.PrepareForDevice(DmaDirection::FromDevice) != Kernel::Memory::Status::Success)
+		{
+			port.CommandListAllocation.CompleteDeviceAccess();
+			return FALSE;
+		}
+		if (port.TableAllocation.PrepareForDevice(DmaDirection::ToDevice) != Kernel::Memory::Status::Success)
+		{
+			port.ReceivedFisAllocation.CompleteDeviceAccess();
+			port.CommandListAllocation.CompleteDeviceAccess();
+			return FALSE;
+		}
+		if (byteCount != 0 && port.Owner->TransferBufferAllocation.PrepareForDevice(
+			write ? DmaDirection::ToDevice : DmaDirection::FromDevice) != Kernel::Memory::Status::Success)
+		{
+			port.TableAllocation.CompleteDeviceAccess();
+			port.ReceivedFisAllocation.CompleteDeviceAccess();
+			port.CommandListAllocation.CompleteDeviceAccess();
+			return FALSE;
+		}
+
 		WriteRegister(port.Registers, PortInterruptStatus, 0xFFFFFFFFU);
 		const UINT32 pendingGlobalInterrupts = ReadRegister(port.Owner->Registers, HbaGlobalInterruptStatus);
 		if (pendingGlobalInterrupts != 0)
 			WriteRegister(port.Owner->Registers, HbaGlobalInterruptStatus, pendingGlobalInterrupts);
-		MemoryFence();
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return FALSE;
 		WriteRegister(port.Registers, PortCommandIssue, 1);
 		BOOLEAN completed = FALSE;
 		for (UINT64 attempt = 0; attempt < WaitLimit; ++attempt)
@@ -300,7 +337,21 @@ namespace
 			if (attempt + 1 == WaitLimit) return FALSE;
 		}
 		if (!completed) return FALSE;
-		MemoryFence();
+
+		BOOLEAN synchronizationSucceeded = TRUE;
+		if (byteCount != 0 && port.Owner->TransferBufferAllocation.CompleteDeviceAccess() != Kernel::Memory::Status::Success)
+			synchronizationSucceeded = FALSE;
+		if (port.TableAllocation.CompleteDeviceAccess() != Kernel::Memory::Status::Success)
+			synchronizationSucceeded = FALSE;
+		if (port.ReceivedFisAllocation.CompleteDeviceAccess() != Kernel::Memory::Status::Success)
+			synchronizationSucceeded = FALSE;
+		if (port.CommandListAllocation.CompleteDeviceAccess() != Kernel::Memory::Status::Success)
+			synchronizationSucceeded = FALSE;
+		if (!synchronizationSucceeded)
+			return FALSE;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return FALSE;
 
 		const UINT32 interruptStatus = ReadRegister(port.Registers, PortInterruptStatus);
 		if (((interruptStatus | port.LastInterruptStatus) & PortInterruptTaskFileError) != 0 ||
@@ -382,23 +433,33 @@ namespace
 			return FALSE;
 		if (!StopPort(port)) return FALSE;
 
-		port.CommandList = static_cast<CommandHeader*>(Kernel::Memory::PageAllocator::AllocatePagesZeroed(1));
-		port.ReceivedFis = Kernel::Memory::PageAllocator::AllocatePagesZeroed(1);
-		port.Table = static_cast<CommandTable*>(Kernel::Memory::PageAllocator::AllocatePagesZeroed(1));
+		VOID_PTR commandListBufferAddress = nullptr;
+		VOID_PTR receivedFisBufferAddress = nullptr;
+		VOID_PTR tableBufferAddress = nullptr;
+		if (!AllocateDmaBuffer(controller, 1, port.CommandListAllocation, &commandListBufferAddress) ||
+			!AllocateDmaBuffer(controller, 1, port.ReceivedFisAllocation, &receivedFisBufferAddress) ||
+			!AllocateDmaBuffer(controller, 1, port.TableAllocation, &tableBufferAddress))
+		{
+			if (port.TableAllocation.IsValid()) port.TableAllocation.Release();
+			if (port.ReceivedFisAllocation.IsValid()) port.ReceivedFisAllocation.Release();
+			if (port.CommandListAllocation.IsValid()) port.CommandListAllocation.Release();
+			return FALSE;
+		}
+		port.CommandList = static_cast<CommandHeader*>(commandListBufferAddress);
+		port.ReceivedFis = receivedFisBufferAddress;
+		port.Table = static_cast<CommandTable*>(tableBufferAddress);
 		if (port.CommandList == nullptr || port.ReceivedFis == nullptr || port.Table == nullptr)
 			return FALSE;
-		if (!controller.Supports64BitDma &&
-			(!IsDmaAddressSupported(controller, port.CommandList) || !IsDmaAddressSupported(controller, port.ReceivedFis) || !IsDmaAddressSupported(controller, port.Table)))
-			return FALSE;
 
-		const UINTN commandListAddress = reinterpret_cast<UINTN>(port.CommandList);
-		const UINTN fisAddress = reinterpret_cast<UINTN>(port.ReceivedFis);
+		const UINTN commandListAddress = static_cast<UINTN>(port.CommandListAllocation.GetPhysicalAddress());
+		const UINTN fisAddress = static_cast<UINTN>(port.ReceivedFisAllocation.GetPhysicalAddress());
 		WriteRegister(port.Registers, 0x00, static_cast<UINT32>(commandListAddress));
 		WriteRegister(port.Registers, 0x04, static_cast<UINT32>(static_cast<UINT64>(commandListAddress) >> 32));
 		WriteRegister(port.Registers, 0x08, static_cast<UINT32>(fisAddress));
 		WriteRegister(port.Registers, 0x0C, static_cast<UINT32>(static_cast<UINT64>(fisAddress) >> 32));
-		port.CommandList[0].CommandTableBase = static_cast<UINT32>(reinterpret_cast<UINTN>(port.Table));
-		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(static_cast<UINT64>(reinterpret_cast<UINTN>(port.Table)) >> 32);
+		const UINT64 tableAddress = port.TableAllocation.GetPhysicalAddress();
+		port.CommandList[0].CommandTableBase = static_cast<UINT32>(tableAddress);
+		port.CommandList[0].CommandTableBaseUpper = static_cast<UINT32>(tableAddress >> 32);
 		StartPort(port);
 
 		UINT16* identify = static_cast<UINT16*>(controller.TransferBuffer);
@@ -459,8 +520,9 @@ namespace
 		WriteRegister(controller.Registers, HbaGlobalHostControl, control | HbaControlAhciEnable);
 
 		controller.TransferPages = MaximumDmaPages;
-		controller.TransferBuffer = Kernel::Memory::PageAllocator::AllocatePagesZeroed(controller.TransferPages);
-		if (controller.TransferBuffer == nullptr || !IsDmaAddressSupported(controller, controller.TransferBuffer)) return FALSE;
+		if (!AllocateDmaBuffer(controller, controller.TransferPages,
+			controller.TransferBufferAllocation, &controller.TransferBuffer))
+			return FALSE;
 
 		const UINTN devicesBefore = DeviceCount;
 		for (UINTN portIndex = 0; portIndex < 32; ++portIndex)

@@ -157,4 +157,18 @@ MemoryFence PROC
     ret
 MemoryFence ENDP
 
+PUBLIC CpuWaitForInterrupt
+CpuWaitForInterrupt PROC
+    hlt
+    ret
+CpuWaitForInterrupt ENDP
+
+PUBLIC CpuHaltForever
+CpuHaltForever PROC
+    cli
+cpu_halt_loop:
+    hlt
+    jmp cpu_halt_loop
+CpuHaltForever ENDP
+
 END

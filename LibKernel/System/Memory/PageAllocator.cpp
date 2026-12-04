@@ -1,5 +1,13 @@
 #include <System/Memory/PageAllocator.h>
 #include <System/Synchronization/SpinLock.h>
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#include <intrin.h>
+#endif
+
+#if defined(KERNEL_ARCH_ARM64)
+extern "C" VOID VmmArm64CleanInvalidateDataCacheRange(UINT64 address, UINT64 byteCount);
+extern "C" VOID VmmArm64DataMemoryBarrier();
+#endif
 
 namespace
 {
@@ -74,10 +82,223 @@ namespace
 		return TRUE;
 	}
 
+	VOID_PTR AllocatePagesFromFreeList(UINTN pageCount, UINT64 addressLimitExclusive, BOOLEAN enforceAddressLimit)
+	{
+		const UINTN allocationSize = pageCount * PageSize;
+		FreePageBlock* previous = nullptr;
+		FreePageBlock* block = FreeBlocks;
+		while (block != nullptr)
+		{
+			const UINTN start = reinterpret_cast<UINTN>(block);
+			const UINT64 startAddress = static_cast<UINT64>(start);
+			if (block->PageCount >= pageCount && (!enforceAddressLimit ||
+				(startAddress < addressLimitExclusive && allocationSize <= addressLimitExclusive - startAddress)))
+			{
+				const UINTN remainingPages = block->PageCount - pageCount;
+				if (remainingPages == 0)
+				{
+					if (previous == nullptr)
+						FreeBlocks = block->Next;
+					else
+						previous->Next = block->Next;
+				}
+				else
+				{
+					auto* remainder = reinterpret_cast<FreePageBlock*>(start + allocationSize);
+					remainder->PageCount = remainingPages;
+					remainder->Next = block->Next;
+					if (previous == nullptr)
+						FreeBlocks = remainder;
+					else
+						previous->Next = remainder;
+				}
+				return reinterpret_cast<VOID_PTR>(start);
+			}
+			previous = block;
+			block = block->Next;
+		}
+		return nullptr;
+	}
+
 }
 
 namespace Kernel::Memory
 {
+	CacheMaintenanceStatus CacheMaintenance::CleanInvalidateDataCache(VOID_PTR address, UINTN byteCount)
+	{
+		if (byteCount == 0)
+			return CacheMaintenanceStatus::Success;
+		if (address == nullptr || byteCount > static_cast<UINTN>(-1) - reinterpret_cast<UINTN>(address))
+			return CacheMaintenanceStatus::InvalidParameters;
+
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+		int cpuInformation[4]{};
+		__cpuid(cpuInformation, 1);
+		if ((cpuInformation[3] & (1 << 19)) == 0)
+			return CacheMaintenanceStatus::UnsupportedArchitecture;
+
+		const UINTN cacheLineSize = static_cast<UINTN>((cpuInformation[1] >> 8) & 0xFF) * 8;
+		if (cacheLineSize == 0 || (cacheLineSize & (cacheLineSize - 1)) != 0)
+			return CacheMaintenanceStatus::UnsupportedArchitecture;
+		const UINTN lineMask = cacheLineSize - 1;
+		const UINTN firstLine = reinterpret_cast<UINTN>(address) & ~lineMask;
+		const UINTN rangeEnd = reinterpret_cast<UINTN>(address) + byteCount;
+		for (UINTN line = firstLine; line < rangeEnd;)
+		{
+			_mm_clflush(reinterpret_cast<const VOID_PTR>(line));
+			if (rangeEnd - line <= cacheLineSize)
+				break;
+			line += cacheLineSize;
+		}
+		_mm_mfence();
+		return CacheMaintenanceStatus::Success;
+#elif defined(KERNEL_ARCH_ARM64)
+		VmmArm64CleanInvalidateDataCacheRange(
+			static_cast<UINT64>(reinterpret_cast<UINTN>(address)), static_cast<UINT64>(byteCount));
+		return CacheMaintenanceStatus::Success;
+#else
+		return CacheMaintenanceStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	CacheMaintenanceStatus CacheMaintenance::DataMemoryBarrier()
+	{
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+		_mm_mfence();
+		return CacheMaintenanceStatus::Success;
+#elif defined(KERNEL_ARCH_ARM64)
+		VmmArm64DataMemoryBarrier();
+		return CacheMaintenanceStatus::Success;
+#else
+		return CacheMaintenanceStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	UserPage::UserPage(UserPage&& other) noexcept : Address(other.Address)
+	{
+		other.Address = nullptr;
+	}
+
+	BOOLEAN UserPage::IsValid() const
+	{
+		return Address != nullptr;
+	}
+
+	VOID_PTR UserPage::GetAddress() const
+	{
+		return Address;
+	}
+
+	UINT64 UserPage::GetPhysicalAddress() const
+	{
+		return static_cast<UINT64>(reinterpret_cast<UINTN>(Address));
+	}
+
+	Status UserPage::Release()
+	{
+		if (Address == nullptr)
+			return Status::InvalidParameters;
+
+		const Status status = PageAllocator::FreePages(Address, 1);
+		if (status == Status::Success)
+			Address = nullptr;
+		return status;
+	}
+
+	Status DmaBuffer::Allocate(DmaBuffer& buffer, UINTN pageCount, UINT64 addressLimitExclusive)
+	{
+		if (buffer.Address != nullptr || buffer.PageCount != 0 || pageCount == 0 ||
+			pageCount > static_cast<UINTN>(-1) / PageSize)
+			return Status::InvalidParameters;
+
+		VOID_PTR allocation = addressLimitExclusive == 0
+			? PageAllocator::AllocatePagesZeroed(pageCount)
+			: PageAllocator::AllocatePagesZeroedBelow(pageCount, addressLimitExclusive);
+		if (allocation == nullptr)
+			return PageAllocator::GetLastStatus();
+
+		buffer.Address = allocation;
+		buffer.PageCount = pageCount;
+		return Status::Success;
+	}
+
+	VOID_PTR DmaBuffer::GetVirtualAddress() const
+	{
+		return Address;
+	}
+
+	UINT64 DmaBuffer::GetPhysicalAddress() const
+	{
+		return static_cast<UINT64>(reinterpret_cast<UINTN>(Address));
+	}
+
+	UINTN DmaBuffer::GetSize() const
+	{
+		return PageCount * PageSize;
+	}
+
+	BOOLEAN DmaBuffer::IsValid() const
+	{
+		return Address != nullptr && PageCount != 0;
+	}
+
+	Status DmaBuffer::PrepareForDevice(DmaDirection direction)
+	{
+		if (!IsValid() || IsPrepared || (direction != DmaDirection::ToDevice &&
+			direction != DmaDirection::FromDevice && direction != DmaDirection::Bidirectional))
+			return Status::InvalidParameters;
+		if (CacheMaintenance::CleanInvalidateDataCache(Address, GetSize()) != CacheMaintenanceStatus::Success)
+			return Status::CacheMaintenanceFailure;
+		if (CacheMaintenance::DataMemoryBarrier() != CacheMaintenanceStatus::Success)
+			return Status::CacheMaintenanceFailure;
+		ActiveDirection = direction;
+		IsPrepared = TRUE;
+		return Status::Success;
+	}
+
+	Status DmaBuffer::CompleteDeviceAccess()
+	{
+		if (!IsValid() || !IsPrepared)
+			return Status::InvalidParameters;
+		if ((ActiveDirection == DmaDirection::FromDevice || ActiveDirection == DmaDirection::Bidirectional) &&
+			CacheMaintenance::CleanInvalidateDataCache(Address, GetSize()) != CacheMaintenanceStatus::Success)
+			return Status::CacheMaintenanceFailure;
+		if (CacheMaintenance::DataMemoryBarrier() != CacheMaintenanceStatus::Success)
+			return Status::CacheMaintenanceFailure;
+		IsPrepared = FALSE;
+		return Status::Success;
+	}
+
+	Status DmaBuffer::Release()
+	{
+		if (!IsValid() || IsPrepared)
+			return Status::InvalidParameters;
+		const Status status = PageAllocator::FreePages(Address, PageCount);
+		if (status == Status::Success)
+		{
+			Address = nullptr;
+			PageCount = 0;
+		}
+		return status;
+	}
+
+	Status PageAllocator::AllocateUserPage(UserPage& page)
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		if (!IsInitialized)
+			return LastStatus = Status::NotInitialized;
+		if (page.Address != nullptr)
+			return LastStatus = Status::InvalidParameters;
+
+		VOID_PTR allocation = AllocatePagesFromFreeList(1, 0, FALSE);
+		if (allocation == nullptr)
+			return LastStatus = Status::OutOfMemory;
+		for (UINTN index = 0; index < PageSize; ++index)
+			static_cast<UINT8*>(allocation)[index] = 0;
+		page.Address = allocation;
+		return LastStatus = Status::Success;
+	}
+
 	Status PageAllocator::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		if (IsInitialized)
@@ -193,41 +414,21 @@ namespace Kernel::Memory
 			return LastStatus = Status::NotInitialized, nullptr;
 		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize)
 			return LastStatus = Status::InvalidParameters, nullptr;
+		VOID_PTR allocation = AllocatePagesFromFreeList(pageCount, 0, FALSE);
+		LastStatus = allocation == nullptr ? Status::OutOfMemory : Status::Success;
+		return allocation;
+	}
 
-		FreePageBlock* previous = nullptr;
-		FreePageBlock* block = FreeBlocks;
-		while (block != nullptr)
-		{
-			if (block->PageCount >= pageCount)
-			{
-				const UINTN start = reinterpret_cast<UINTN>(block);
-				const UINTN remainingPages = block->PageCount - pageCount;
-				if (remainingPages == 0)
-				{
-					if (previous == nullptr)
-						FreeBlocks = block->Next;
-					else
-						previous->Next = block->Next;
-				}
-				else
-				{
-					auto* remainder = reinterpret_cast<FreePageBlock*>(start + pageCount * PageSize);
-					remainder->PageCount = remainingPages;
-					remainder->Next = block->Next;
-					if (previous == nullptr)
-						FreeBlocks = remainder;
-					else
-						previous->Next = remainder;
-				}
-				LastStatus = Status::Success;
-				return reinterpret_cast<VOID_PTR>(start);
-			}
-			previous = block;
-			block = block->Next;
-		}
-
-		LastStatus = Status::OutOfMemory;
-		return nullptr;
+	VOID_PTR PageAllocator::AllocatePagesBelow(UINTN pageCount, UINT64 addressLimitExclusive)
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		if (!IsInitialized)
+			return LastStatus = Status::NotInitialized, nullptr;
+		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize || addressLimitExclusive == 0)
+			return LastStatus = Status::InvalidParameters, nullptr;
+		VOID_PTR allocation = AllocatePagesFromFreeList(pageCount, addressLimitExclusive, TRUE);
+		LastStatus = allocation == nullptr ? Status::OutOfMemory : Status::Success;
+		return allocation;
 	}
 
 	VOID_PTR PageAllocator::AllocatePagesZeroed(UINTN pageCount)
@@ -238,6 +439,23 @@ namespace Kernel::Memory
 			return LastStatus = Status::InvalidParameters, nullptr;
 		}
 		VOID_PTR allocation = AllocatePages(pageCount);
+		if (allocation != nullptr)
+		{
+			auto* bytes = static_cast<UINT8*>(allocation);
+			for (UINTN index = 0; index < pageCount * PageSize; ++index)
+				bytes[index] = 0;
+		}
+		return allocation;
+	}
+
+	VOID_PTR PageAllocator::AllocatePagesZeroedBelow(UINTN pageCount, UINT64 addressLimitExclusive)
+	{
+		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize || addressLimitExclusive == 0)
+		{
+			Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+			return LastStatus = Status::InvalidParameters, nullptr;
+		}
+		VOID_PTR allocation = AllocatePagesBelow(pageCount, addressLimitExclusive);
 		if (allocation != nullptr)
 		{
 			auto* bytes = static_cast<UINT8*>(allocation);

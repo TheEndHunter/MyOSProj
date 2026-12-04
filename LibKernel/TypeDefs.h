@@ -26,13 +26,6 @@ using UINT64 = unsigned long long;
 using INT8 = signed char;
 using INT16 = short;
 using INT32 = int;
-#if defined(BITS_64)
-using UINTN = UINT64;
-using INTN = INT64;
-#else
-using UINTN = UINT32;
-using INTN = INT32;
-#endif
 using BOOLEAN = bool;
 
 using VOID = void;
@@ -48,6 +41,13 @@ using WCHAR = char16_t;
 using UINT8 = unsigned char;
 using UINT16 = unsigned short;
 using UINT32 = unsigned int;
+#if defined(BITS_64)
+using UINTN = UINT64;
+using INTN = INT64;
+#else
+using UINTN = UINT32;
+using INTN = INT32;
+#endif
 
 #if defined(_MSC_VER)
 #if !defined(STRUCT_INT128)
@@ -107,9 +107,6 @@ struct uint128
 #define OUT
 #define INOUT
 #define OPTIONAL
-#define DllImport
-#define DllExport
-#define API_DLL
 
 #define MAX_UINT8 0xff
 #define MAX_UINT16 0xffff

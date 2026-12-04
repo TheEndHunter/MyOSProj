@@ -253,5 +253,5 @@ extern "C"
 // Link-time guard and sentinel ensure this TU is included exactly once.
 extern "C" {
     unsigned int __CRT_ANCHORS_DEFINED = 1;
-    void CRT_STUBS_SENTINEL(void) { }
+    void CDECL CRT_STUBS_SENTINEL(void) { }
 }

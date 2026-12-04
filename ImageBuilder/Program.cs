@@ -20,7 +20,7 @@
                     { "arm64", "BOOTAA64.efi" }
                 }.ToFrozenDictionary();
 
-        static int Main(string[] Args)
+        static int Main()
         {
             Console.Title = "Virtual Disc Builder Tool";
             DiscUtils.Complete.SetupHelper.SetupComplete();

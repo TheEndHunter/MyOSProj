@@ -133,11 +133,12 @@
     <LinkIncremental>false</LinkIncremental>
     <TargetExt>.bin</TargetExt>
   </PropertyGroup>
+  <!-- CRT_Initialize explicitly processes PE .CRT arrays; LNK4210 assumes the hosted startup path. -->
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -153,6 +154,7 @@
       <SupportJustMyCode>false</SupportJustMyCode>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
@@ -178,7 +180,7 @@
       </FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -192,6 +194,7 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
@@ -215,7 +218,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -231,6 +234,7 @@
       <SupportJustMyCode>false</SupportJustMyCode>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
@@ -256,7 +260,7 @@
       </FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);NDEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -270,6 +274,7 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
@@ -291,7 +296,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -305,13 +310,14 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <AdditionalDependencies />
-      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <AllowIsolation>
@@ -324,7 +330,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Configuration);$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Configuration);$(Platform);$(Configuration);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -339,13 +345,14 @@
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
+      <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
       <EntryPointSymbol>KrnlMain</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <AdditionalDependencies />
-      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <AllowIsolation>
@@ -386,31 +393,31 @@
       <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
     </Link>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
       <WarningLevel Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">Level3</WarningLevel>
       <SDLCheck Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">true</SDLCheck>
       <FavorSizeOrSpeed Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">Speed</FavorSizeOrSpeed>
       <ConformanceMode Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">true</ConformanceMode>
     </ClCompile>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
       <WarningLevel Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">Level3</WarningLevel>
       <SDLCheck Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">true</SDLCheck>
       <ConformanceMode Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">true</ConformanceMode>
     </ClCompile>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
       <FavorSizeOrSpeed Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Speed</FavorSizeOrSpeed>
     </ClCompile>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
       <FavorSizeOrSpeed Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Speed</FavorSizeOrSpeed>
     </ClCompile>
     <ClCompile>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
 </Project>

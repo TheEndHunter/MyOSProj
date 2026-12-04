@@ -1,4 +1,5 @@
 #include "PE32.h"
+#include <LibCommon/BinaryReader.h>
 
 namespace Kernel::FileTypes::PE
 {
@@ -28,20 +29,31 @@ namespace Kernel::FileTypes::PE
 		return ((value + alignment - 1) / alignment) * alignment;
 	}
 
+	struct PEReadContext
+	{
+		FileSystem::FileHandle* Handle;
+	};
+
+	static bool ReadFileAt(void* context, MyOS::Common::UInt64 offset, void* buffer, MyOS::Common::Size size)
+	{
+		auto* readContext = static_cast<PEReadContext*>(context);
+		if (readContext == nullptr || readContext->Handle == nullptr || size > MAX_UINTN)
+			return false;
+
+		FileSystem::FileHandle* handle = readContext->Handle;
+		if (handle->SetPosition(offset) != FileSystem::FileStatus::Success)
+			return false;
+		UINTN bytesRead = static_cast<UINTN>(size);
+		return handle->Read(&bytesRead, buffer) == FileSystem::FileStatus::Success && bytesRead == size;
+	}
+
 	static BOOLEAN ReadAt(FileSystem::FileHandle* handle, UINT64 offset, UINTN size, void* buffer)
 	{
-		if (handle == nullptr || !handle->IsValid() || buffer == nullptr || offset > handle->Size || size > handle->Size - offset)
-		{
+		if (handle == nullptr || !handle->IsValid())
 			return FALSE;
-		}
-
-		if (handle->SetPosition(offset) != Kernel::FileSystem::FileStatus::Success)
-		{
-			return FALSE;
-		}
-
-		UINTN bytesRead = size;
-		return handle->Read(&bytesRead, buffer) == FileSystem::FileStatus::Success && bytesRead == size;
+		PEReadContext context{ handle };
+		const MyOS::Common::BinaryReader reader(&context, ReadFileAt, handle->Size);
+		return reader.ReadAt(offset, buffer, size);
 	}
 
 	static BOOLEAN ApplyBaseRelocations(UINT8* image, UINTN imageSize, const PE32DataDirectory& directory, UINT64 delta, BOOLEAN isPE32Plus)

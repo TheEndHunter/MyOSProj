@@ -43,9 +43,9 @@
 
             var section = root.GetRequiredSection("ImageBuilderConfigs");
 
-            ImageBaseName = section["ImageBaseName"] ?? throw new ArgumentNullException(nameof(ImageBaseName));
-            BaseOutputDir = section["BaseOutputDir"] ?? throw new ArgumentNullException(nameof(BaseOutputDir));
-            BaseImageSourceDir = section["BaseImageSourceDir"] ?? throw new ArgumentNullException(nameof(BaseImageSourceDir));
+            ImageBaseName = section["ImageBaseName"] ?? throw new InvalidOperationException("Missing required setting 'ImageBaseName'.");
+            BaseOutputDir = section["BaseOutputDir"] ?? throw new InvalidOperationException("Missing required setting 'BaseOutputDir'.");
+            BaseImageSourceDir = section["BaseImageSourceDir"] ?? throw new InvalidOperationException("Missing required setting 'BaseImageSourceDir'.");
             BaseOutputDir = Path.GetFullPath(BaseOutputDir);
             BaseImageSourceDir = Path.GetFullPath(BaseImageSourceDir);
 

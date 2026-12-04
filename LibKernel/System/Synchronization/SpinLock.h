@@ -29,8 +29,13 @@ namespace Kernel::System::Synchronization
         void Acquire()
         {
 #if defined(_MSC_VER)
+#if defined(_M_ARM64)
+            while (_InterlockedExchange_acq(&LockState, 1) != 0)
+                CpuRelax();
+#else
             while (_InterlockedExchange(&LockState, 1) != 0)
                 CpuRelax();
+#endif
 #else
             while (__atomic_exchange_n(&LockState, 1, __ATOMIC_ACQUIRE) != 0)
                 CpuRelax();
@@ -40,7 +45,11 @@ namespace Kernel::System::Synchronization
         void Release()
         {
 #if defined(_MSC_VER)
+#if defined(_M_ARM64)
+            _InterlockedExchange_rel(&LockState, 0);
+#else
             _InterlockedExchange(&LockState, 0);
+#endif
 #else
             __atomic_store_n(&LockState, 0, __ATOMIC_RELEASE);
 #endif

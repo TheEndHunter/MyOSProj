@@ -13,6 +13,9 @@ namespace Kernel::FileTypes::ELF
 	{
 	public:
 		ELF(Kernel::FileSystem::FileHandle* handle);
+		~ELF();
+		ELF(const ELF&) = delete;
+		ELF& operator=(const ELF&) = delete;
 
 		BOOLEAN IsValidElf();
 

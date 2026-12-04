@@ -72,6 +72,39 @@ namespace Kernel::System::IO::FileSystems::FAT
 			return character >= u'a' && character <= u'z' ? static_cast<CHAR16>(character - 32) : character;
 		}
 
+		Kernel::IO::BlockIoStatus ValidateExFATBootRegion(const Kernel::IO::BlockDevice& device,
+			UINT64 partitionStartLba)
+		{
+			UINT8 sectorBuffer[4096]{};
+			UINT32 checksum = 0;
+			for (UINT64 sectorIndex = 0; sectorIndex < 11; ++sectorIndex)
+			{
+				const Kernel::IO::BlockIoStatus status = device.ReadBlocks(partitionStartLba + sectorIndex, 1, sectorBuffer);
+				if (status != Kernel::IO::BlockIoStatus::Success)
+					return status;
+				for (UINTN byteIndex = 0; byteIndex < device.BlockSize; ++byteIndex)
+				{
+					if (sectorIndex == 0 && (byteIndex == 106 || byteIndex == 107 || byteIndex == 112))
+						continue;
+					checksum = (checksum >> 1) | (checksum << 31);
+					checksum += sectorBuffer[byteIndex];
+				}
+			}
+			const Kernel::IO::BlockIoStatus checksumStatus = device.ReadBlocks(partitionStartLba + 11, 1, sectorBuffer);
+			if (checksumStatus != Kernel::IO::BlockIoStatus::Success)
+				return checksumStatus;
+			for (UINTN byteIndex = 0; byteIndex < device.BlockSize; byteIndex += sizeof(UINT32))
+			{
+				const UINT32 storedChecksum = static_cast<UINT32>(sectorBuffer[byteIndex]) |
+					(static_cast<UINT32>(sectorBuffer[byteIndex + 1]) << 8) |
+					(static_cast<UINT32>(sectorBuffer[byteIndex + 2]) << 16) |
+					(static_cast<UINT32>(sectorBuffer[byteIndex + 3]) << 24);
+				if (storedChecksum != checksum)
+					return Kernel::IO::BlockIoStatus::IoError;
+			}
+			return Kernel::IO::BlockIoStatus::Success;
+		}
+
 		class ScopedAllocation
 		{
 		private:
@@ -304,7 +337,8 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 		Kernel::IO::BlockIoStatus GetNextCluster(const Kernel::IO::BlockDevice& device, UINT32 current_cluster, const FAT16BootSector& boot_sector, UINT64 partition_start_lba, UINT8* sector_scratch_pad, UINTN scratch_pad_size, UINT32* next_cluster)
 		{
-			if (next_cluster == nullptr || sector_scratch_pad == nullptr || !IsValid(boot_sector) || current_cluster < 2 || device.BlockSize != boot_sector.bytes_per_sector || scratch_pad_size < device.BlockSize)
+			if (next_cluster == nullptr || sector_scratch_pad == nullptr || !IsValid(boot_sector) || current_cluster < 2 ||
+				device.BlockSize != boot_sector.bytes_per_sector || scratch_pad_size < device.BlockSize)
 				return Kernel::IO::BlockIoStatus::InvalidParameters;
 			*next_cluster = 0xFFFF;
 			UINT64 fat_sector = GetFATEntrySector(current_cluster, boot_sector, partition_start_lba);
@@ -321,87 +355,6 @@ namespace Kernel::System::IO::FileSystems::FAT
 		}
 	}
 
-	Kernel::IO::BlockIoStatus FATVolume::MountFirstRecognizedVolume(const Kernel::IO::BlockDevice& device, FATVolume* volume)
-	{
-		if (volume == nullptr || device.BlockSize < 512 || device.BlockSize > 4096 || !IsPowerOfTwo(device.BlockSize) || device.BlockCount == 0)
-			return Kernel::IO::BlockIoStatus::InvalidParameters;
-
-		FATVolume candidate{};
-		if (Mount(device, 0, device.BlockCount, &candidate) == Kernel::IO::BlockIoStatus::Success)
-		{
-			*volume = candidate;
-			return Kernel::IO::BlockIoStatus::Success;
-		}
-
-		UINT8 sector[4096];
-		Kernel::IO::BlockIoStatus status = device.ReadBlocks(0, 1, sector);
-		if (status != Kernel::IO::BlockIoStatus::Success)
-			return status;
-		const auto* mbr = reinterpret_cast<const MBRData*>(sector);
-		if (mbr->Signature != 0xAA55)
-			return Kernel::IO::BlockIoStatus::Unsupported;
-
-		BOOLEAN hasProtectivePartition = FALSE;
-		for (const auto& partition : mbr->Partitions)
-		{
-			if (partition.PartitionType == 0xEE)
-			{
-				hasProtectivePartition = TRUE;
-				continue;
-			}
-			if (partition.PartitionType == 0 || partition.SizeInLBA == 0)
-				continue;
-			status = Mount(device, partition.StartingLBA, partition.SizeInLBA, &candidate);
-			if (status == Kernel::IO::BlockIoStatus::Success)
-			{
-				*volume = candidate;
-				return Kernel::IO::BlockIoStatus::Success;
-			}
-		}
-
-		if (!hasProtectivePartition || device.BlockCount <= 1)
-			return Kernel::IO::BlockIoStatus::Unsupported;
-
-		status = device.ReadBlocks(1, 1, sector);
-		if (status != Kernel::IO::BlockIoStatus::Success)
-			return status;
-		const auto* gpt = reinterpret_cast<const GPTHeader*>(sector);
-		constexpr UINT64 GptSignature = 0x5452415020494645;
-		if (gpt->signature != GptSignature || gpt->header_size < sizeof(GPTHeader) || gpt->header_size > device.BlockSize ||
-			gpt->partition_entry_lba >= device.BlockCount || gpt->num_partition_entries > 4096 ||
-			gpt->size_partition_entry != sizeof(GPTPartitionEntry))
-			return Kernel::IO::BlockIoStatus::Unsupported;
-
-		const UINT64 entriesPerSector = device.BlockSize / sizeof(GPTPartitionEntry);
-		for (UINT32 firstEntry = 0; firstEntry < gpt->num_partition_entries;)
-		{
-			const UINT64 tableSector = gpt->partition_entry_lba + firstEntry / entriesPerSector;
-			if (tableSector >= device.BlockCount)
-				return Kernel::IO::BlockIoStatus::OutOfRange;
-			status = device.ReadBlocks(tableSector, 1, sector);
-			if (status != Kernel::IO::BlockIoStatus::Success)
-				return status;
-			const UINT32 entriesThisSector = static_cast<UINT32>(
-				((gpt->num_partition_entries - firstEntry) < entriesPerSector)
-				? (gpt->num_partition_entries - firstEntry)
-				: entriesPerSector);
-			for (UINT32 localIndex = 0; localIndex < entriesThisSector; ++localIndex)
-			{
-				const auto* partition = reinterpret_cast<const GPTPartitionEntry*>(sector + localIndex * sizeof(GPTPartitionEntry));
-				if (partition->start_lba == 0 || partition->end_lba < partition->start_lba || partition->end_lba >= device.BlockCount)
-					continue;
-				const UINT64 partitionBlockCount = partition->end_lba - partition->start_lba + 1;
-				status = Mount(device, partition->start_lba, partitionBlockCount, &candidate);
-				if (status == Kernel::IO::BlockIoStatus::Success)
-				{
-					*volume = candidate;
-					return Kernel::IO::BlockIoStatus::Success;
-				}
-			}
-			firstEntry += entriesThisSector;
-		}
-		return Kernel::IO::BlockIoStatus::Unsupported;
-	}
 	namespace FAT32Helpers
 	{
 		// ============================================================================
@@ -497,6 +450,7 @@ namespace Kernel::System::IO::FileSystems::FAT
 			*next_cluster = raw_entry & 0x0FFFFFFF;
 			return Kernel::IO::BlockIoStatus::Success;
 		}
+
 	}
 	namespace ExFATHelpers
 	{
@@ -508,8 +462,9 @@ namespace Kernel::System::IO::FileSystems::FAT
 		{
 			if (cluster_number < 2 || !IsValid(boot_sector)
 				|| static_cast<UINT64>(cluster_number) >= static_cast<UINT64>(boot_sector.cluster_count) + 2) return 0;
-			return partition_start_lba + boot_sector.cluster_heap_offset
+			const UINT64 volumeOffset = static_cast<UINT64>(boot_sector.cluster_heap_offset)
 				+ static_cast<UINT64>(cluster_number - 2) * GetSectorsPerCluster(boot_sector);
+			return volumeOffset > MAX_UINT64 - partition_start_lba ? 0 : partition_start_lba + volumeOffset;
 		}
 
 		UINT32 GetBytesPerSector(const ExFATBootSector& boot_sector)
@@ -533,10 +488,15 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 		UINT64 GetExFATEntrySector(UINT32 cluster_number, const ExFATBootSector& boot_sector, UINT64 partition_start_lba)
 		{
-			if (cluster_number < 2 || !IsValid(boot_sector) || cluster_number >= boot_sector.cluster_count + 2) return 0;
+			if (cluster_number < 2 || !IsValid(boot_sector) ||
+				static_cast<UINT64>(cluster_number) >= static_cast<UINT64>(boot_sector.cluster_count) + 2) return 0;
 			UINT64 fat_offset_bytes = static_cast<UINT64>(cluster_number) * sizeof(UINT32);
 			UINT64 fat_sector = fat_offset_bytes / GetBytesPerSector(boot_sector);
-			return partition_start_lba + boot_sector.fat_offset + fat_sector;
+			if (fat_sector >= boot_sector.fat_length)
+				return 0;
+			const UINT64 activeFatOffset = (boot_sector.volume_flags & 1) != 0 ? boot_sector.fat_length : 0;
+			const UINT64 volumeOffset = static_cast<UINT64>(boot_sector.fat_offset) + activeFatOffset + fat_sector;
+			return volumeOffset > MAX_UINT64 - partition_start_lba ? 0 : partition_start_lba + volumeOffset;
 		}
 
 		UINT32 GetExFATEntryOffset(UINT32 cluster_number, const ExFATBootSector& boot_sector)
@@ -559,6 +519,8 @@ namespace Kernel::System::IO::FileSystems::FAT
 		bool IsValid(const ExFATBootSector& boot_sector)
 		{
 			if (boot_sector.boot_signature_word != 0xAA55) return false;
+			for (UINTN index = 0; index < sizeof(boot_sector.must_be_zero); ++index)
+				if (boot_sector.must_be_zero[index] != 0) return false;
 
 			const CHAR expected_name[8] = { 'E', 'X', 'F', 'A', 'T', ' ', ' ', ' ' };
 			for (int i = 0; i < 8; ++i)
@@ -571,16 +533,20 @@ namespace Kernel::System::IO::FileSystems::FAT
 			if (boot_sector.sectors_per_cluster_shift >= 25) return false;
 			if (boot_sector.number_of_fats == 0 || boot_sector.number_of_fats > 2) return false;
 			if (boot_sector.number_of_fats == 1 && (boot_sector.volume_flags & 1) != 0) return false;
-			if (boot_sector.volume_length == 0 || boot_sector.fat_length == 0 || boot_sector.cluster_count == 0) return false;
+			if (boot_sector.volume_length < 24 || boot_sector.fat_offset < 24 ||
+				boot_sector.fat_length == 0 || boot_sector.cluster_count == 0) return false;
 			if (boot_sector.root_dir_cluster < 2
 				|| static_cast<UINT64>(boot_sector.root_dir_cluster) >= static_cast<UINT64>(boot_sector.cluster_count) + 2) return false;
-			if (boot_sector.fat_offset >= boot_sector.cluster_heap_offset) return false;
-			if (static_cast<UINT64>(boot_sector.fat_offset)
-				+ static_cast<UINT64>(boot_sector.number_of_fats) * boot_sector.fat_length > boot_sector.cluster_heap_offset) return false;
-			if (static_cast<UINT64>(boot_sector.cluster_heap_offset)
-				+ static_cast<UINT64>(boot_sector.cluster_count) * GetSectorsPerCluster(boot_sector) > boot_sector.volume_length) return false;
-			if ((static_cast<UINT64>(boot_sector.cluster_count) + 2) * sizeof(UINT32)
-				> static_cast<UINT64>(boot_sector.fat_length) * GetBytesPerSector(boot_sector)) return false;
+			const UINT64 bytesPerSector = GetBytesPerSector(boot_sector);
+			const UINT64 sectorsPerCluster = GetSectorsPerCluster(boot_sector);
+			const UINT64 fatEnd = static_cast<UINT64>(boot_sector.fat_offset)
+				+ static_cast<UINT64>(boot_sector.number_of_fats) * boot_sector.fat_length;
+			if (fatEnd > boot_sector.cluster_heap_offset) return false;
+			const UINT64 clusterHeapSectors = static_cast<UINT64>(boot_sector.cluster_count) * sectorsPerCluster;
+			if (boot_sector.cluster_heap_offset > boot_sector.volume_length ||
+				clusterHeapSectors > boot_sector.volume_length - boot_sector.cluster_heap_offset) return false;
+			const UINT64 requiredFatBytes = (static_cast<UINT64>(boot_sector.cluster_count) + 2) * sizeof(UINT32);
+			if (static_cast<UINT64>(boot_sector.fat_length) * bytesPerSector < requiredFatBytes) return false;
 			return true;
 		}
 
@@ -601,20 +567,20 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 		Kernel::IO::BlockIoStatus GetNextCluster(const Kernel::IO::BlockDevice& device, UINT32 current_cluster, const ExFATBootSector& boot_sector, UINT64 partition_start_lba, bool is_contiguous, UINT8* sector_scratch_pad, UINTN scratch_pad_size, UINT32* next_cluster)
 		{
-			if (next_cluster == nullptr || !IsValid(boot_sector) || current_cluster < 2 || static_cast<UINT64>(current_cluster) >= static_cast<UINT64>(boot_sector.cluster_count) + 2)
+			if (next_cluster == nullptr || sector_scratch_pad == nullptr || !IsValid(boot_sector) || current_cluster < 2 ||
+				device.BlockSize != GetBytesPerSector(boot_sector) || scratch_pad_size < device.BlockSize)
 				return Kernel::IO::BlockIoStatus::InvalidParameters;
 			*next_cluster = 0xFFFFFFFF;
+			if (static_cast<UINT64>(current_cluster) >= static_cast<UINT64>(boot_sector.cluster_count) + 2)
+				return Kernel::IO::BlockIoStatus::OutOfRange;
 			if (is_contiguous)
 			{
-				UINT32 next_value = current_cluster + 1;
-				if (static_cast<UINT64>(next_value) >= static_cast<UINT64>(boot_sector.cluster_count) + 2)
+				const UINT64 nextValue = static_cast<UINT64>(current_cluster) + 1;
+				if (nextValue >= static_cast<UINT64>(boot_sector.cluster_count) + 2 || nextValue > MAX_UINT32)
 					return Kernel::IO::BlockIoStatus::OutOfRange;
-				*next_cluster = next_value;
+				*next_cluster = static_cast<UINT32>(nextValue);
 				return Kernel::IO::BlockIoStatus::Success;
 			}
-			UINT32 bytes_per_sector = GetBytesPerSector(boot_sector);
-			if (sector_scratch_pad == nullptr || device.BlockSize != bytes_per_sector || scratch_pad_size < device.BlockSize)
-				return Kernel::IO::BlockIoStatus::InvalidParameters;
 			UINT64 fat_sector = GetExFATEntrySector(current_cluster, boot_sector, partition_start_lba);
 			if (fat_sector == 0)
 				return Kernel::IO::BlockIoStatus::OutOfRange;
@@ -624,10 +590,11 @@ namespace Kernel::System::IO::FileSystems::FAT
 			Kernel::IO::BlockIoStatus status = device.ReadBlocks(fat_sector, 1, sector_scratch_pad);
 			if (status != Kernel::IO::BlockIoStatus::Success)
 				return status;
-			*next_cluster = static_cast<UINT32>(sector_scratch_pad[fat_offset])
+			UINT32 raw_entry = static_cast<UINT32>(sector_scratch_pad[fat_offset])
 				| (static_cast<UINT32>(sector_scratch_pad[fat_offset + 1]) << 8)
 				| (static_cast<UINT32>(sector_scratch_pad[fat_offset + 2]) << 16)
 				| (static_cast<UINT32>(sector_scratch_pad[fat_offset + 3]) << 24);
+			*next_cluster = raw_entry & 0x0FFFFFFF;
 			return Kernel::IO::BlockIoStatus::Success;
 		}
 
@@ -640,8 +607,12 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 			const auto* fileEntry = reinterpret_cast<const ExFATFileEntry*>(entry_stream_buffer);
 			const UINT32 entryCount = static_cast<UINT32>(fileEntry->secondary_count) + 1;
-			if (fileEntry->entry_type != 0x85 || fileEntry->secondary_count < 2 || entryCount > entries_available)
+			if (fileEntry->entry_type != 0x85 || fileEntry->secondary_count < 2 || entryCount > entries_available ||
+				fileEntry->reserved1 != 0)
 				return false;
+			for (UINTN index = 0; index < sizeof(fileEntry->reserved2); ++index)
+				if (fileEntry->reserved2[index] != 0)
+					return false;
 
 			UINT16 checksum = 0;
 			const UINT32 byteCount = entryCount * sizeof(ExFATGenericEntry);
@@ -657,30 +628,50 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 			const ExFATStreamExtensionEntry* stream = nullptr;
 			UINT32 nameCharactersWritten = 0;
+			UINT32 nameEntryCount = 0;
+			CHAR16 fileName[255]{};
 			for (UINT32 index = 1; index < entryCount; ++index)
 			{
 				const auto* generic = reinterpret_cast<const ExFATGenericEntry*>(entry_stream_buffer + index * sizeof(ExFATGenericEntry));
+				if ((generic->entry_type & 0xC0) != 0xC0)
+					return false;
 				if (generic->entry_type == 0xC0)
 				{
-					if (stream != nullptr)
+					if (stream != nullptr || index != 1)
 						return false;
 					stream = reinterpret_cast<const ExFATStreamExtensionEntry*>(generic);
+					if ((stream->general_flags & 0xFC) != 0 || stream->reserved1 != 0 ||
+						stream->reserved2 != 0 || stream->reserved3 != 0)
+						return false;
 				}
 				else if (generic->entry_type == 0xC1)
 				{
+					if (stream == nullptr)
+						return false;
 					const auto* nameEntry = reinterpret_cast<const ExFATFileNameEntry*>(generic);
+					if (nameEntry->general_flags != 0)
+						return false;
+					++nameEntryCount;
 					for (UINTN character = 0; character < 15 && nameCharactersWritten < 255; ++character)
-						out_record.file_name[nameCharactersWritten++] = nameEntry->file_name[character];
+						fileName[nameCharactersWritten++] = nameEntry->file_name[character];
+				}
+				else if ((generic->entry_type & 0x20) == 0)
+				{
+					return false;
 				}
 			}
 
 			if (stream == nullptr || stream->name_length == 0 || stream->name_length > nameCharactersWritten ||
+				nameEntryCount != (static_cast<UINT32>(stream->name_length) + 14) / 15 ||
 				stream->valid_data_length > stream->file_length ||
 				(stream->file_length != 0 && stream->first_cluster < 2))
 			{
 				out_record.Clear();
 				return false;
 			}
+			for (UINTN index = 0; index < stream->name_length; ++index)
+				if (fileName[index] == 0)
+					return false;
 
 			out_record.attributes = fileEntry->file_attributes;
 			out_record.first_cluster = stream->first_cluster;
@@ -689,6 +680,8 @@ namespace Kernel::System::IO::FileSystems::FAT
 			out_record.is_contiguous = (stream->general_flags & EXFAT_FLAG_NO_FAT_CHAIN) != 0;
 			out_record.is_directory = (fileEntry->file_attributes & FAT_ATTR_DIRECTORY) != 0;
 			out_record.name_length = stream->name_length;
+			for (UINTN index = 0; index < stream->name_length; ++index)
+				out_record.file_name[index] = fileName[index];
 			out_record.file_name[stream->name_length] = 0;
 			out_entries_consumed = entryCount;
 			return true;
@@ -800,6 +793,9 @@ namespace Kernel::System::IO::FileSystems::FAT
 			break;
 		case FATType::ExFAT:
 			candidate.m_exfat = *reinterpret_cast<const ExFATBootSector*>(bootSector);
+			if (ExFATHelpers::GetBytesPerSector(candidate.m_exfat) != device.BlockSize ||
+				!ExFATHelpers::IsValid(candidate.m_exfat))
+				return Kernel::IO::BlockIoStatus::InvalidParameters;
 			volumeBlockCount = candidate.m_exfat.volume_length;
 			break;
 		case FATType::FAT12:
@@ -814,8 +810,162 @@ namespace Kernel::System::IO::FileSystems::FAT
 
 		if (volumeBlockCount == 0 || volumeBlockCount > partitionBlockCount)
 			return Kernel::IO::BlockIoStatus::OutOfRange;
+		if (candidate.m_type == FATType::ExFAT)
+		{
+			const Kernel::IO::BlockIoStatus checksumStatus = ValidateExFATBootRegion(device, partitionStartLba);
+			if (checksumStatus != Kernel::IO::BlockIoStatus::Success)
+				return checksumStatus;
+		}
 		*volume = candidate;
 		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	Kernel::IO::BlockIoStatus FATVolume::InitializeExFATUpcaseTable(UINT16* table, UINTN entryCount)
+	{
+		m_exfatUpcaseTable = nullptr;
+		constexpr UINTN RequiredEntries = 65536;
+		constexpr UINT64 MaximumEncodedSize = RequiredEntries * sizeof(UINT32);
+		if (!IsMounted() || m_type != FATType::ExFAT || table == nullptr || entryCount < RequiredEntries)
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
+
+		auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
+		if (allocator == nullptr || !allocator->IsInitalized())
+			return Kernel::IO::BlockIoStatus::NotReady;
+
+		const UINT32 sectorsPerCluster = ExFATHelpers::GetSectorsPerCluster(m_exfat);
+		if (sectorsPerCluster == 0 || m_device->BlockSize != ExFATHelpers::GetBytesPerSector(m_exfat) ||
+			m_exfat.root_dir_cluster < 2 ||
+			static_cast<UINT64>(m_exfat.root_dir_cluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		UINT8 sectorBuffer[4096]{};
+		ExFATUpcaseTableEntry upcaseEntry{};
+		UINT32 cluster = m_exfat.root_dir_cluster;
+		UINT32 slowCluster = cluster;
+		UINT64 transitions = 0;
+		const UINT64 partitionEnd = m_partitionStartLba + m_partitionBlockCount;
+		BOOLEAN found = FALSE;
+		for (UINT64 clusterIndex = 0; clusterIndex < m_exfat.cluster_count && !found; ++clusterIndex)
+		{
+			const UINT64 firstSector = ExFATHelpers::CalculateSectorAddress(cluster, m_exfat, m_partitionStartLba);
+			if (firstSector < m_partitionStartLba || firstSector >= partitionEnd ||
+				sectorsPerCluster > partitionEnd - firstSector)
+				return Kernel::IO::BlockIoStatus::OutOfRange;
+
+			for (UINT32 sectorIndex = 0; sectorIndex < sectorsPerCluster && !found; ++sectorIndex)
+			{
+				const Kernel::IO::BlockIoStatus readStatus = m_device->ReadBlocks(firstSector + sectorIndex, 1, sectorBuffer);
+				if (readStatus != Kernel::IO::BlockIoStatus::Success)
+					return readStatus;
+				const auto* entries = reinterpret_cast<const ExFATGenericEntry*>(sectorBuffer);
+				for (UINTN entryIndex = 0; entryIndex < m_device->BlockSize / sizeof(ExFATGenericEntry); ++entryIndex)
+				{
+					const UINT8 entryType = entries[entryIndex].entry_type;
+					if (entryType == 0)
+						return Kernel::IO::BlockIoStatus::NotFound;
+					if (entryType != 0x82)
+						continue;
+					upcaseEntry = *reinterpret_cast<const ExFATUpcaseTableEntry*>(&entries[entryIndex]);
+					found = TRUE;
+					break;
+				}
+			}
+			if (found)
+				break;
+
+			UINT32 nextCluster = 0;
+			const Kernel::IO::BlockIoStatus nextStatus = ExFATHelpers::GetNextCluster(*m_device, cluster,
+				m_exfat, m_partitionStartLba, false, sectorBuffer, sizeof(sectorBuffer), &nextCluster);
+			if (nextStatus != Kernel::IO::BlockIoStatus::Success)
+				return nextStatus;
+			if (ExFATHelpers::IsEndOfChain(nextCluster))
+				return Kernel::IO::BlockIoStatus::NotFound;
+			if (ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster) ||
+				nextCluster < 2 || static_cast<UINT64>(nextCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+				return Kernel::IO::BlockIoStatus::IoError;
+			cluster = nextCluster;
+			if ((++transitions & 1) == 0)
+			{
+				UINT32 nextSlowCluster = 0;
+				const Kernel::IO::BlockIoStatus slowStatus = ExFATHelpers::GetNextCluster(*m_device, slowCluster,
+					m_exfat, m_partitionStartLba, false, sectorBuffer, sizeof(sectorBuffer), &nextSlowCluster);
+				if (slowStatus != Kernel::IO::BlockIoStatus::Success || ExFATHelpers::IsEndOfChain(nextSlowCluster) ||
+					ExFATHelpers::IsBadCluster(nextSlowCluster) || ExFATHelpers::IsFreeCluster(nextSlowCluster) ||
+					nextSlowCluster < 2 ||
+					static_cast<UINT64>(nextSlowCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+					return Kernel::IO::BlockIoStatus::IoError;
+				slowCluster = nextSlowCluster;
+				if (slowCluster == cluster)
+					return Kernel::IO::BlockIoStatus::IoError;
+			}
+		}
+		if (!found)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		if (upcaseEntry.entry_type != 0x82 || upcaseEntry.data_length < sizeof(UINT16) ||
+			upcaseEntry.data_length > MaximumEncodedSize || (upcaseEntry.data_length & 1) != 0 ||
+			upcaseEntry.data_length > MAX_UINTN || upcaseEntry.first_cluster < 2 ||
+			static_cast<UINT64>(upcaseEntry.first_cluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		ScopedAllocation encodedTable(*allocator, static_cast<UINTN>(upcaseEntry.data_length));
+		if (encodedTable.Get() == nullptr)
+			return Kernel::IO::BlockIoStatus::IoError;
+		UINTN bytesRead = 0;
+		const Kernel::IO::BlockIoStatus dataStatus = ReadFileDataAt(upcaseEntry.first_cluster,
+			upcaseEntry.data_length, false, 0, static_cast<UINTN>(upcaseEntry.data_length), encodedTable.Get(), &bytesRead);
+		if (dataStatus != Kernel::IO::BlockIoStatus::Success || bytesRead != upcaseEntry.data_length)
+			return dataStatus == Kernel::IO::BlockIoStatus::Success ? Kernel::IO::BlockIoStatus::IoError : dataStatus;
+
+		const auto* encodedBytes = static_cast<const UINT8*>(encodedTable.Get());
+		UINT32 checksum = 0;
+		for (UINTN index = 0; index < bytesRead; ++index)
+		{
+			checksum = (checksum >> 1) | (checksum << 31);
+			checksum += encodedBytes[index];
+		}
+		if (checksum != upcaseEntry.checksum)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		UINTN encodedOffset = 0;
+		UINTN outputIndex = 0;
+		while (encodedOffset < bytesRead)
+		{
+			const UINT16 value = static_cast<UINT16>(encodedBytes[encodedOffset]) |
+				static_cast<UINT16>(static_cast<UINT16>(encodedBytes[encodedOffset + 1]) << 8);
+			encodedOffset += sizeof(UINT16);
+			if (value != 0xFFFF)
+			{
+				if (outputIndex >= RequiredEntries)
+					return Kernel::IO::BlockIoStatus::IoError;
+				table[outputIndex++] = value;
+				continue;
+			}
+			if (encodedOffset >= bytesRead)
+				return Kernel::IO::BlockIoStatus::IoError;
+			const UINT16 runLength = static_cast<UINT16>(encodedBytes[encodedOffset]) |
+				static_cast<UINT16>(static_cast<UINT16>(encodedBytes[encodedOffset + 1]) << 8);
+			encodedOffset += sizeof(UINT16);
+			if (runLength == 0 || runLength > RequiredEntries - outputIndex)
+				return Kernel::IO::BlockIoStatus::IoError;
+			for (UINTN index = 0; index < runLength; ++index)
+			{
+				table[outputIndex] = static_cast<UINT16>(outputIndex);
+				++outputIndex;
+			}
+		}
+		if (outputIndex != RequiredEntries)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		m_exfatUpcaseTable = table;
+		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	CHAR16 FATVolume::FoldExFATCase(CHAR16 character) const
+	{
+		if (m_exfatUpcaseTable != nullptr)
+			return static_cast<CHAR16>(m_exfatUpcaseTable[static_cast<UINT16>(character)]);
+		return FoldAsciiCase(character);
 	}
 
 	Kernel::IO::BlockIoStatus FATVolume::ReadFile(const FATDirectoryEntry& entry, UINTN bufferSize, void* buffer, UINTN* bytesRead) const
@@ -870,7 +1020,10 @@ namespace Kernel::System::IO::FileSystems::FAT
 			const Kernel::IO::BlockIoStatus status = ReadFileDataAt(entry.first_cluster, entry.valid_data_length,
 				entry.is_contiguous, offset, dataRequest, buffer, &dataBytesRead);
 			if (status != Kernel::IO::BlockIoStatus::Success)
+			{
+				*bytesRead = dataBytesRead;
 				return status;
+			}
 		}
 
 		auto* output = static_cast<UINT8*>(buffer);
@@ -885,6 +1038,299 @@ namespace Kernel::System::IO::FileSystems::FAT
 		return ReadRootFileInternal(fileName, 0, bufferSize, buffer, bytesRead, TRUE, nullptr);
 	}
 
+	Kernel::IO::BlockIoStatus FATVolume::LookupPath(const CHAR16* path, FATFileReference* file) const
+	{
+		if (!IsMounted())
+			return Kernel::IO::BlockIoStatus::NotReady;
+		if (path == nullptr || file == nullptr)
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
+		return m_type == FATType::ExFAT ? ResolveExFATFilePath(path, file) : ResolveFATFilePath(path, file);
+	}
+
+	Kernel::IO::BlockIoStatus FATVolume::ResolveExFATFilePath(const CHAR16* path, FATFileReference* file) const
+	{
+		if (m_type != FATType::ExFAT || path == nullptr || file == nullptr)
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
+		const CHAR16* cursor = path;
+		while (*cursor == u'/' || *cursor == u'\\')
+			++cursor;
+		if (*cursor == 0)
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
+
+		auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
+		if (allocator == nullptr || !allocator->IsInitalized())
+			return Kernel::IO::BlockIoStatus::NotReady;
+		ScopedAllocation entrySetBuffer(*allocator, 256 * sizeof(ExFATGenericEntry));
+		if (entrySetBuffer.Get() == nullptr)
+			return Kernel::IO::BlockIoStatus::NotReady;
+		UINT8* entrySet = static_cast<UINT8*>(entrySetBuffer.Get());
+		UINT8 sectorBuffer[4096]{};
+		const UINT32 bytesPerSector = ExFATHelpers::GetBytesPerSector(m_exfat);
+		const UINT32 sectorsPerCluster = ExFATHelpers::GetSectorsPerCluster(m_exfat);
+		const UINT64 bytesPerCluster = ExFATHelpers::GetBytesPerCluster(m_exfat);
+		if (bytesPerSector == 0 || m_device->BlockSize == 0 || bytesPerSector != m_device->BlockSize ||
+			sectorsPerCluster == 0 || bytesPerCluster == 0)
+			return Kernel::IO::BlockIoStatus::IoError;
+
+		UINT32 directoryCluster = m_exfat.root_dir_cluster;
+		UINT64 directoryLength = 0;
+		BOOLEAN directoryContiguous = FALSE;
+		BOOLEAN isRootDirectory = TRUE;
+		while (*cursor != 0)
+		{
+			CHAR16 component[256]{};
+			UINTN componentLength = 0;
+			while (*cursor != 0 && *cursor != u'/' && *cursor != u'\\')
+			{
+				if (componentLength >= 255)
+					return Kernel::IO::BlockIoStatus::InvalidParameters;
+				component[componentLength++] = *cursor++;
+			}
+			while (*cursor == u'/' || *cursor == u'\\')
+				++cursor;
+			const BOOLEAN hasMoreComponents = *cursor != 0;
+			if (componentLength == 0 || (componentLength == 1 && component[0] == u'.') ||
+				(componentLength == 2 && component[0] == u'.' && component[1] == u'.'))
+				return Kernel::IO::BlockIoStatus::InvalidParameters;
+			if (directoryCluster < 2 || static_cast<UINT64>(directoryCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+				return Kernel::IO::BlockIoStatus::IoError;
+			if (!isRootDirectory && (directoryLength / bytesPerSector > m_exfat.volume_length ||
+				(directoryLength / bytesPerSector == m_exfat.volume_length && directoryLength % bytesPerSector != 0)))
+				return Kernel::IO::BlockIoStatus::IoError;
+
+			const UINT64 directoryClusterLimit = isRootDirectory ? m_exfat.cluster_count
+				: directoryLength / bytesPerCluster + (directoryLength % bytesPerCluster != 0 ? 1 : 0);
+			if (directoryClusterLimit > m_exfat.cluster_count)
+				return Kernel::IO::BlockIoStatus::IoError;
+			UINT32 cluster = directoryCluster;
+			UINT32 slowCluster = directoryCluster;
+			UINT64 transitions = 0;
+			UINT64 directoryBytesRead = 0;
+			UINT32 pendingEntries = 0;
+			UINT32 requiredEntries = 0;
+			BOOLEAN directoryEnded = FALSE;
+			BOOLEAN found = FALSE;
+			ExFATHelpers::AssembledExFATRecord foundRecord{};
+
+			for (UINT64 clusterIndex = 0; clusterIndex < directoryClusterLimit && !found && !directoryEnded; ++clusterIndex)
+			{
+				const UINT64 firstSector = ExFATHelpers::CalculateSectorAddress(cluster, m_exfat, m_partitionStartLba);
+				if (firstSector == 0)
+					return Kernel::IO::BlockIoStatus::OutOfRange;
+				for (UINT32 sectorIndex = 0; sectorIndex < sectorsPerCluster && !found && !directoryEnded; ++sectorIndex)
+				{
+					if (!isRootDirectory && directoryBytesRead >= directoryLength)
+						break;
+					Kernel::IO::BlockIoStatus status = m_device->ReadBlocks(firstSector + sectorIndex, 1, sectorBuffer);
+					if (status != Kernel::IO::BlockIoStatus::Success)
+						return status;
+					UINTN bytesToScan = bytesPerSector;
+					if (!isRootDirectory && directoryLength - directoryBytesRead < bytesToScan)
+						bytesToScan = static_cast<UINTN>(directoryLength - directoryBytesRead);
+					if (bytesToScan % sizeof(ExFATGenericEntry) != 0)
+						return Kernel::IO::BlockIoStatus::IoError;
+					const auto* sectorEntries = reinterpret_cast<const ExFATGenericEntry*>(sectorBuffer);
+					const UINTN entryCount = bytesToScan / sizeof(ExFATGenericEntry);
+					for (UINTN entryIndex = 0; entryIndex < entryCount && !found && !directoryEnded; ++entryIndex)
+					{
+						const UINT8* currentEntry = reinterpret_cast<const UINT8*>(&sectorEntries[entryIndex]);
+						if (pendingEntries == 0)
+						{
+							if (sectorEntries[entryIndex].entry_type == 0)
+							{
+								directoryEnded = TRUE;
+								break;
+							}
+							if (sectorEntries[entryIndex].entry_type != 0x85)
+								continue;
+							requiredEntries = static_cast<UINT32>(reinterpret_cast<const ExFATFileEntry*>(currentEntry)->secondary_count) + 1;
+							if (requiredEntries < 3 || requiredEntries > 256)
+							{
+								requiredEntries = 0;
+								continue;
+							}
+						}
+						if (sectorEntries[entryIndex].entry_type == 0)
+							return Kernel::IO::BlockIoStatus::IoError;
+						for (UINTN byte = 0; byte < sizeof(ExFATGenericEntry); ++byte)
+							entrySet[pendingEntries * sizeof(ExFATGenericEntry) + byte] = currentEntry[byte];
+						++pendingEntries;
+						if (pendingEntries == requiredEntries)
+						{
+							ExFATHelpers::AssembledExFATRecord record{};
+							UINT32 consumedEntries = 0;
+							if (ExFATHelpers::AssembleEntrySet(entrySet, pendingEntries, record, consumedEntries) &&
+								consumedEntries == pendingEntries && record.name_length == componentLength)
+							{
+								BOOLEAN matches = TRUE;
+								for (UINTN character = 0; character < componentLength; ++character)
+					if (FoldExFATCase(record.file_name[character]) != FoldExFATCase(component[character]))
+								matches = FALSE;
+								if (matches)
+								{
+									foundRecord = record;
+									found = TRUE;
+								}
+							}
+							pendingEntries = 0;
+							requiredEntries = 0;
+						}
+					}
+					const UINT64 bytesScanned = bytesToScan;
+					directoryBytesRead += bytesScanned;
+				}
+				if (found || directoryEnded || (!isRootDirectory && directoryBytesRead >= directoryLength))
+					break;
+
+				if (!directoryContiguous && !isRootDirectory && directoryBytesRead < directoryLength)
+				{
+					UINT32 nextCluster = 0;
+					const Kernel::IO::BlockIoStatus status = ExFATHelpers::GetNextCluster(*m_device, cluster,
+						m_exfat, m_partitionStartLba, FALSE, sectorBuffer, sizeof(sectorBuffer), &nextCluster);
+					if (status != Kernel::IO::BlockIoStatus::Success)
+						return status;
+					if (ExFATHelpers::IsEndOfChain(nextCluster))
+						return Kernel::IO::BlockIoStatus::IoError;
+					if (ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster) ||
+						nextCluster < 2 || static_cast<UINT64>(nextCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+						return Kernel::IO::BlockIoStatus::IoError;
+					cluster = nextCluster;
+					if ((++transitions & 1) == 0)
+					{
+						UINT32 nextSlowCluster = 0;
+						const Kernel::IO::BlockIoStatus slowStatus = ExFATHelpers::GetNextCluster(*m_device, slowCluster,
+							m_exfat, m_partitionStartLba, FALSE, sectorBuffer, sizeof(sectorBuffer), &nextSlowCluster);
+						if (slowStatus != Kernel::IO::BlockIoStatus::Success)
+							return slowStatus;
+						if (ExFATHelpers::IsEndOfChain(nextSlowCluster) || nextSlowCluster < 2 ||
+							static_cast<UINT64>(nextSlowCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+							return Kernel::IO::BlockIoStatus::IoError;
+						slowCluster = nextSlowCluster;
+						if (slowCluster == cluster)
+							return Kernel::IO::BlockIoStatus::IoError;
+					}
+				}
+				else if (directoryContiguous)
+				{
+					if (cluster == MAX_UINT32)
+						return Kernel::IO::BlockIoStatus::IoError;
+					++cluster;
+					if (static_cast<UINT64>(cluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+						return Kernel::IO::BlockIoStatus::IoError;
+				}
+				else
+				{
+					UINT32 nextCluster = 0;
+					const Kernel::IO::BlockIoStatus status = ExFATHelpers::GetNextCluster(*m_device, cluster,
+						m_exfat, m_partitionStartLba, FALSE, sectorBuffer, sizeof(sectorBuffer), &nextCluster);
+					if (status != Kernel::IO::BlockIoStatus::Success)
+						return status;
+					if (ExFATHelpers::IsEndOfChain(nextCluster))
+						break;
+					if (ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster) ||
+						nextCluster < 2 || static_cast<UINT64>(nextCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+						return Kernel::IO::BlockIoStatus::IoError;
+					cluster = nextCluster;
+					if ((++transitions & 1) == 0)
+					{
+						UINT32 nextSlowCluster = 0;
+						const Kernel::IO::BlockIoStatus slowStatus = ExFATHelpers::GetNextCluster(*m_device, slowCluster,
+							m_exfat, m_partitionStartLba, FALSE, sectorBuffer, sizeof(sectorBuffer), &nextSlowCluster);
+						if (slowStatus != Kernel::IO::BlockIoStatus::Success)
+							return slowStatus;
+						if (ExFATHelpers::IsEndOfChain(nextSlowCluster) || nextSlowCluster < 2 ||
+							static_cast<UINT64>(nextSlowCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+							return Kernel::IO::BlockIoStatus::IoError;
+						slowCluster = nextSlowCluster;
+						if (slowCluster == cluster)
+							return Kernel::IO::BlockIoStatus::IoError;
+					}
+				}
+			}
+			return Kernel::IO::BlockIoStatus::IoError;
+		}
+	}
+	Kernel::IO::BlockIoStatus FATVolume::MountFirstRecognizedVolume(const Kernel::IO::BlockDevice& device, FATVolume* volume)
+	{
+		if (volume == nullptr || device.BlockSize < 512 || device.BlockSize > 4096 || !IsPowerOfTwo(device.BlockSize) || device.BlockCount == 0)
+			return Kernel::IO::BlockIoStatus::InvalidParameters;
+
+		FATVolume candidate{};
+		if (Mount(device, 0, device.BlockCount, &candidate) == Kernel::IO::BlockIoStatus::Success)
+		{
+			*volume = candidate;
+			return Kernel::IO::BlockIoStatus::Success;
+		}
+
+		UINT8 sector[4096];
+		Kernel::IO::BlockIoStatus status = device.ReadBlocks(0, 1, sector);
+		if (status != Kernel::IO::BlockIoStatus::Success)
+			return status;
+		const auto* mbr = reinterpret_cast<const MBRData*>(sector);
+		if (mbr->Signature != 0xAA55)
+			return Kernel::IO::BlockIoStatus::Unsupported;
+
+		BOOLEAN hasProtectivePartition = FALSE;
+		for (const auto& partition : mbr->Partitions)
+		{
+			if (partition.PartitionType == 0xEE)
+			{
+				hasProtectivePartition = TRUE;
+				continue;
+			}
+			if (partition.PartitionType == 0 || partition.SizeInLBA == 0)
+				continue;
+			status = Mount(device, partition.StartingLBA, partition.SizeInLBA, &candidate);
+			if (status == Kernel::IO::BlockIoStatus::Success)
+			{
+				*volume = candidate;
+				return Kernel::IO::BlockIoStatus::Success;
+			}
+		}
+
+		if (!hasProtectivePartition || device.BlockCount <= 1)
+			return Kernel::IO::BlockIoStatus::Unsupported;
+
+		status = device.ReadBlocks(1, 1, sector);
+		if (status != Kernel::IO::BlockIoStatus::Success)
+			return status;
+		const auto* gpt = reinterpret_cast<const GPTHeader*>(sector);
+		constexpr UINT64 GptSignature = 0x5452415020494645;
+		if (gpt->signature != GptSignature || gpt->header_size < sizeof(GPTHeader) || gpt->header_size > device.BlockSize ||
+			gpt->partition_entry_lba >= device.BlockCount || gpt->num_partition_entries > 4096 ||
+			gpt->size_partition_entry != sizeof(GPTPartitionEntry))
+			return Kernel::IO::BlockIoStatus::Unsupported;
+
+		const UINT64 entriesPerSector = device.BlockSize / sizeof(GPTPartitionEntry);
+		for (UINT32 firstEntry = 0; firstEntry < gpt->num_partition_entries;)
+		{
+			const UINT64 tableSector = gpt->partition_entry_lba + firstEntry / entriesPerSector;
+			if (tableSector >= device.BlockCount)
+				return Kernel::IO::BlockIoStatus::OutOfRange;
+			status = device.ReadBlocks(tableSector, 1, sector);
+			if (status != Kernel::IO::BlockIoStatus::Success)
+				return status;
+			const UINT32 entriesThisSector = static_cast<UINT32>(
+				((gpt->num_partition_entries - firstEntry) < entriesPerSector)
+				? (gpt->num_partition_entries - firstEntry)
+				: entriesPerSector);
+			for (UINT32 localIndex = 0; localIndex < entriesThisSector; ++localIndex)
+			{
+				const auto* partition = reinterpret_cast<const GPTPartitionEntry*>(sector + localIndex * sizeof(GPTPartitionEntry));
+				if (partition->start_lba == 0 || partition->end_lba < partition->start_lba || partition->end_lba >= device.BlockCount)
+					continue;
+				const UINT64 partitionBlockCount = partition->end_lba - partition->start_lba + 1;
+				status = Mount(device, partition->start_lba, partitionBlockCount, &candidate);
+				if (status == Kernel::IO::BlockIoStatus::Success)
+				{
+					*volume = candidate;
+					return Kernel::IO::BlockIoStatus::Success;
+				}
+			}
+			firstEntry += entriesThisSector;
+		}
+		return Kernel::IO::BlockIoStatus::Unsupported;
+	}
 	Kernel::IO::BlockIoStatus FATVolume::ReadRootFileAt(
 		const CHAR16* fileName,
 		UINT64 offset,
@@ -1167,13 +1613,6 @@ namespace Kernel::System::IO::FileSystems::FAT
 			return Kernel::IO::BlockIoStatus::NotReady;
 		if (m_type == FATType::ExFAT)
 		{
-			if (path != nullptr)
-			{
-				while (*path == u'/' || *path == u'\\')
-					++path;
-				if (*path != 0)
-					return Kernel::IO::BlockIoStatus::Unsupported;
-			}
 			auto* allocator = Kernel::System::MemoryManagement::Allocator::GetInstance();
 			if (allocator == nullptr || !allocator->IsInitalized())
 				return Kernel::IO::BlockIoStatus::NotReady;
@@ -1185,21 +1624,63 @@ namespace Kernel::System::IO::FileSystems::FAT
 			UINT32 pendingEntries = 0;
 			UINT32 requiredEntries = 0;
 			UINT32 cluster = m_exfat.root_dir_cluster;
+			UINT64 directoryLength = 0;
+			BOOLEAN directoryContiguous = FALSE;
+			BOOLEAN isRootDirectory = TRUE;
+			if (path != nullptr)
+			{
+				const CHAR16* pathCursor = path;
+				while (*pathCursor == u'/' || *pathCursor == u'\\')
+					++pathCursor;
+				if (*pathCursor != 0)
+				{
+					FATFileReference directoryReference{};
+					const Kernel::IO::BlockIoStatus lookupStatus = ResolveExFATFilePath(pathCursor, &directoryReference);
+					if (lookupStatus != Kernel::IO::BlockIoStatus::Success)
+						return lookupStatus;
+					if (!directoryReference.ExFatEntry.is_directory)
+						return Kernel::IO::BlockIoStatus::InvalidParameters;
+					cluster = directoryReference.ExFatEntry.first_cluster;
+					directoryLength = directoryReference.ExFatEntry.file_length;
+					directoryContiguous = directoryReference.ExFatEntry.is_contiguous;
+					isRootDirectory = FALSE;
+				}
+			}
 			UINT32 slowCluster = cluster;
 			UINT64 transitions = 0;
+			UINT64 directoryBytesRead = 0;
 			const UINT32 sectorsPerCluster = ExFATHelpers::GetSectorsPerCluster(m_exfat);
-			for (UINT64 clusterIndex = 0; clusterIndex < m_exfat.cluster_count; ++clusterIndex)
+			const UINT64 bytesPerCluster = ExFATHelpers::GetBytesPerCluster(m_exfat);
+			if (sectorsPerCluster == 0 || bytesPerCluster == 0 || m_device->BlockSize == 0 ||
+				m_device->BlockSize != ExFATHelpers::GetBytesPerSector(m_exfat) ||
+				(!isRootDirectory && (directoryLength / m_device->BlockSize > m_exfat.volume_length ||
+				(directoryLength / m_device->BlockSize == m_exfat.volume_length && directoryLength % m_device->BlockSize != 0))))
+				return Kernel::IO::BlockIoStatus::IoError;
+			if (!isRootDirectory && directoryLength == 0)
+				return Kernel::IO::BlockIoStatus::Success;
+			const UINT64 clusterLimit = isRootDirectory ? m_exfat.cluster_count
+				: directoryLength / bytesPerCluster + (directoryLength % bytesPerCluster != 0 ? 1 : 0);
+			if (clusterLimit > m_exfat.cluster_count)
+				return Kernel::IO::BlockIoStatus::IoError;
+			for (UINT64 clusterIndex = 0; clusterIndex < clusterLimit; ++clusterIndex)
 			{
 				const UINT64 firstSector = ExFATHelpers::CalculateSectorAddress(cluster, m_exfat, m_partitionStartLba);
 				if (firstSector == 0)
 					return Kernel::IO::BlockIoStatus::OutOfRange;
 				for (UINT32 sectorIndex = 0; sectorIndex < sectorsPerCluster; ++sectorIndex)
 				{
+					if (!isRootDirectory && directoryBytesRead >= directoryLength)
+						break;
 					const Kernel::IO::BlockIoStatus readStatus = m_device->ReadBlocks(firstSector + sectorIndex, 1, sectorBuffer);
 					if (readStatus != Kernel::IO::BlockIoStatus::Success)
 						return readStatus;
+					UINTN bytesToScan = m_device->BlockSize;
+					if (!isRootDirectory && directoryLength - directoryBytesRead < bytesToScan)
+						bytesToScan = static_cast<UINTN>(directoryLength - directoryBytesRead);
+					if (bytesToScan % sizeof(ExFATGenericEntry) != 0)
+						return Kernel::IO::BlockIoStatus::IoError;
 					const auto* sectorEntries = reinterpret_cast<const ExFATGenericEntry*>(sectorBuffer);
-					for (UINTN entryIndex = 0; entryIndex < m_device->BlockSize / sizeof(ExFATGenericEntry); ++entryIndex)
+					for (UINTN entryIndex = 0; entryIndex < bytesToScan / sizeof(ExFATGenericEntry); ++entryIndex)
 					{
 						const UINT8* currentEntry = reinterpret_cast<const UINT8*>(&sectorEntries[entryIndex]);
 						if (pendingEntries == 0)
@@ -1240,6 +1721,18 @@ namespace Kernel::System::IO::FileSystems::FAT
 							requiredEntries = 0;
 						}
 					}
+					directoryBytesRead += bytesToScan;
+				}
+				if (!isRootDirectory && directoryBytesRead >= directoryLength)
+					return pendingEntries == 0 ? Kernel::IO::BlockIoStatus::Success : Kernel::IO::BlockIoStatus::IoError;
+				if (directoryContiguous)
+				{
+					if (clusterIndex + 1 >= clusterLimit || cluster == MAX_UINT32)
+						return pendingEntries == 0 ? Kernel::IO::BlockIoStatus::Success : Kernel::IO::BlockIoStatus::IoError;
+					++cluster;
+					if (static_cast<UINT64>(cluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
+						return Kernel::IO::BlockIoStatus::IoError;
+					continue;
 				}
 				UINT32 nextCluster = 0;
 				const Kernel::IO::BlockIoStatus nextStatus = ExFATHelpers::GetNextCluster(*m_device, cluster,
@@ -1247,7 +1740,8 @@ namespace Kernel::System::IO::FileSystems::FAT
 				if (nextStatus != Kernel::IO::BlockIoStatus::Success)
 					return nextStatus;
 				if (ExFATHelpers::IsEndOfChain(nextCluster))
-					return pendingEntries == 0 ? Kernel::IO::BlockIoStatus::Success : Kernel::IO::BlockIoStatus::IoError;
+					return pendingEntries == 0 && (isRootDirectory || directoryBytesRead >= directoryLength)
+						? Kernel::IO::BlockIoStatus::Success : Kernel::IO::BlockIoStatus::IoError;
 				if (ExFATHelpers::IsBadCluster(nextCluster) || ExFATHelpers::IsFreeCluster(nextCluster) ||
 					nextCluster < 2 || static_cast<UINT64>(nextCluster) >= static_cast<UINT64>(m_exfat.cluster_count) + 2)
 					return Kernel::IO::BlockIoStatus::IoError;
@@ -1790,7 +2284,7 @@ namespace Kernel::System::IO::FileSystems::FAT
 						UINTN nameIndex = 0;
 						for (; matches && nameIndex < record.name_length; ++nameIndex)
 						{
-							if (fileName[nameIndex] == 0 || FoldAsciiCase(fileName[nameIndex]) != FoldAsciiCase(record.file_name[nameIndex]))
+					if (fileName[nameIndex] == 0 || FoldExFATCase(fileName[nameIndex]) != FoldExFATCase(record.file_name[nameIndex]))
 								matches = FALSE;
 						}
 						if (matches && fileName[nameIndex] == 0)
@@ -2047,6 +2541,7 @@ namespace Kernel::System::IO::FileSystems::FAT
 					bytesThisSector = remaining;
 				for (UINTN byte = 0; byte < bytesThisSector; ++byte)
 					output[byte] = sectorScratch[sectorOffset + byte];
+				*bytesRead += bytesThisSector;
 				output += bytesThisSector;
 				remaining -= bytesThisSector;
 				offsetInCluster += bytesThisSector;
@@ -2066,7 +2561,6 @@ namespace Kernel::System::IO::FileSystems::FAT
 			}
 		}
 
-		*bytesRead = bytesToRead;
 		return Kernel::IO::BlockIoStatus::Success;
 	}
 

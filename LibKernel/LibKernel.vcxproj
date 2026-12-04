@@ -99,25 +99,26 @@
       <SDLCheck>false</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
-      <PreprocessorDefinitions>$(Configuration);$(Platform);$(ConfigurationType);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>$(Platform);$(ConfigurationType);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BasicRuntimeChecks />
       <ExceptionHandling>false</ExceptionHandling>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointExceptions>false</FloatingPointExceptions>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">stdclatest</LanguageStandard_C>
       <LanguageStandard_C Condition="'$(Configuration)|$(Platform)'=='Release|x64'">stdclatest</LanguageStandard_C>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t  /Zc:char /Zc:char16_t /Zc:char32_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -165,6 +166,7 @@
     <ClInclude Include="System\Boot\BootInformation.h" />
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
+    <ClInclude Include="System\IO\BlockCacheDevice.h" />
     <ClInclude Include="System\IO\FileSystems\Ext.h" />
     <ClInclude Include="System\IO\Partitions\Partitioning.h" />
     <ClInclude Include="System\KernelConsole.h" />
@@ -202,7 +204,11 @@
     <ClInclude Include="System\MemoryManagement\MemFuncs.h" />
     <ClInclude Include="System\Memory\KernelHeapAllocator.h" />
     <ClInclude Include="System\Memory\PageAllocator.h" />
+    <ClInclude Include="System\Memory\VirtualMemoryManager.h" />
     <ClInclude Include="System\Optional.h" />
+    <ClInclude Include="System\Processes\ProcessManager.h" />
+    <ClInclude Include="System\Architecture\CpuArchitecture.h" />
+    <ClInclude Include="System\Processes\SecurityManager.h" />
     <ClInclude Include="System\Synchronization\SpinLock.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
@@ -237,6 +243,7 @@
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
+    <ClCompile Include="System\IO\BlockCacheDevice.cpp" />
     <ClCompile Include="System\IO\FileSystems\Ext.cpp" />
     <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />
     <ClCompile Include="System\KernelConsole.cpp" />
@@ -261,6 +268,11 @@
     <ClCompile Include="System\Environment\Unicode.cpp" />
     <ClCompile Include="System\Graphics\KernelGraphics.cpp" />
     <ClCompile Include="System\Memory\PageAllocator.cpp" />
+    <ClCompile Include="System\Memory\VirtualMemoryManager.cpp" />
+    <ClCompile Include="System\Memory\VirtualMemoryManagerARM64.cpp" />
+    <ClCompile Include="System\Processes\ProcessManager.cpp" />
+    <ClCompile Include="System\Architecture\CpuArchitecture.cpp" />
+    <ClCompile Include="System\Processes\SecurityManager.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="CRT\StackProbeRISCV.asm" />

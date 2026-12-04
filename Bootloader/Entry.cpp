@@ -412,15 +412,6 @@ namespace Bootloader
         if (!krnlPE.IsDataBufferValid())
             ThrowException(sysTbl, imgHndl, u"Could Not Map or Relocate Kernel Image", Efi::Status::LoadError);
 
-		if (!sysFs.IsRootDirectory())
-		{
-			PrintDebugLine(sysTbl, u"Returning to Root Directory");
-			if(!sysFs.ReturnToRootDirectory())
-            {
-				ThrowException(sysTbl, imgHndl, u"Could Not Return to Root Directory", sysFs.LastStatus);
-            }
-		}
-
         ClearConOut(sysTbl);
         sysTbl->ConOut->SetCursorPosition(sysTbl->ConOut, 0, 0);
 

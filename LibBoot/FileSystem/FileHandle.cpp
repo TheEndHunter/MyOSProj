@@ -31,15 +31,6 @@ namespace Boot::FileSystem
 			return;
 		}
 
-		if (i->FileSize == 0)
-		{
-			if (_FSDebugger != nullptr)
-			{
-				_FSDebugger->PrintErrorLine(u"FileHandle::FileHandle: i->FileSize == 0");
-			}
-			return;
-		}
-
 		Mode = mode;
 		Size = i->FileSize;
 		Info = *i;
@@ -52,95 +43,62 @@ namespace Boot::FileSystem
 		return FileHandle(file, i,mode,attribs);
 	}
 
-	BOOLEAN FileHandle::operator==(const FileHandle& right)
-	{
-		/*Compare all members for equality, if one fails return false, otherwise return true*/
-
-		return (_File == right._File) &&
-			(Mode == right.Mode) &&
-			(Size == right.Size) &&
-			(Info == right.Info) &&
-			(Attributes == right.Attributes);
-	}
-
-	BOOLEAN FileHandle::operator!=(const FileHandle& right)
-	{
-		return !(*this == right);
-	};
-
 	Efi::Status FileHandle::Read(UINTN* bufferSize, void* buffer)
 	{
+		if (_File == nullptr || bufferSize == nullptr || (*bufferSize != 0 && buffer == nullptr))
+			return Efi::Status::InvalidParameter;
 		return _File->Read(_File, bufferSize, buffer);
+	}
+
+	Efi::Status FileHandle::ReadAt(UINT64 offset, UINTN requested, UINTN* bytesRead, void* buffer)
+	{
+		if (bytesRead == nullptr)
+			return Efi::Status::InvalidParameter;
+		*bytesRead = 0;
+		if (_File == nullptr || (requested != 0 && buffer == nullptr))
+			return Efi::Status::InvalidParameter;
+		if (offset > Size)
+			return Efi::Status::InvalidParameter;
+		if (offset == Size || requested == 0)
+			return Efi::Status::Success;
+
+		const UINT64 remaining = Size - offset;
+		const UINTN boundedRequest = remaining < requested ? static_cast<UINTN>(remaining) : requested;
+		Efi::Status status = _File->SetPosition(_File, offset);
+		if (status != Efi::Status::Success)
+			return status;
+		*bytesRead = boundedRequest;
+		return _File->Read(_File, bytesRead, buffer);
 	}
 
 	Efi::Status FileHandle::Read(const UINTN bufferSize, void* buffer)
 	{
-		return _File->Read(_File, (UINTN*)&bufferSize, buffer);
-	}
-
-	Efi::Status FileHandle::Write(UINTN* bufferSize, void* buffer)
-	{
-		return _File->Write(_File, bufferSize, buffer);
-	}
-
-	Efi::Status FileHandle::Write(const UINTN bufferSize, void* buffer)
-	{
-		return _File->Write(_File, (UINTN*)&bufferSize, buffer);
+		UINTN requested = bufferSize;
+		return Read(&requested, buffer);
 	}
 
 	Efi::Status FileHandle::GetPosition(UINT64* position)
 	{
+		if (_File == nullptr || position == nullptr)
+			return Efi::Status::InvalidParameter;
 		return _File->GetPosition(_File, position);
 	}
 
 	Efi::Status FileHandle::SetPosition(const UINT64 position)
 	{
+		if (_File == nullptr)
+			return Efi::Status::InvalidParameter;
 		return _File->SetPosition(_File, position);
-	}
-
-	Efi::Status FileHandle::GetPosition(UINT64 position)
-	{
-		return _File->GetPosition(_File, &position);
-	}
-
-	Efi::Status FileHandle::GetInfo(Efi::Guid* infoType, UINTN* bufferSize, void* buffer)
-	{
-		return _File->GetInfo(_File, infoType, bufferSize, buffer);
-	}
-
-	Efi::Status FileHandle::SetInfo(Efi::Guid* infoType, UINTN bufferSize, void* buffer)
-	{
-		return _File->SetInfo(_File, infoType, bufferSize, buffer);
-	}
-
-	Efi::Status FileHandle::Flush()
-	{
-		return _File->Flush(_File);	
 	}
 
 	Efi::Status FileHandle::Close()
 	{
-		return _File->Close(_File);
-	}
-
-	Efi::Status FileHandle::Delete()
-	{
-		return _File->Delete(_File);
-	}
-
-    Efi::Status FileHandle::ReadAsync(Efi::FileIOToken* token)
-	{
-		return _File->ReadEx(_File, token);
-	}
-
-    Efi::Status FileHandle::WriteAsync(Efi::FileIOToken* token)
-	{
-		return _File->WriteEx(_File, token);
-	}
-
-    Efi::Status FileHandle::FlushAsync(Efi::FileIOToken* token)
-	{
-		return _File->FlushEx(_File, token);
+		if (_File == nullptr)
+			return Efi::Status::InvalidParameter;
+		Efi::Status status = _File->Close(_File);
+		if (status == Efi::Status::Success)
+			_File = nullptr;
+		return status;
 	}
 
 	void SetFileSystemDebugger(Debugging::Debugger* debugger)

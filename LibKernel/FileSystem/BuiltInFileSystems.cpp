@@ -1,4 +1,5 @@
 #include <FileSystem/VirtualFileSystem.h>
+#include <System/IO/BlockCacheDevice.h>
 #include <System/IO/FileSystems/Ext.h>
 #include <System/IO/FileSystems/FAT.h>
 #include <System/MemoryManagement/Allocator.h>
@@ -19,6 +20,9 @@ namespace Kernel::FileSystem
 		struct FATMountContext
 		{
 			Allocator* Memory = nullptr;
+			Kernel::IO::BlockCacheDevice Cache{};
+			void* CacheMemory = nullptr;
+			void* ExFATUpcaseTable = nullptr;
 			VolumeHandle Volume{};
 			FATVolume Filesystem{};
 		};
@@ -28,12 +32,13 @@ namespace Kernel::FileSystem
 			Allocator* Memory = nullptr;
 			FATMountContext* Mount = nullptr;
 			FATFileReference Reference{};
-			CHAR16 Name[256]{};
 		};
 
 		struct ExtMountContext
 		{
 			Allocator* Memory = nullptr;
+			Kernel::IO::BlockCacheDevice Cache{};
+			void* CacheMemory = nullptr;
 			VolumeHandle Volume{};
 			ExtVolume Filesystem{};
 		};
@@ -65,6 +70,32 @@ namespace Kernel::FileSystem
 			return allocator != nullptr && allocator->IsInitalized() ? allocator : nullptr;
 		}
 
+		FileStatus CreateCachedVolume(const VolumeHandle& volume, Allocator* allocator,
+			Kernel::IO::BlockCacheDevice& cache, void** cacheMemory, VolumeHandle* cachedVolume)
+		{
+			if (allocator == nullptr || cacheMemory == nullptr || cachedVolume == nullptr || !volume.IsValid())
+				return FileStatus::InvalidParameters;
+			if (volume.Device->BlockSize == 0 || volume.Device->BlockSize > 4096)
+				return FileStatus::Unsupported;
+
+			const UINTN cacheMemorySize = volume.Device->BlockSize * Kernel::IO::BlockCacheDevice::MaximumCachedBlocks;
+			*cacheMemory = allocator->AllocateZeroed(cacheMemorySize);
+			if (*cacheMemory == nullptr)
+				return FileStatus::NotEnoughMemory;
+
+			const BlockIoStatus status = cache.Initialize(*volume.Device, *cacheMemory, cacheMemorySize);
+			if (status != BlockIoStatus::Success)
+			{
+				allocator->Free(*cacheMemory);
+				*cacheMemory = nullptr;
+				return ConvertStatus(status);
+			}
+
+			*cachedVolume = volume;
+			cachedVolume->Device = cache.GetDevice();
+			return FileStatus::Success;
+		}
+
 		BlockIoStatus ProbeFAT(const VolumeHandle& volume)
 		{
 			FATVolume filesystem{};
@@ -81,17 +112,45 @@ namespace Kernel::FileSystem
 			Allocator* allocator = GetAllocator();
 			if (allocator == nullptr)
 				return FileStatus::NotOpen;
-			auto* context = static_cast<FATMountContext*>(allocator->AllocateZeroed(sizeof(FATMountContext)));
-			if (context == nullptr)
+			void* contextMemory = allocator->AllocateZeroed(sizeof(FATMountContext));
+			if (contextMemory == nullptr)
 				return FileStatus::NotEnoughMemory;
+			auto* context = new (contextMemory) FATMountContext{};
 			context->Memory = allocator;
-			context->Volume = volume;
-			const FileStatus status = ConvertStatus(FATVolume::Mount(*volume.Device, volume.FirstBlock,
-				volume.BlockCount, &context->Filesystem));
-			if (status != FileStatus::Success)
+			const FileStatus cacheStatus = CreateCachedVolume(volume, allocator, context->Cache,
+				&context->CacheMemory, &context->Volume);
+			if (cacheStatus != FileStatus::Success)
 			{
 				allocator->Free(context);
+				return cacheStatus;
+			}
+			const FileStatus status = ConvertStatus(FATVolume::Mount(*context->Volume.Device,
+				context->Volume.FirstBlock, context->Volume.BlockCount, &context->Filesystem));
+			if (status != FileStatus::Success)
+			{
+				allocator->Free(context->CacheMemory);
+				allocator->Free(context);
 				return status;
+			}
+			if (context->Filesystem.GetType() == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
+			{
+				constexpr UINTN UpcaseEntryCount = 65536;
+				context->ExFATUpcaseTable = allocator->AllocateZeroed(UpcaseEntryCount * sizeof(UINT16));
+				if (context->ExFATUpcaseTable == nullptr)
+				{
+					allocator->Free(context->CacheMemory);
+					allocator->Free(context);
+					return FileStatus::NotEnoughMemory;
+				}
+				const BlockIoStatus upcaseStatus = context->Filesystem.InitializeExFATUpcaseTable(
+					static_cast<UINT16*>(context->ExFATUpcaseTable), UpcaseEntryCount);
+				if (upcaseStatus != BlockIoStatus::Success)
+				{
+					allocator->Free(context->ExFATUpcaseTable);
+					allocator->Free(context->CacheMemory);
+					allocator->Free(context);
+					return ConvertStatus(upcaseStatus);
+				}
 			}
 			*fileSystemContext = context;
 			return FileStatus::Success;
@@ -110,6 +169,13 @@ namespace Kernel::FileSystem
 			if (capacity != 0 && filesystemEntries == nullptr)
 				return FileStatus::NotEnoughMemory;
 			const BlockIoStatus status = context->Filesystem.Enumerate(path, filesystemEntries, capacity, count);
+			if (*count > capacity)
+			{
+				if (filesystemEntries != nullptr)
+					context->Memory->Free(filesystemEntries);
+				*count = 0;
+				return FileStatus::IoError;
+			}
 			if (status == BlockIoStatus::Success || status == BlockIoStatus::BufferTooSmall)
 				for (UINTN index = 0; index < *count; ++index)
 				{
@@ -130,6 +196,9 @@ namespace Kernel::FileSystem
 			auto* context = static_cast<FATMountContext*>(fileSystemContext);
 			if (context == nullptr || context->Memory == nullptr)
 				return FileStatus::InvalidParameters;
+			if (context->ExFATUpcaseTable != nullptr)
+				context->Memory->Free(context->ExFATUpcaseTable);
+			context->Memory->Free(context->CacheMemory);
 			context->Memory->Free(context);
 			return FileStatus::Success;
 		}
@@ -148,32 +217,19 @@ namespace Kernel::FileSystem
 				return FileStatus::NotEnoughMemory;
 			context->Memory = mount->Memory;
 			context->Mount = mount;
-			UINTN nameLength = 0;
-			while (path[nameLength] != 0 && nameLength + 1 < sizeof(context->Name) / sizeof(context->Name[0]))
-				++nameLength;
-			if (path[nameLength] != 0)
-			{
-				mount->Memory->Free(context);
-				return FileStatus::InvalidParameters;
-			}
-			for (UINTN index = 0; index <= nameLength; ++index)
-			{
-				context->Name[index] = path[index];
-			}
-			if (mount->Filesystem.GetType() == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
-				for (UINTN index = 0; context->Name[index] != 0; ++index)
-					if (context->Name[index] == u'/' || context->Name[index] == u'\\')
-					{
-						mount->Memory->Free(context);
-						return FileStatus::Unsupported;
-					}
-			UINTN bytesRead = 0;
-			const BlockIoStatus lookup = mount->Filesystem.ReadRootFileAt(context->Name, 0, 0, nullptr,
-				&bytesRead, &context->Reference);
+			const BlockIoStatus lookup = mount->Filesystem.LookupPath(path, &context->Reference);
 			if (lookup != BlockIoStatus::Success)
 			{
 				mount->Memory->Free(context);
 				return ConvertStatus(lookup);
+			}
+			const BOOLEAN isExFat = context->Reference.Type == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT;
+			if ((isExFat && context->Reference.ExFatEntry.is_directory) ||
+				(!isExFat && (context->Reference.FatEntry.attributes &
+				Kernel::System::IO::FileSystems::FAT::FAT_ATTR_DIRECTORY) != 0))
+			{
+				mount->Memory->Free(context);
+				return FileStatus::InvalidParameters;
 			}
 			information->FileSize = context->Reference.Type == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT
 				? context->Reference.ExFatEntry.file_length : context->Reference.FatEntry.file_size;
@@ -193,8 +249,11 @@ namespace Kernel::FileSystem
 			auto* context = static_cast<FATFileContext*>(fileContext);
 			if (mount == nullptr || context == nullptr || context->Mount != mount)
 				return FileStatus::InvalidParameters;
-			return ConvertStatus(mount->Filesystem.ReadRootFileAt(context->Name, offset, requested,
-				buffer, bytesRead, &context->Reference));
+			if (context->Reference.Type == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
+				return ConvertStatus(mount->Filesystem.ReadFileAt(context->Reference.ExFatEntry, offset,
+					requested, buffer, bytesRead));
+			return ConvertStatus(mount->Filesystem.ReadFileAt(context->Reference.FatEntry, offset,
+				requested, buffer, bytesRead));
 		}
 
 		FileStatus CloseFATFile(void*, void* fileContext)
@@ -214,7 +273,8 @@ namespace Kernel::FileSystem
 
 		FileStatus GetFATFileInfo(void* fileSystemContext, const CHAR16* path, FileInfo* information)
 		{
-			if (path == nullptr || information == nullptr)
+			auto* mount = static_cast<FATMountContext*>(fileSystemContext);
+			if (mount == nullptr || path == nullptr || information == nullptr)
 				return FileStatus::InvalidParameters;
 			UINTN index = 0;
 			while (path[index] == u'/' || path[index] == u'\\')
@@ -225,11 +285,23 @@ namespace Kernel::FileSystem
 				information->Attribute = FileAttribute::ReadOnly | FileAttribute::Directory;
 				return FileStatus::Success;
 			}
-			void* fileContext = nullptr;
-			const FileStatus status = OpenFATFile(fileSystemContext, path, FileMode::Read, information, &fileContext);
-			if (status == FileStatus::Success)
-				CloseFATFile(fileSystemContext, fileContext);
-			return status;
+			FATFileReference reference{};
+			const BlockIoStatus status = mount->Filesystem.LookupPath(path, &reference);
+			if (status != BlockIoStatus::Success)
+				return ConvertStatus(status);
+			if (reference.Type == Kernel::System::IO::FileSystems::FAT::FATType::ExFAT)
+			{
+				information->FileSize = reference.ExFatEntry.file_length;
+				information->Attribute = FileAttribute::ReadOnly |
+					(reference.ExFatEntry.attributes & FileAttribute::ValidAttrib);
+			}
+			else
+			{
+				information->FileSize = reference.FatEntry.file_size;
+				information->Attribute = FileAttribute::ReadOnly |
+					(reference.FatEntry.attributes & FileAttribute::ValidAttrib);
+			}
+			return FileStatus::Success;
 		}
 
 		FileStatus EnumerateFAT(void* fileSystemContext, const CHAR16* path,
@@ -246,6 +318,13 @@ namespace Kernel::FileSystem
 				return FileStatus::NotEnoughMemory;
 			const BlockIoStatus status = context->Filesystem.EnumerateDirectory(path,
 				filesystemEntries, capacity, count);
+			if (*count > capacity)
+			{
+				if (filesystemEntries != nullptr)
+					context->Memory->Free(filesystemEntries);
+				*count = 0;
+				return FileStatus::IoError;
+			}
 			if (status == BlockIoStatus::Success || status == BlockIoStatus::BufferTooSmall)
 				for (UINTN index = 0; index < *count; ++index)
 				{
@@ -274,14 +353,22 @@ namespace Kernel::FileSystem
 			Allocator* allocator = GetAllocator();
 			if (allocator == nullptr)
 				return FileStatus::NotOpen;
-			auto* context = static_cast<ExtMountContext*>(allocator->AllocateZeroed(sizeof(ExtMountContext)));
-			if (context == nullptr)
+			void* contextMemory = allocator->AllocateZeroed(sizeof(ExtMountContext));
+			if (contextMemory == nullptr)
 				return FileStatus::NotEnoughMemory;
+			auto* context = new (contextMemory) ExtMountContext{};
 			context->Memory = allocator;
-			context->Volume = volume;
-			const FileStatus status = ConvertStatus(ExtVolume::Mount(volume, &context->Filesystem));
+			const FileStatus cacheStatus = CreateCachedVolume(volume, allocator, context->Cache,
+				&context->CacheMemory, &context->Volume);
+			if (cacheStatus != FileStatus::Success)
+			{
+				allocator->Free(context);
+				return cacheStatus;
+			}
+			const FileStatus status = ConvertStatus(ExtVolume::Mount(context->Volume, &context->Filesystem));
 			if (status != FileStatus::Success)
 			{
+				allocator->Free(context->CacheMemory);
 				allocator->Free(context);
 				return status;
 			}
@@ -294,6 +381,7 @@ namespace Kernel::FileSystem
 			auto* context = static_cast<ExtMountContext*>(fileSystemContext);
 			if (context == nullptr || context->Memory == nullptr)
 				return FileStatus::InvalidParameters;
+			context->Memory->Free(context->CacheMemory);
 			context->Memory->Free(context);
 			return FileStatus::Success;
 		}
@@ -370,7 +458,7 @@ namespace Kernel::FileSystem
 		}
 
 		const CHAR8 FATName[] = u8"FAT";
-		const CHAR8 ExtName[] = u8"ext2/3";
+		const CHAR8 ExtName[] = u8"ext2/3/4";
 		const FileSystemDriver FATDriver = {
 			FATName, ProbeFAT, MountFAT, UnmountFAT, OpenFATFile, ReadFATFile,
 			nullptr, FlushFATFile, CloseFATFile, nullptr, GetFATFileInfo, EnumerateFAT, nullptr

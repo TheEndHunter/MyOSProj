@@ -75,7 +75,7 @@ extern "C" {
 #pragma comment(linker, "/include:___xp_z")
 #pragma comment(linker, "/include:___xt_a")
 #pragma comment(linker, "/include:___xt_z")
-#pragma comment(linker, "/include:___CRT_STUBS_SENTINEL")
+#pragma comment(linker, "/include:_CRT_STUBS_SENTINEL")
 #else
 #pragma comment(linker, "/include:__xc_a")
 #pragma comment(linker, "/include:__xc_z")

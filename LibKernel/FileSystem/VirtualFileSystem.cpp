@@ -138,9 +138,18 @@ namespace Kernel::FileSystem
 			if (context == nullptr || context->Mount == nullptr || bytesRead == nullptr ||
 				(requested != 0 && buffer == nullptr))
 				return FileStatus::InvalidParameters;
+			*bytesRead = 0;
 			const FileSystemDriver* driver = context->Mount->Driver;
-			return driver->ReadAt == nullptr ? FileStatus::Unsupported
-				: driver->ReadAt(context->Mount->Context, context->DriverContext, offset, requested, bytesRead, buffer);
+			if (driver->ReadAt == nullptr)
+				return FileStatus::Unsupported;
+			const FileStatus status = driver->ReadAt(context->Mount->Context, context->DriverContext,
+				offset, requested, bytesRead, buffer);
+			if (*bytesRead > requested)
+			{
+				*bytesRead = 0;
+				return FileStatus::IoError;
+			}
+			return status;
 		}
 
 		FileStatus WriteAt(void* opaque, UINT64 offset, UINTN requested, UINTN* bytesWritten, const void* buffer)
@@ -149,9 +158,18 @@ namespace Kernel::FileSystem
 			if (context == nullptr || context->Mount == nullptr || bytesWritten == nullptr ||
 				(requested != 0 && buffer == nullptr))
 				return FileStatus::InvalidParameters;
+			*bytesWritten = 0;
 			const FileSystemDriver* driver = context->Mount->Driver;
-			return driver->WriteAt == nullptr ? FileStatus::Unsupported
-				: driver->WriteAt(context->Mount->Context, context->DriverContext, offset, requested, bytesWritten, buffer);
+			if (driver->WriteAt == nullptr)
+				return FileStatus::Unsupported;
+			const FileStatus status = driver->WriteAt(context->Mount->Context, context->DriverContext,
+				offset, requested, bytesWritten, buffer);
+			if (*bytesWritten > requested)
+			{
+				*bytesWritten = 0;
+				return FileStatus::IoError;
+			}
+			return status;
 		}
 
 		FileStatus FlushFile(void* opaque)
@@ -540,33 +558,32 @@ namespace Kernel::FileSystem
 			return FileStatus::NotOpen;
 		const FileStatus status = mount->Driver->Enumerate == nullptr ? FileStatus::Unsupported
 			: mount->Driver->Enumerate(mount->Context, relativePath, entries, capacity, count);
+		if (*count > capacity)
+		{
+			*count = 0;
+			ReleaseMount(mount);
+			return FileStatus::IoError;
+		}
 		if (status == FileStatus::Success)
 		{
-			if (*count > capacity)
+			for (UINTN index = 0; index < *count; ++index)
 			{
-				*count = 0;
-				ReleaseMount(mount);
-				return FileStatus::IoError;
-			}
-			else
-				for (UINTN index = 0; index < *count; ++index)
-				{
-					BOOLEAN terminated = FALSE;
-					for (UINTN character = 0; character < MaximumPathLength; ++character)
-						if (entries[index].Name[character] == 0)
-						{
-							terminated = TRUE;
-							break;
-						}
-					if (!terminated)
+				BOOLEAN terminated = FALSE;
+				for (UINTN character = 0; character < MaximumPathLength; ++character)
+					if (entries[index].Name[character] == 0)
 					{
-						*count = 0;
-						ReleaseMount(mount);
-						return FileStatus::IoError;
+						terminated = TRUE;
+						break;
 					}
-					entries[index].Info.Size = sizeof(FileInfo);
-					entries[index].Info.FileName = entries[index].Name;
+				if (!terminated)
+				{
+					*count = 0;
+					ReleaseMount(mount);
+					return FileStatus::IoError;
 				}
+				entries[index].Info.Size = sizeof(FileInfo);
+				entries[index].Info.FileName = entries[index].Name;
+			}
 		}
 		ReleaseMount(mount);
 		return status;

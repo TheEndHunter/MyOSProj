@@ -48,7 +48,9 @@
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="TypeDefs.cpp" />
+    <ClCompile Include="TypeDefs.cpp">
+      <IntrinsicFunctions>false</IntrinsicFunctions>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <!-- UEFI is intentionally not a LibCPP dependency. -->
@@ -70,7 +72,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
     <UseDebugLibraries>false</UseDebugLibraries>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <!-- Consolidated defaults applied for all configurations/platforms -->

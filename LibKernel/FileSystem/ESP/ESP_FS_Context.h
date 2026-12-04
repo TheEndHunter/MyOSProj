@@ -42,6 +42,7 @@ namespace Kernel::FileSystem::ESP
 		VolumeLabel GetVolumeLabel() const;
 		DirectoryInfo GetDirectoryInfo() const;
 		DirectoryInfo GetDirectoryInfo(const CHAR16* path);
+		// Returns an allocator-owned array; length is the entry count and FileName pointers share the allocation.
 		FileInfo* EnumerateFiles(OUT UINT64* length);
 		FileInfo GetFileInfo(const CHAR16* path);
 

@@ -44,17 +44,10 @@ namespace Boot::Graphics::Font
 			return nullptr;
 		}
 
-		if (handle == Boot::FileSystem::Empty_FileHandle)
-		{
-			_fontDebugger->PrintInfoLine(u"Failed To Open File, Invalid file Handle");
-			fsCtx->LastStatus = Efi::Status::EndOfFile;
-			return nullptr;
-		}
-
 		if (!handle.IsValid())
 		{
 			_fontDebugger->PrintInfoLine(u"Failed To Open File, Invalid file Pointer");
-			fsCtx->LastStatus = Efi::Status::CrcError;
+			fsCtx->LastStatus = Efi::Status::DeviceError;
 			return nullptr;
 		}
 
@@ -115,17 +108,10 @@ namespace Boot::Graphics::Font
 			return nullptr;
 		}
 
-		if (handle == Boot::FileSystem::Empty_FileHandle)
-		{
-			_fontDebugger->PrintInfoLine(u"Failed To Open File, Invalid file Handle");
-			fsCtx->LastStatus = Efi::Status::EndOfFile;
-			return nullptr;
-		}
-
 		if (!handle.IsValid())
 		{
 			_fontDebugger->PrintInfoLine(u"Failed To Open File, Invalid file Pointer");
-			fsCtx->LastStatus = Efi::Status::CrcError;
+			fsCtx->LastStatus = Efi::Status::DeviceError;
 			return nullptr;
 		}
 

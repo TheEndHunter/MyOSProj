@@ -165,6 +165,16 @@ namespace Kernel::System::IO::FileSystems::FAT
         CHAR16   file_name[15];          // Holds exactly 15 UTF-16LE characters
     };
 
+    struct ExFATUpcaseTableEntry
+    {
+        UINT8 entry_type;
+        UINT8 reserved1[3];
+        UINT32 checksum;
+        UINT8 reserved2[12];
+        UINT32 first_cluster;
+        UINT64 data_length;
+    };
+
 #pragma pack(pop)
 
     enum FATAttributes : UINT8 {
@@ -186,6 +196,7 @@ namespace Kernel::System::IO::FileSystems::FAT
     static_assert(sizeof(ExFATFileEntry) == 32, "exFAT structure framing layout alignment exception!");
     static_assert(sizeof(ExFATStreamExtensionEntry) == 32, "exFAT structure framing layout alignment exception!");
     static_assert(sizeof(ExFATFileNameEntry) == 32, "exFAT structure framing layout alignment exception!");
+    static_assert(sizeof(ExFATUpcaseTableEntry) == 32, "exFAT upcase table entry layout mismatch!");
 
     // Pass MBRPartitionEntry::StartingLBA or GPTPartitionEntry::start_lba as the partition start.
     namespace FAT12Helpers
@@ -307,19 +318,24 @@ namespace Kernel::System::IO::FileSystems::FAT
         FAT16BootSector m_fat16{};
         FAT32BootSector m_fat32{};
         ExFATBootSector m_exfat{};
+        const UINT16* m_exfatUpcaseTable = nullptr;
 
         Kernel::IO::BlockIoStatus ReadFileData(UINT32 firstCluster, UINT64 fileSize, bool isContiguous, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
         Kernel::IO::BlockIoStatus ReadFileDataAt(UINT32 firstCluster, UINT64 fileSize, bool isContiguous, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead) const;
+        CHAR16 FoldExFATCase(CHAR16 character) const;
         Kernel::IO::BlockIoStatus ResolveFATFilePath(const CHAR16* path, FATFileReference* file) const;
+        Kernel::IO::BlockIoStatus ResolveExFATFilePath(const CHAR16* path, FATFileReference* file) const;
         Kernel::IO::BlockIoStatus ReadRootFileInternal(const CHAR16* fileName, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead, BOOLEAN requireComplete, FATFileReference* cachedFile) const;
 
     public:
         static Kernel::IO::BlockIoStatus Mount(const Kernel::IO::BlockDevice& device, UINT64 partitionStartLba, UINT64 partitionBlockCount, FATVolume* volume);
         static Kernel::IO::BlockIoStatus MountFirstRecognizedVolume(const Kernel::IO::BlockDevice& device, FATVolume* volume);
+        Kernel::IO::BlockIoStatus InitializeExFATUpcaseTable(UINT16* table, UINTN entryCount);
         bool IsMounted() const { return m_device != nullptr && m_type != FATType::Unknown; }
         FATType GetType() const { return m_type; }
         UINT64 GetPartitionStartLba() const { return m_partitionStartLba; }
         UINT64 GetPartitionBlockCount() const { return m_partitionBlockCount; }
+        Kernel::IO::BlockIoStatus LookupPath(const CHAR16* path, FATFileReference* file) const;
         Kernel::IO::BlockIoStatus ReadRootFile(const CHAR16* fileName, UINTN bufferSize, void* buffer, UINTN* bytesRead) const;
         Kernel::IO::BlockIoStatus ReadRootFileAt(const CHAR16* fileName, UINT64 offset, UINTN requested, void* buffer, UINTN* bytesRead, FATFileReference* cachedFile = nullptr) const;
         Kernel::IO::BlockIoStatus EnumerateDirectory(const CHAR16* path, FATDirectoryEntryInfo* entries,
