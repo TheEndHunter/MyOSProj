@@ -51,6 +51,19 @@ CpuWaitForInterrupt
     WFI
     RET
 
+    EXPORT SaveAndDisableCpuInterrupts
+SaveAndDisableCpuInterrupts
+    MRS     X0, DAIF
+    MSR     DAIFSet, #0x2
+    ISB
+    RET
+
+    EXPORT RestoreCpuInterrupts
+RestoreCpuInterrupts
+    MSR     DAIF, X0
+    ISB
+    RET
+
     EXPORT CpuHaltForever
 CpuHaltForever
     MSR     DAIFSet, #0xF

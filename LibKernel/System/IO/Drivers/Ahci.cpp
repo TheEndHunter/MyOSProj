@@ -149,6 +149,7 @@ namespace
 	UINTN ControllerCount = 0;
 	UINTN DeviceCount = 0;
 	UINTN InterruptDrivenControllerCount = 0;
+	volatile UINT64 InterruptHandlerInvocationCount = 0;
 	BOOLEAN InitializationAttempted = FALSE;
 	BOOLEAN InterruptHandlerRegistered = FALSE;
 	BOOLEAN TransferInProgress = FALSE;
@@ -541,6 +542,7 @@ namespace
 				const auto status = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
 					AhciInterruptVector,
 					[](UINTN, VOID_PTR, VOID_PTR) {
+						InterruptHandlerInvocationCount = InterruptHandlerInvocationCount + 1;
 						for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
 							for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
 							{
@@ -630,5 +632,10 @@ namespace Kernel::IO::Drivers
 	BOOLEAN AhciController::UsesHardwareInterrupts()
 	{
 		return InterruptDrivenControllerCount != 0;
+	}
+
+	UINT64 AhciController::GetInterruptHandlerInvocationCount()
+	{
+		return InterruptHandlerInvocationCount;
 	}
 }

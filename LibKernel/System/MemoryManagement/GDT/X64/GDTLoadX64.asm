@@ -4,6 +4,7 @@ OPTION CASEMAP:NONE
 PUBLIC GDT_Load
 
 GDT_Load PROC
+    cli
     lgdt fword ptr [rcx]
     push 08h
     lea rax, reload_cs

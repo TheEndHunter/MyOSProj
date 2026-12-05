@@ -13,5 +13,6 @@ namespace Kernel::IO::Drivers
 		static UINTN GetDeviceCount();
 		static BlockDevice* GetDevice(UINTN index);
 		static BOOLEAN UsesHardwareInterrupts();
+		static UINT64 GetInterruptHandlerInvocationCount();
 	};
 }

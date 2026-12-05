@@ -166,6 +166,8 @@
     <ClInclude Include="System\Boot\BootInformation.h" />
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
+    <ClInclude Include="System\Interrupts\KernelPanic.h" />
+    <ClInclude Include="System\Interrupts\TrapFrameX64.h" />
     <ClInclude Include="System\IO\BlockCacheDevice.h" />
     <ClInclude Include="System\IO\FileSystems\Ext.h" />
     <ClInclude Include="System\IO\Partitions\Partitioning.h" />
@@ -207,9 +209,12 @@
     <ClInclude Include="System\Memory\VirtualMemoryManager.h" />
     <ClInclude Include="System\Optional.h" />
     <ClInclude Include="System\Processes\ProcessManager.h" />
+    <ClInclude Include="System\Processes\ThreadManager.h" />
     <ClInclude Include="System\Architecture\CpuArchitecture.h" />
     <ClInclude Include="System\Processes\SecurityManager.h" />
+    <ClInclude Include="System\Synchronization\IrqSpinLock.h" />
     <ClInclude Include="System\Synchronization\SpinLock.h" />
+    <ClInclude Include="System\Time\KernelClock.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <ItemGroup>
@@ -243,9 +248,11 @@
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
+    <ClCompile Include="System\Interrupts\KernelPanic.cpp" />
     <ClCompile Include="System\IO\BlockCacheDevice.cpp" />
     <ClCompile Include="System\IO\FileSystems\Ext.cpp" />
     <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />
+    <ClCompile Include="System\Kernel.cpp" />
     <ClCompile Include="System\KernelConsole.cpp" />
     <ClCompile Include="System\Environment\String.cpp" />
     <ClCompile Include="System\Environment\Unicode\UTFCHAR.cpp" />
@@ -271,8 +278,10 @@
     <ClCompile Include="System\Memory\VirtualMemoryManager.cpp" />
     <ClCompile Include="System\Memory\VirtualMemoryManagerARM64.cpp" />
     <ClCompile Include="System\Processes\ProcessManager.cpp" />
+    <ClCompile Include="System\Processes\ThreadManager.cpp" />
     <ClCompile Include="System\Architecture\CpuArchitecture.cpp" />
     <ClCompile Include="System\Processes\SecurityManager.cpp" />
+    <ClCompile Include="System\Time\KernelClock.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="CRT\StackProbeRISCV.asm" />
@@ -290,6 +299,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ItemGroup Condition="'$(Platform)' == 'ARM64'">
     <Marmasm Include="CRT\StackProbeARM64.asm" />
+    <Marmasm Include="System\Architecture\CpuContextARM64.asm" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="System\Interrupts\InterruptStubsX64.asm" Condition="'$(Platform)' == 'x64'" />

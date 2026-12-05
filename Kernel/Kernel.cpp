@@ -9,45 +9,259 @@
 #include <System/KernelConsole.h>
 #include <System/MemoryManagement/Allocator.h>
 #include <System/Memory/VirtualMemoryManager.h>
+#include <System/MemoryManagement/GDT/GDT.h>
 #include <System/Processes/ProcessManager.h>
+#include <System/Processes/ThreadManager.h>
+#include <System/Processes/SecurityManager.h>
 #include <System/Architecture/CpuArchitecture.h>
+#include <System/Time/KernelClock.h>
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
 #include <System/IO/Partitions/Partitioning.h>	
+#include <System/IO/FileSystems/FAT.h>
+#include <System/IO/FileSystems/Ext.h>
 #include <FileSystem/VirtualFileSystem.h>
+
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_BREAKPOINT)
+extern "C" void CDECL TriggerKernelBreakpoint();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_PAGE_FAULT)
+extern "C" void CDECL TriggerKernelPageFault();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_NMI_VECTOR)
+extern "C" void CDECL TriggerKernelNmiVector();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+extern "C" void CDECL PanicInitializeSerial();
+extern "C" void CDECL KernelDiagnosticWriteSerial(const CHAR8* text, UINTN length);
+extern "C" UINT64 CDECL ReadCurrentPageTableRoot();
+extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
+extern "C" void CDECL ClobberKernelExtendedState();
+#endif
 
 namespace
 {
+#if defined(KERNEL_ARCH_X64)
+	alignas(16) UINT8 g_ringTransitionStack[16 * 1024]{};
+	alignas(16) UINT8 g_doubleFaultStack[16 * 1024]{};
+	alignas(16) UINT8 g_nmiStack[16 * 1024]{};
+	alignas(16) UINT8 g_machineCheckStack[16 * 1024]{};
+	alignas(16) UINT8 g_pageFaultStack[16 * 1024]{};
+#endif
+
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
 	Kernel::IO::Pci::PciDeviceIdentity g_pciDevices[128]{};
 	constexpr UINTN MaximumPartitionAdapters = 32;
+	constexpr UINTN MaximumMountedVolumes = 32;
 	Kernel::IO::Partitions::PartitionBlockDevice g_partitionAdapters[MaximumPartitionAdapters]{};
 	UINTN g_partitionAdapterCount = 0;
 	UINT8 g_sectorZero[4096]{};
 	UINTN g_nextMountIndex = 0;
+	UINTN g_mountedVolumeIndices[MaximumMountedVolumes]{};
+	UINTN g_mountedVolumeCount = 0;
 	void WriteDecimal(Kernel::System::Console& console, UINTN value);
+
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+	constexpr UINTN ExtendedStateDiagnosticVector = 0xF1;
+	constexpr UINTN VfsDiagnosticEntryCapacity = 64;
+	Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticEntries[VfsDiagnosticEntryCapacity]{};
+	Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticNestedEntries[VfsDiagnosticEntryCapacity]{};
+	volatile UINTN g_extendedStateInterruptCount = 0;
+	BOOLEAN g_extendedStateDiagnosticsPassed = FALSE;
+	BOOLEAN g_addressSpaceDiagnosticsPassed = FALSE;
+	BOOLEAN g_capabilityDiagnosticsPassed = FALSE;
+	BOOLEAN g_kernelClockDiagnosticsPassed = FALSE;
+	BOOLEAN g_partitionDiagnosticsPassed = FALSE;
+	BOOLEAN g_fat12DiagnosticsPassed = FALSE;
+	BOOLEAN g_extDiagnosticsPassed = FALSE;
+	BOOLEAN g_exFatDiagnosticsPassed = FALSE;
+	BOOLEAN g_threadManagerDiagnosticsPassed = FALSE;
+	BOOLEAN g_ahciInterruptDiagnosticPassed = FALSE;
+	BOOLEAN g_ahciInterruptDiagnosticExecuted = FALSE;
+	BOOLEAN g_timerDiagnosticsPassed = FALSE;
+	BOOLEAN g_interruptWaitDiagnosticsPassed = FALSE;
+	BOOLEAN g_vfsDiagnosticsPassed = FALSE;
+	BOOLEAN g_contextSwitchDiagnosticsPassed = FALSE;
+	BOOLEAN g_irqSpinLockDiagnosticsPassed = FALSE;
+	alignas(16) UINT8 g_contextSwitchStack[16 * 1024]{};
+	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchContext{};
+	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchReturnContext{};
+	volatile UINTN g_contextSwitchDiagnosticPhase = 0;
+	volatile BOOLEAN g_contextSwitchDiagnosticStackValid = FALSE;
+	Kernel::System::Processes::ProcessId g_capabilityDiagnosticProcessId = 0;
+	UINT64 g_capabilityDiagnosticAddressA = 0;
+	UINT64 g_capabilityDiagnosticAddressC = 0;
+
+	BOOLEAN DiagnosticCapabilityPolicy(Kernel::System::Processes::ProcessId processId,
+		const Kernel::System::Processes::CapabilityRequest& request, VOID_PTR)
+	{
+		return processId == g_capabilityDiagnosticProcessId &&
+			request.Type == Kernel::System::Processes::CapabilityType::MemoryMap &&
+			request.AccessMask == static_cast<UINT32>(Kernel::System::Processes::MemoryMapAccess::Read) &&
+			(request.ResourceId == g_capabilityDiagnosticAddressA ||
+				request.ResourceId == g_capabilityDiagnosticAddressC);
+	}
+
+	void ExtendedStateDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
+	{
+		g_extendedStateInterruptCount = g_extendedStateInterruptCount + 1;
+		ClobberKernelExtendedState();
+	}
+
+	void CpuContextDiagnosticEntry(VOID_PTR)
+	{
+		UINT8 stackMarker = 0;
+		const UINTN stackAddress = reinterpret_cast<UINTN>(&stackMarker);
+		const UINTN stackStart = reinterpret_cast<UINTN>(g_contextSwitchStack);
+		g_contextSwitchDiagnosticStackValid = stackAddress >= stackStart &&
+			stackAddress - stackStart < sizeof(g_contextSwitchStack);
+		g_contextSwitchDiagnosticPhase = 1;
+		if (Kernel::System::Architecture::CpuArchitecture::SwitchContext(
+			&g_contextSwitchContext, &g_contextSwitchReturnContext) !=
+			Kernel::System::Architecture::CpuArchitectureStatus::Success)
+		{
+			g_contextSwitchDiagnosticPhase = 3;
+			return;
+		}
+		g_contextSwitchDiagnosticPhase = 2;
+	}
+
+	void IrqLockDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
+	{
+	}
+
+	struct ThreadManagerDiagnosticState
+	{
+		UINTN EntryCount = 0;
+		UINTN ResumeCount = 0;
+		Kernel::System::Processes::ThreadManagerStatus YieldStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	};
+
+	void CooperativeThreadDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ThreadManagerDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		++state->EntryCount;
+		state->YieldStatus = Kernel::System::Processes::ThreadManager::Yield();
+		++state->ResumeCount;
+	}
+
+	struct ThreadEventDiagnosticState
+	{
+		Kernel::System::Processes::KernelEvent* Event = nullptr;
+		Kernel::System::Processes::KernelThreadId WaiterId = 0;
+		Kernel::System::Processes::ThreadManagerStatus WaitStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		Kernel::System::Processes::ThreadManagerStatus SignalStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		Kernel::System::Processes::ThreadManagerStatus QueryStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		UINTN CompletedWaits = 0;
+	};
+
+	void ThreadEventWaitDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ThreadEventDiagnosticState*>(argument);
+		if (state == nullptr || state->Event == nullptr)
+			return;
+		state->WaitStatus = Kernel::System::Processes::ThreadManager::WaitForEvent(*state->Event);
+		if (state->WaitStatus == Kernel::System::Processes::ThreadManagerStatus::Success)
+			++state->CompletedWaits;
+	}
+
+	void ThreadEventSignalDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ThreadEventDiagnosticState*>(argument);
+		if (state == nullptr || state->Event == nullptr || state->WaiterId == 0)
+			return;
+		for (;;)
+		{
+			Kernel::System::Processes::KernelThreadInformation information{};
+			state->QueryStatus = Kernel::System::Processes::ThreadManager::GetInformation(
+				state->WaiterId, &information);
+			if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+				return;
+			if (information.State == Kernel::System::Processes::KernelThreadState::Blocked)
+				break;
+			state->QueryStatus = Kernel::System::Processes::ThreadManager::Yield();
+			if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+				return;
+		}
+		state->SignalStatus = Kernel::System::Processes::ThreadManager::SignalEvent(*state->Event);
+	}
+
+	struct ThreadJoinDiagnosticState
+	{
+		Kernel::System::Processes::KernelThreadId TargetId = 0;
+		Kernel::System::Processes::ThreadManagerStatus JoinStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		UINTN TargetCompletions = 0;
+		UINTN JoinCompletions = 0;
+	};
+
+	void ThreadJoinTargetDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ThreadJoinDiagnosticState*>(argument);
+		if (state != nullptr)
+			++state->TargetCompletions;
+	}
+
+	void ThreadJoinerDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ThreadJoinDiagnosticState*>(argument);
+		if (state == nullptr || state->TargetId == 0)
+			return;
+		state->JoinStatus = Kernel::System::Processes::ThreadManager::Join(state->TargetId);
+		if (state->JoinStatus == Kernel::System::Processes::ThreadManagerStatus::Success)
+			++state->JoinCompletions;
+	}
+
+	BOOLEAN CaptureInterruptEnableState(BOOLEAN* enabled)
+	{
+		if (enabled == nullptr)
+			return FALSE;
+		Kernel::System::Architecture::CpuInterruptState state{};
+		if (Kernel::System::Architecture::CpuArchitecture::SaveAndDisableInterrupts(&state) !=
+			Kernel::System::Architecture::CpuArchitectureStatus::Success)
+			return FALSE;
+		*enabled = (state.Value & (1U << 9)) != 0;
+		return Kernel::System::Architecture::CpuArchitecture::RestoreInterrupts(state) ==
+			Kernel::System::Architecture::CpuArchitectureStatus::Success;
+	}
+#endif
+
+	void BuildVolumeMountPath(UINTN mountIndex, CHAR16 mountPath[16])
+	{
+		mountPath[0] = u'\\';
+		mountPath[1] = u'v';
+		mountPath[2] = u'o';
+		mountPath[3] = u'l';
+		CHAR16 digits[10]{};
+		UINTN digitCount = 0;
+		do
+		{
+			digits[digitCount++] = static_cast<CHAR16>(u'0' + mountIndex % 10);
+			mountIndex /= 10;
+		} while (mountIndex != 0);
+		for (UINTN index = 0; index < digitCount; ++index)
+			mountPath[4 + index] = digits[digitCount - index - 1];
+		mountPath[4 + digitCount] = 0;
+	}
 
 	BOOLEAN MountVolume(Kernel::System::Console& console, const Kernel::FileSystem::VolumeHandle& volume)
 	{
-		if (g_nextMountIndex >= 32)
+		if (g_nextMountIndex >= MaximumMountedVolumes)
 		{
 			constexpr CHAR8 capacityMessage[] = u8"\r\nVFS mount table capacity reached.\r\n";
 			console.Write(capacityMessage, sizeof(capacityMessage) - 1);
 			return FALSE;
 		}
-		CHAR16 mountPath[16] = { u'\\', u'v', u'o', u'l' };
-		CHAR16 digits[10]{};
-		UINTN digitCount = 0;
-		UINTN value = g_nextMountIndex++;
-		do
-		{
-			digits[digitCount++] = static_cast<CHAR16>(u'0' + value % 10);
-			value /= 10;
-		} while (value != 0);
-		for (UINTN index = 0; index < digitCount; ++index)
-			mountPath[4 + index] = digits[digitCount - index - 1];
-		mountPath[4 + digitCount] = 0;
+		const UINTN mountIndex = g_nextMountIndex++;
+		CHAR16 mountPath[16]{};
+		BuildVolumeMountPath(mountIndex, mountPath);
 
 		const CHAR8* driverName = nullptr;
 		const Kernel::FileSystem::FileStatus status = Kernel::FileSystem::VirtualFileSystem::MountVolume(
@@ -72,8 +286,9 @@ namespace
 		console.Write(driverName, driverNameLength);
 		constexpr CHAR8 atMessage[] = u8" at volume ";
 		console.Write(atMessage, sizeof(atMessage) - 1);
-		WriteDecimal(console, g_nextMountIndex - 1);
+		WriteDecimal(console, mountIndex);
 		console.Write("\r\n", 2);
+		g_mountedVolumeIndices[g_mountedVolumeCount++] = mountIndex;
 		return TRUE;
 	}
 
@@ -102,6 +317,1255 @@ namespace
 		while (length != 0)
 			console.Write(&digits[--length], 1);
 	}
+
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text, UINTN length)
+	{
+		console.Write(text, length);
+		KernelDiagnosticWriteSerial(text, length);
+	}
+
+	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text)
+	{
+		UINTN length = 0;
+		while (text[length] != 0)
+			++length;
+		WriteDiagnosticText(console, text, length);
+	}
+
+	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result)
+	{
+		WriteDiagnosticText(console, u8"[KTEST] ");
+		WriteDiagnosticText(console, name);
+		WriteDiagnosticText(console, u8": ");
+		WriteDiagnosticText(console, result);
+		WriteDiagnosticText(console, u8"\r\n");
+	}
+
+	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value)
+	{
+		static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
+		WriteDiagnosticText(console, u8"0x");
+		for (INT32 shift = 60; shift >= 0; shift -= 4)
+			WriteDiagnosticText(console, &digits[(value >> shift) & 0xF], 1);
+	}
+
+	BOOLEAN BuildVfsEntryPath(const CHAR16* mountPath, const CHAR16* entryName, CHAR16* path,
+		UINTN pathCapacity)
+	{
+		if (mountPath == nullptr || entryName == nullptr || path == nullptr || pathCapacity < 2)
+			return FALSE;
+		UINTN mountLength = 0;
+		while (mountLength < pathCapacity && mountPath[mountLength] != 0)
+			++mountLength;
+		UINTN entryLength = 0;
+		while (entryLength < pathCapacity && entryName[entryLength] != 0)
+			++entryLength;
+		if (mountLength == 0 || mountLength >= pathCapacity || entryLength == 0 ||
+			entryLength >= pathCapacity - mountLength - 1)
+			return FALSE;
+		for (UINTN index = 0; index < mountLength; ++index)
+			path[index] = mountPath[index];
+		path[mountLength] = u'\\';
+		for (UINTN index = 0; index < entryLength; ++index)
+			path[mountLength + 1 + index] = entryName[index];
+		path[mountLength + 1 + entryLength] = 0;
+		return TRUE;
+	}
+
+	struct PartitionDiagnosticDisk
+	{
+		UINT8 Bytes[8 * 512]{};
+		UINTN ReadCount = 0;
+	};
+
+	PartitionDiagnosticDisk g_partitionDiagnosticDisk{};
+
+	Kernel::IO::BlockIoStatus ReadPartitionDiagnosticDisk(void* context, UINT64 firstBlock,
+		UINTN blockCount, void* buffer)
+	{
+		auto* disk = static_cast<PartitionDiagnosticDisk*>(context);
+		if (disk == nullptr || buffer == nullptr || firstBlock >= 8 || blockCount > 8 - firstBlock)
+			return Kernel::IO::BlockIoStatus::OutOfRange;
+		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
+		const UINTN byteCount = blockCount * 512;
+		auto* destination = static_cast<UINT8*>(buffer);
+		for (UINTN index = 0; index < byteCount; ++index)
+			destination[index] = disk->Bytes[offset + index];
+		++disk->ReadCount;
+		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	const Kernel::IO::BlockDeviceOperations PartitionDiagnosticOperations = {
+		&ReadPartitionDiagnosticDisk, nullptr, nullptr
+	};
+
+	struct Fat12DiagnosticDisk
+	{
+		UINT8 Bytes[16 * 512]{};
+	};
+
+	Fat12DiagnosticDisk g_fat12DiagnosticDisk{};
+
+	Kernel::IO::BlockIoStatus ReadFat12DiagnosticDisk(void* context, UINT64 firstBlock,
+		UINTN blockCount, void* buffer)
+	{
+		auto* disk = static_cast<Fat12DiagnosticDisk*>(context);
+		if (disk == nullptr || buffer == nullptr || firstBlock >= 16 || blockCount > 16 - firstBlock)
+			return Kernel::IO::BlockIoStatus::OutOfRange;
+		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
+		const UINTN byteCount = blockCount * 512;
+		auto* destination = static_cast<UINT8*>(buffer);
+		for (UINTN index = 0; index < byteCount; ++index)
+			destination[index] = disk->Bytes[offset + index];
+		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	const Kernel::IO::BlockDeviceOperations Fat12DiagnosticOperations = {
+		&ReadFat12DiagnosticDisk, nullptr, nullptr
+	};
+
+	struct ExtDiagnosticDisk
+	{
+		UINT8 Bytes[32 * 512]{};
+	};
+
+	ExtDiagnosticDisk g_extDiagnosticDisk{};
+
+	Kernel::IO::BlockIoStatus ReadExtDiagnosticDisk(void* context, UINT64 firstBlock,
+		UINTN blockCount, void* buffer)
+	{
+		auto* disk = static_cast<ExtDiagnosticDisk*>(context);
+		if (disk == nullptr || buffer == nullptr || firstBlock >= 32 || blockCount > 32 - firstBlock)
+			return Kernel::IO::BlockIoStatus::OutOfRange;
+		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
+		const UINTN byteCount = blockCount * 512;
+		auto* destination = static_cast<UINT8*>(buffer);
+		for (UINTN index = 0; index < byteCount; ++index)
+			destination[index] = disk->Bytes[offset + index];
+		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	const Kernel::IO::BlockDeviceOperations ExtDiagnosticOperations = {
+		&ReadExtDiagnosticDisk, nullptr, nullptr
+	};
+
+	struct ExFatDiagnosticDisk
+	{
+		UINT8 Bytes[32 * 512]{};
+	};
+
+	ExFatDiagnosticDisk g_exFatDiagnosticDisk{};
+
+	Kernel::IO::BlockIoStatus ReadExFatDiagnosticDisk(void* context, UINT64 firstBlock,
+		UINTN blockCount, void* buffer)
+	{
+		auto* disk = static_cast<ExFatDiagnosticDisk*>(context);
+		if (disk == nullptr || buffer == nullptr || firstBlock >= 32 || blockCount > 32 - firstBlock)
+			return Kernel::IO::BlockIoStatus::OutOfRange;
+		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
+		const UINTN byteCount = blockCount * 512;
+		auto* destination = static_cast<UINT8*>(buffer);
+		for (UINTN index = 0; index < byteCount; ++index)
+			destination[index] = disk->Bytes[offset + index];
+		return Kernel::IO::BlockIoStatus::Success;
+	}
+
+	const Kernel::IO::BlockDeviceOperations ExFatDiagnosticOperations = {
+		&ReadExFatDiagnosticDisk, nullptr, nullptr
+	};
+
+	void WriteDiagnosticUInt32LE(UINT8* bytes, UINT32 value)
+	{
+		bytes[0] = static_cast<UINT8>(value);
+		bytes[1] = static_cast<UINT8>(value >> 8);
+		bytes[2] = static_cast<UINT8>(value >> 16);
+		bytes[3] = static_cast<UINT8>(value >> 24);
+	}
+
+	void WriteDiagnosticUInt16LE(UINT8* bytes, UINT16 value)
+	{
+		bytes[0] = static_cast<UINT8>(value);
+		bytes[1] = static_cast<UINT8>(value >> 8);
+	}
+
+	BOOLEAN RunPartitionDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::IO::BlockIoStatus;
+		using Kernel::IO::BlockDevice;
+		using Kernel::IO::Partitions::PartitionBlockDevice;
+		using Kernel::IO::Partitions::PartitionInfo;
+		using Kernel::IO::Partitions::PartitionParser;
+		using Kernel::IO::Partitions::PartitionScheme;
+
+		for (UINTN index = 0; index < sizeof(g_partitionDiagnosticDisk.Bytes); ++index)
+			g_partitionDiagnosticDisk.Bytes[index] = 0;
+		g_partitionDiagnosticDisk.ReadCount = 0;
+		UINT8* const mbr = g_partitionDiagnosticDisk.Bytes;
+		mbr[446 + 4] = 0x0C;
+		WriteDiagnosticUInt32LE(mbr + 446 + 8, 1);
+		WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
+		mbr[462 + 4] = 0x83;
+		WriteDiagnosticUInt32LE(mbr + 462 + 8, 4);
+		WriteDiagnosticUInt32LE(mbr + 462 + 12, 2);
+		mbr[510] = 0x55;
+		mbr[511] = 0xAA;
+		g_partitionDiagnosticDisk.Bytes[2 * 512] = 0xA5;
+
+		const BlockDevice parent = {
+			&g_partitionDiagnosticDisk, &PartitionDiagnosticOperations, 8, 512, TRUE
+		};
+		PartitionInfo partitions[2]{};
+		UINTN partitionCount = 0;
+		const BlockIoStatus parseStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
+		const BOOLEAN parsed = parseStatus == BlockIoStatus::Success && partitionCount == 2 &&
+			partitions[0].Scheme == PartitionScheme::MBR && partitions[0].StartingLba == 1 &&
+			partitions[0].SectorCount == 3 && partitions[0].MbrType == 0x0C &&
+			partitions[1].StartingLba == 4 && partitions[1].SectorCount == 2;
+
+		PartitionInfo unchanged{};
+		unchanged.Scheme = PartitionScheme::GPT;
+		unchanged.StartingLba = 0x1234;
+		UINTN requiredCount = 0;
+		const BlockIoStatus capacityStatus = PartitionParser::QueryMap(parent, &unchanged, 1, &requiredCount);
+		const BOOLEAN capacityReported = capacityStatus == BlockIoStatus::BufferTooSmall &&
+			requiredCount == 2 && unchanged.Scheme == PartitionScheme::GPT && unchanged.StartingLba == 0x1234;
+
+		PartitionBlockDevice partitionDevice;
+		const BlockIoStatus createStatus = PartitionBlockDevice::Create(parent, partitions[0], &partitionDevice);
+		UINT8 readBuffer[512]{};
+		const UINTN readsBefore = g_partitionDiagnosticDisk.ReadCount;
+		const BlockIoStatus inRangeStatus = createStatus == BlockIoStatus::Success
+			? partitionDevice.Device.ReadBlocks(1, 1, readBuffer) : BlockIoStatus::NotReady;
+		const BOOLEAN translated = inRangeStatus == BlockIoStatus::Success && readBuffer[0] == 0xA5;
+		const UINTN readsAfterTranslated = g_partitionDiagnosticDisk.ReadCount;
+		const BlockIoStatus outOfRangeStatus = createStatus == BlockIoStatus::Success
+			? partitionDevice.Device.ReadBlocks(3, 1, readBuffer) : BlockIoStatus::NotReady;
+		const BOOLEAN bounded = outOfRangeStatus == BlockIoStatus::OutOfRange &&
+			readsAfterTranslated == readsBefore + 1 && g_partitionDiagnosticDisk.ReadCount == readsAfterTranslated;
+
+		WriteDiagnosticResult(console, u8"partition parser validates MBR entries and capacity",
+			parsed && capacityReported ? u8"PASS" : u8"FAIL");
+		WriteDiagnosticResult(console, u8"partition block device translates and bounds reads",
+			translated && bounded ? u8"PASS" : u8"FAIL");
+
+		WriteDiagnosticUInt32LE(mbr + 446 + 8, 7);
+		WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
+		partitionCount = 0;
+		const BlockIoStatus invalidRangeStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
+		const BOOLEAN invalidRangeRejected = invalidRangeStatus == BlockIoStatus::IoError && partitionCount == 0;
+		WriteDiagnosticResult(console, u8"partition parser rejects out-of-device extents",
+			invalidRangeRejected ? u8"PASS" : u8"FAIL");
+
+		g_partitionDiagnosticsPassed = parsed && capacityReported && translated && bounded && invalidRangeRejected;
+		return g_partitionDiagnosticsPassed;
+	}
+
+	BOOLEAN RunFat12Diagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::IO::BlockIoStatus;
+		using Kernel::IO::BlockDevice;
+		using Kernel::System::IO::FileSystems::FAT::FATDirectoryEntry;
+		using Kernel::System::IO::FileSystems::FAT::FAT16BootSector;
+		using Kernel::System::IO::FileSystems::FAT::FATFileReference;
+		using Kernel::System::IO::FileSystems::FAT::FATType;
+		using Kernel::System::IO::FileSystems::FAT::FATVolume;
+
+		for (UINTN index = 0; index < sizeof(g_fat12DiagnosticDisk.Bytes); ++index)
+			g_fat12DiagnosticDisk.Bytes[index] = 0;
+		FAT16BootSector boot{};
+		boot.bytes_per_sector = 512;
+		boot.sectors_per_cluster = 1;
+		boot.reserved_sectors = 1;
+		boot.fat_count = 1;
+		boot.root_entry_count = 16;
+		boot.total_sectors_16 = 16;
+		boot.media_type = 0xF8;
+		boot.sectors_per_fat = 1;
+		boot.boot_signature_word = 0xAA55;
+		auto* bootBytes = reinterpret_cast<UINT8*>(&boot);
+		for (UINTN index = 0; index < sizeof(boot); ++index)
+			g_fat12DiagnosticDisk.Bytes[index] = bootBytes[index];
+
+		g_fat12DiagnosticDisk.Bytes[512 + 3] = 0xFF;
+		g_fat12DiagnosticDisk.Bytes[512 + 4] = 0x0F;
+		FATDirectoryEntry file{};
+		file.filename[0] = 'H';
+		file.filename[1] = 'E';
+		file.filename[2] = 'L';
+		file.filename[3] = 'L';
+		file.filename[4] = 'O';
+		for (UINTN index = 5; index < sizeof(file.filename); ++index)
+			file.filename[index] = ' ';
+		file.extension[0] = 'T';
+		file.extension[1] = 'X';
+		file.extension[2] = 'T';
+		file.attributes = Kernel::System::IO::FileSystems::FAT::FAT_ATTR_ARCHIVE;
+		file.cluster_low = 2;
+		file.file_size = 5;
+		auto* rootBytes = g_fat12DiagnosticDisk.Bytes + 2 * 512;
+		auto* fileBytes = reinterpret_cast<const UINT8*>(&file);
+		for (UINTN index = 0; index < sizeof(file); ++index)
+			rootBytes[index] = fileBytes[index];
+		const UINT8 fileContents[] = { 'H', 'E', 'L', 'L', 'O' };
+		for (UINTN index = 0; index < sizeof(fileContents); ++index)
+			g_fat12DiagnosticDisk.Bytes[3 * 512 + index] = fileContents[index];
+
+		const BlockDevice device = {
+			&g_fat12DiagnosticDisk, &Fat12DiagnosticOperations, 16, 512, TRUE
+		};
+		FATVolume volume{};
+		const BlockIoStatus mountStatus = FATVolume::Mount(device, 0, 16, &volume);
+		FATFileReference fileReference{};
+		const BlockIoStatus lookupStatus = mountStatus == BlockIoStatus::Success
+			? volume.LookupPath(u"HELLO.TXT", &fileReference) : mountStatus;
+		UINT8 data[4]{};
+		UINTN bytesRead = 0;
+		const BlockIoStatus readStatus = lookupStatus == BlockIoStatus::Success
+			? volume.ReadFileAt(fileReference.FatEntry, 1, 3, data, &bytesRead) : lookupStatus;
+		const BOOLEAN offsetReadPassed = readStatus == BlockIoStatus::Success && bytesRead == 3 &&
+			data[0] == 'E' && data[1] == 'L' && data[2] == 'L';
+		bytesRead = 0;
+		const BlockIoStatus partialStatus = lookupStatus == BlockIoStatus::Success
+			? volume.ReadFileAt(fileReference.FatEntry, 4, sizeof(data), data, &bytesRead) : lookupStatus;
+		const BOOLEAN partialReadPassed = partialStatus == BlockIoStatus::Success && bytesRead == 1 && data[0] == 'O';
+		const BOOLEAN mountedAndRead = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
+			volume.GetType() == FATType::FAT12 && lookupStatus == BlockIoStatus::Success &&
+			fileReference.Type == FATType::FAT12 && offsetReadPassed && partialReadPassed;
+		WriteDiagnosticResult(console, u8"FAT12 mount, root lookup, and offset reads",
+			mountedAndRead ? u8"PASS" : u8"FAIL");
+
+		g_fat12DiagnosticDisk.Bytes[13] = 0;
+		FATVolume invalidVolume{};
+		const BlockIoStatus invalidBpbStatus = FATVolume::Mount(device, 0, 16, &invalidVolume);
+		const BOOLEAN invalidBpbRejected = invalidBpbStatus == BlockIoStatus::InvalidParameters &&
+			!invalidVolume.IsMounted();
+		WriteDiagnosticResult(console, u8"FAT12 mount rejects invalid cluster geometry",
+			invalidBpbRejected ? u8"PASS" : u8"FAIL");
+
+		g_fat12DiagnosticsPassed = mountedAndRead && invalidBpbRejected;
+		return g_fat12DiagnosticsPassed;
+	}
+
+	BOOLEAN RunExtDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::IO::BlockIoStatus;
+		using Kernel::IO::BlockDevice;
+		using Kernel::FileSystem::VolumeHandle;
+		using Kernel::System::IO::FileSystems::Ext::ExtFileInformation;
+		using Kernel::System::IO::FileSystems::Ext::ExtVolume;
+
+		for (UINTN index = 0; index < sizeof(g_extDiagnosticDisk.Bytes); ++index)
+			g_extDiagnosticDisk.Bytes[index] = 0;
+		UINT8* superBlock = g_extDiagnosticDisk.Bytes + 1024;
+		WriteDiagnosticUInt32LE(superBlock, 16);
+		WriteDiagnosticUInt32LE(superBlock + 4, 16);
+		WriteDiagnosticUInt32LE(superBlock + 20, 1);
+		WriteDiagnosticUInt32LE(superBlock + 24, 0);
+		WriteDiagnosticUInt32LE(superBlock + 32, 16);
+		WriteDiagnosticUInt32LE(superBlock + 40, 16);
+		WriteDiagnosticUInt16LE(superBlock + 56, 0xEF53);
+		WriteDiagnosticUInt16LE(superBlock + 58, 1);
+		WriteDiagnosticUInt32LE(superBlock + 76, 1);
+		WriteDiagnosticUInt16LE(superBlock + 88, 128);
+		WriteDiagnosticUInt32LE(superBlock + 96, 0x0002);
+		WriteDiagnosticUInt32LE(g_extDiagnosticDisk.Bytes + 2 * 1024 + 8, 5);
+
+		UINT8* rootInode = g_extDiagnosticDisk.Bytes + 5 * 1024 + 128;
+		WriteDiagnosticUInt16LE(rootInode, 0x41ED);
+		WriteDiagnosticUInt32LE(rootInode + 4, 1024);
+		WriteDiagnosticUInt32LE(rootInode + 40, 9);
+		UINT8* fileInode = g_extDiagnosticDisk.Bytes + 5 * 1024 + 2 * 128;
+		WriteDiagnosticUInt16LE(fileInode, 0x81A4);
+		WriteDiagnosticUInt32LE(fileInode + 4, 5);
+		WriteDiagnosticUInt32LE(fileInode + 40, 10);
+
+		UINT8* directory = g_extDiagnosticDisk.Bytes + 9 * 1024;
+		WriteDiagnosticUInt32LE(directory, 2);
+		WriteDiagnosticUInt16LE(directory + 4, 12);
+		directory[6] = 1;
+		directory[7] = 2;
+		directory[8] = '.';
+		WriteDiagnosticUInt32LE(directory + 12, 2);
+		WriteDiagnosticUInt16LE(directory + 16, 12);
+		directory[18] = 2;
+		directory[19] = 2;
+		directory[20] = '.';
+		directory[21] = '.';
+		WriteDiagnosticUInt32LE(directory + 24, 3);
+		WriteDiagnosticUInt16LE(directory + 28, 1000);
+		directory[30] = 9;
+		directory[31] = 1;
+		const UINT8 fileName[] = { 'h', 'e', 'l', 'l', 'o', '.', 't', 'x', 't' };
+		for (UINTN index = 0; index < sizeof(fileName); ++index)
+			directory[32 + index] = fileName[index];
+		const UINT8 fileContents[] = { 'H', 'E', 'L', 'L', 'O' };
+		for (UINTN index = 0; index < sizeof(fileContents); ++index)
+			g_extDiagnosticDisk.Bytes[10 * 1024 + index] = fileContents[index];
+
+		BlockDevice device = {
+			&g_extDiagnosticDisk, &ExtDiagnosticOperations, 32, 512, TRUE
+		};
+		VolumeHandle volumeHandle = VolumeHandle::Create(&device, 0, 32);
+		ExtVolume volume{};
+		const BlockIoStatus mountStatus = ExtVolume::Mount(volumeHandle, &volume);
+		ExtFileInformation fileInformation{};
+		const BlockIoStatus lookupStatus = mountStatus == BlockIoStatus::Success
+			? volume.Lookup(u"hello.txt", &fileInformation) : mountStatus;
+		UINT8 data[4]{};
+		UINTN bytesRead = 0;
+		const BlockIoStatus readStatus = lookupStatus == BlockIoStatus::Success
+			? volume.ReadFileAt(fileInformation, 1, 3, data, &bytesRead) : lookupStatus;
+		const BOOLEAN offsetReadPassed = readStatus == BlockIoStatus::Success && bytesRead == 3 &&
+			data[0] == 'E' && data[1] == 'L' && data[2] == 'L';
+		bytesRead = 0;
+		const BlockIoStatus endStatus = lookupStatus == BlockIoStatus::Success
+			? volume.ReadFileAt(fileInformation, 5, sizeof(data), data, &bytesRead) : lookupStatus;
+		const BOOLEAN endOfFilePassed = endStatus == BlockIoStatus::Success && bytesRead == 0;
+		const BlockIoStatus outOfRangeStatus = lookupStatus == BlockIoStatus::Success
+			? volume.ReadFileAt(fileInformation, 6, 1, data, &bytesRead) : lookupStatus;
+		g_extDiagnosticsPassed = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
+			lookupStatus == BlockIoStatus::Success && fileInformation.InodeNumber == 3 &&
+			fileInformation.Size == 5 && offsetReadPassed && endOfFilePassed &&
+			outOfRangeStatus == BlockIoStatus::OutOfRange;
+		WriteDiagnosticResult(console, u8"Ext2 mount, path lookup, range read, and EOF bounds",
+			g_extDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+		return g_extDiagnosticsPassed;
+	}
+
+	BOOLEAN RunExFatDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::IO::BlockIoStatus;
+		using Kernel::IO::BlockDevice;
+		using Kernel::System::IO::FileSystems::FAT::ExFATBootSector;
+		using Kernel::System::IO::FileSystems::FAT::FATType;
+		using Kernel::System::IO::FileSystems::FAT::FATVolume;
+
+		for (UINTN index = 0; index < sizeof(g_exFatDiagnosticDisk.Bytes); ++index)
+			g_exFatDiagnosticDisk.Bytes[index] = 0;
+		ExFATBootSector boot{};
+		const CHAR exFatName[8] = { 'E', 'X', 'F', 'A', 'T', ' ', ' ', ' ' };
+		for (UINTN index = 0; index < sizeof(exFatName); ++index)
+			boot.fs_name[index] = exFatName[index];
+		boot.volume_length = 30;
+		boot.fat_offset = 24;
+		boot.fat_length = 1;
+		boot.cluster_heap_offset = 25;
+		boot.cluster_count = 5;
+		boot.root_dir_cluster = 2;
+		boot.bytes_per_sector_shift = 9;
+		boot.sectors_per_cluster_shift = 0;
+		boot.number_of_fats = 1;
+		boot.boot_signature_word = 0xAA55;
+		auto* bootBytes = reinterpret_cast<const UINT8*>(&boot);
+		for (UINTN index = 0; index < sizeof(boot); ++index)
+			g_exFatDiagnosticDisk.Bytes[index] = bootBytes[index];
+
+		UINT32 checksum = 0;
+		for (UINTN sectorIndex = 0; sectorIndex < 11; ++sectorIndex)
+		{
+			for (UINTN byteIndex = 0; byteIndex < 512; ++byteIndex)
+			{
+				if (sectorIndex == 0 && (byteIndex == 106 || byteIndex == 107 || byteIndex == 112))
+					continue;
+				checksum = (checksum >> 1) | (checksum << 31);
+				checksum += g_exFatDiagnosticDisk.Bytes[sectorIndex * 512 + byteIndex];
+			}
+		}
+		for (UINTN offset = 0; offset < 512; offset += sizeof(UINT32))
+			WriteDiagnosticUInt32LE(g_exFatDiagnosticDisk.Bytes + 11 * 512 + offset, checksum);
+
+		const BlockDevice device = {
+			&g_exFatDiagnosticDisk, &ExFatDiagnosticOperations, 32, 512, TRUE
+		};
+		FATVolume volume{};
+		const BlockIoStatus mountStatus = FATVolume::Mount(device, 0, 32, &volume);
+		const BOOLEAN mounted = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
+			volume.GetType() == FATType::ExFAT;
+		g_exFatDiagnosticDisk.Bytes[11 * 512] ^= 1;
+		FATVolume invalidVolume{};
+		const BlockIoStatus invalidChecksumStatus = FATVolume::Mount(device, 0, 32, &invalidVolume);
+		const BOOLEAN checksumRejected = invalidChecksumStatus == BlockIoStatus::IoError &&
+			!invalidVolume.IsMounted();
+		g_exFatDiagnosticsPassed = mounted && checksumRejected;
+		WriteDiagnosticResult(console, u8"exFAT boot-region mount and checksum rejection",
+			g_exFatDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+		return g_exFatDiagnosticsPassed;
+	}
+
+	BOOLEAN RunThreadManagerDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::System::Processes::KernelThreadId;
+		using Kernel::System::Processes::KernelThreadInformation;
+		using Kernel::System::Processes::KernelThreadState;
+		using Kernel::System::Processes::KernelEvent;
+		using Kernel::System::Processes::ThreadManager;
+		using Kernel::System::Processes::ThreadManagerStatus;
+
+		ThreadManagerDiagnosticState firstState{};
+		ThreadManagerDiagnosticState secondState{};
+		KernelThreadId firstThreadId = 0;
+		KernelThreadId secondThreadId = 0;
+		const ThreadManagerStatus firstCreateStatus = ThreadManager::CreateKernelThread(
+			&CooperativeThreadDiagnosticEntry, &firstState, &firstThreadId);
+		const ThreadManagerStatus secondCreateStatus = firstCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&CooperativeThreadDiagnosticEntry, &secondState, &secondThreadId)
+			: firstCreateStatus;
+		const ThreadManagerStatus runStatus = firstCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : firstCreateStatus;
+
+		KernelThreadInformation firstInformation{};
+		KernelThreadInformation secondInformation{};
+		const ThreadManagerStatus firstInformationStatus = firstThreadId != 0
+			? ThreadManager::GetInformation(firstThreadId, &firstInformation) : firstCreateStatus;
+		const ThreadManagerStatus secondInformationStatus = secondThreadId != 0
+			? ThreadManager::GetInformation(secondThreadId, &secondInformation) : secondCreateStatus;
+		const BOOLEAN firstTerminated = firstInformationStatus == ThreadManagerStatus::Success &&
+			firstInformation.State == KernelThreadState::Terminated;
+		const BOOLEAN secondTerminated = secondInformationStatus == ThreadManagerStatus::Success &&
+			secondInformation.State == KernelThreadState::Terminated;
+		const ThreadManagerStatus firstReleaseStatus = firstTerminated
+			? ThreadManager::Release(firstThreadId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus secondReleaseStatus = secondTerminated
+			? ThreadManager::Release(secondThreadId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN yieldPassed = firstCreateStatus == ThreadManagerStatus::Success &&
+			secondCreateStatus == ThreadManagerStatus::Success && runStatus == ThreadManagerStatus::Success &&
+			firstTerminated && secondTerminated && firstState.EntryCount == 1 && firstState.ResumeCount == 1 &&
+			secondState.EntryCount == 1 && secondState.ResumeCount == 1 &&
+			firstState.YieldStatus == ThreadManagerStatus::Success &&
+			secondState.YieldStatus == ThreadManagerStatus::Success &&
+			firstReleaseStatus == ThreadManagerStatus::Success && secondReleaseStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"thread manager cooperative create, yield, and reap",
+			yieldPassed ? u8"PASS" : u8"FAIL");
+
+		KernelEvent event{};
+		ThreadEventDiagnosticState eventState{};
+		eventState.Event = &event;
+		KernelThreadId waiterId = 0;
+		KernelThreadId signalerId = 0;
+		const ThreadManagerStatus waiterCreateStatus = ThreadManager::CreateKernelThread(
+			&ThreadEventWaitDiagnosticEntry, &eventState, &waiterId);
+		const ThreadManagerStatus signalerCreateStatus = waiterCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadEventSignalDiagnosticEntry, &eventState, &signalerId)
+			: waiterCreateStatus;
+		eventState.WaiterId = waiterId;
+		const ThreadManagerStatus eventRunStatus = waiterCreateStatus == ThreadManagerStatus::Success &&
+			signalerCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : waiterCreateStatus;
+		KernelThreadInformation waiterInformation{};
+		KernelThreadInformation signalerInformation{};
+		const ThreadManagerStatus waiterInformationStatus = waiterId != 0
+			? ThreadManager::GetInformation(waiterId, &waiterInformation) : waiterCreateStatus;
+		const ThreadManagerStatus signalerInformationStatus = signalerId != 0
+			? ThreadManager::GetInformation(signalerId, &signalerInformation) : signalerCreateStatus;
+		const BOOLEAN waiterTerminated = waiterInformationStatus == ThreadManagerStatus::Success &&
+			waiterInformation.State == KernelThreadState::Terminated;
+		const BOOLEAN signalerTerminated = signalerInformationStatus == ThreadManagerStatus::Success &&
+			signalerInformation.State == KernelThreadState::Terminated;
+		const ThreadManagerStatus waiterReleaseStatus = waiterTerminated
+			? ThreadManager::Release(waiterId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus signalerReleaseStatus = signalerTerminated
+			? ThreadManager::Release(signalerId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus resetEventStatus = ThreadManager::ResetEvent(event);
+		const BOOLEAN eventPassed = waiterCreateStatus == ThreadManagerStatus::Success &&
+			signalerCreateStatus == ThreadManagerStatus::Success && eventRunStatus == ThreadManagerStatus::Success &&
+			waiterTerminated && signalerTerminated && eventState.QueryStatus == ThreadManagerStatus::Success &&
+			eventState.SignalStatus == ThreadManagerStatus::Success &&
+			eventState.WaitStatus == ThreadManagerStatus::Success && eventState.CompletedWaits == 1 &&
+			waiterReleaseStatus == ThreadManagerStatus::Success &&
+			signalerReleaseStatus == ThreadManagerStatus::Success && resetEventStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"thread manager blocked event wait, signal, and reset",
+			eventPassed ? u8"PASS" : u8"FAIL");
+
+		ThreadJoinDiagnosticState joinState{};
+		KernelThreadId targetId = 0;
+		KernelThreadId joinerId = 0;
+		const ThreadManagerStatus targetCreateStatus = ThreadManager::CreateKernelThread(
+			&ThreadJoinTargetDiagnosticEntry, &joinState, &targetId);
+		joinState.TargetId = targetId;
+		const ThreadManagerStatus joinerCreateStatus = targetCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadJoinerDiagnosticEntry, &joinState, &joinerId)
+			: targetCreateStatus;
+		const ThreadManagerStatus joinRunStatus = targetCreateStatus == ThreadManagerStatus::Success &&
+			joinerCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : targetCreateStatus;
+		KernelThreadInformation targetInformation{};
+		KernelThreadInformation joinerInformation{};
+		const ThreadManagerStatus targetInformationStatus = targetId != 0
+			? ThreadManager::GetInformation(targetId, &targetInformation) : targetCreateStatus;
+		const ThreadManagerStatus joinerInformationStatus = joinerId != 0
+			? ThreadManager::GetInformation(joinerId, &joinerInformation) : joinerCreateStatus;
+		const BOOLEAN targetTerminated = targetInformationStatus == ThreadManagerStatus::Success &&
+			targetInformation.State == KernelThreadState::Terminated;
+		const BOOLEAN joinerTerminated = joinerInformationStatus == ThreadManagerStatus::Success &&
+			joinerInformation.State == KernelThreadState::Terminated;
+		const ThreadManagerStatus targetReleaseStatus = targetTerminated
+			? ThreadManager::Release(targetId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus joinerReleaseStatus = joinerTerminated
+			? ThreadManager::Release(joinerId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN joinPassed = targetCreateStatus == ThreadManagerStatus::Success &&
+			joinerCreateStatus == ThreadManagerStatus::Success && joinRunStatus == ThreadManagerStatus::Success &&
+			targetTerminated && joinerTerminated && joinState.TargetCompletions == 1 &&
+			joinState.JoinStatus == ThreadManagerStatus::Success && joinState.JoinCompletions == 1 &&
+			targetReleaseStatus == ThreadManagerStatus::Success &&
+			joinerReleaseStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"thread manager join waits for target completion",
+			joinPassed ? u8"PASS" : u8"FAIL");
+
+		g_threadManagerDiagnosticsPassed = yieldPassed && eventPassed && joinPassed;
+		return g_threadManagerDiagnosticsPassed;
+	}
+
+	BOOLEAN RunVfsDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::FileSystem::FileAttribute;
+		using Kernel::FileSystem::FileHandle;
+		using Kernel::FileSystem::FileInfo;
+		using Kernel::FileSystem::FileMode;
+		using Kernel::FileSystem::FileStatus;
+		using Kernel::FileSystem::VirtualFileSystem;
+
+		BOOLEAN rootEnumerationPassed = g_mountedVolumeCount != 0;
+		BOOLEAN nestedEnumerationsPassed = TRUE;
+		UINTN enumeratedMountCount = 0;
+		UINTN nestedDirectoryCount = 0;
+		CHAR16 selectedFilePath[256]{};
+		UINT64 selectedFileSize = 0;
+		BOOLEAN selectedFile = FALSE;
+
+		for (UINTN mountOffset = 0; mountOffset < g_mountedVolumeCount; ++mountOffset)
+		{
+			CHAR16 mountPath[16]{};
+			BuildVolumeMountPath(g_mountedVolumeIndices[mountOffset], mountPath);
+			UINTN entryCount = 0;
+			const FileStatus enumerationStatus = VirtualFileSystem::Enumerate(mountPath,
+				g_vfsDiagnosticEntries, VfsDiagnosticEntryCapacity, &entryCount);
+			if (enumerationStatus != FileStatus::Success || entryCount > VfsDiagnosticEntryCapacity)
+			{
+				rootEnumerationPassed = FALSE;
+				continue;
+			}
+			++enumeratedMountCount;
+
+			for (UINTN entryIndex = 0; entryIndex < entryCount; ++entryIndex)
+			{
+				const auto& entry = g_vfsDiagnosticEntries[entryIndex];
+				if ((entry.Info.Attribute & FileAttribute::Directory) != 0)
+				{
+					CHAR16 directoryPath[256]{};
+					if (!BuildVfsEntryPath(mountPath, entry.Name, directoryPath,
+						sizeof(directoryPath) / sizeof(directoryPath[0])))
+						continue;
+					++nestedDirectoryCount;
+					UINTN nestedEntryCount = 0;
+					const FileStatus nestedStatus = VirtualFileSystem::Enumerate(directoryPath,
+						g_vfsDiagnosticNestedEntries, VfsDiagnosticEntryCapacity, &nestedEntryCount);
+					if (nestedStatus != FileStatus::Success || nestedEntryCount > VfsDiagnosticEntryCapacity)
+						nestedEnumerationsPassed = FALSE;
+				}
+				else if (!selectedFile && entry.Info.FileSize != 0 &&
+					BuildVfsEntryPath(mountPath, entry.Name, selectedFilePath,
+						sizeof(selectedFilePath) / sizeof(selectedFilePath[0])))
+				{
+					selectedFile = TRUE;
+					selectedFileSize = entry.Info.FileSize;
+				}
+			}
+		}
+
+		rootEnumerationPassed = rootEnumerationPassed && enumeratedMountCount == g_mountedVolumeCount;
+		WriteDiagnosticResult(console, u8"VFS enumerates mounted volume roots",
+			rootEnumerationPassed ? u8"PASS" : u8"FAIL");
+		const BOOLEAN nestedEnumerationPassed = nestedDirectoryCount != 0 && nestedEnumerationsPassed;
+		WriteDiagnosticResult(console, u8"VFS enumerates nested directories",
+			nestedEnumerationPassed ? u8"PASS" : u8"FAIL");
+
+		FileInfo metadata{};
+		const FileStatus metadataStatus = selectedFile
+			? VirtualFileSystem::GetFileInfo(selectedFilePath, &metadata)
+			: FileStatus::NotFound;
+		const BOOLEAN metadataPassed = selectedFile && metadataStatus == FileStatus::Success &&
+			metadata.FileSize == selectedFileSize && (metadata.Attribute & FileAttribute::Directory) == 0;
+		FileHandle handle{};
+		const FileStatus openStatus = selectedFile
+			? VirtualFileSystem::OpenFile(selectedFilePath, FileMode::Read, 0, &handle)
+			: FileStatus::NotFound;
+		const BOOLEAN opened = openStatus == FileStatus::Success && handle.IsValid() &&
+			handle.Size == selectedFileSize;
+		WriteDiagnosticResult(console, u8"VFS metadata and read-only file open",
+			metadataPassed && opened ? u8"PASS" : u8"FAIL");
+
+		BOOLEAN rangeReadsPassed = FALSE;
+		if (handle.IsValid() && selectedFileSize != 0)
+		{
+			UINT8 buffer[4]{};
+			const UINTN firstRequest = selectedFileSize < sizeof(buffer)
+				? static_cast<UINTN>(selectedFileSize) : sizeof(buffer);
+			UINTN firstReadCount = firstRequest;
+			const FileStatus firstReadStatus = handle.Read(&firstReadCount, buffer);
+			UINT64 firstPosition = 0;
+			const BOOLEAN firstReadPassed = firstReadStatus == FileStatus::Success &&
+				firstReadCount == firstRequest && handle.GetPosition(&firstPosition) == FileStatus::Success &&
+				firstPosition == firstRequest;
+
+			UINT64 offset = selectedFileSize / 2;
+			if (offset == 0 && selectedFileSize > 1)
+				offset = 1;
+			const UINT64 remaining = selectedFileSize - offset;
+			const UINTN offsetRequest = remaining < sizeof(buffer)
+				? static_cast<UINTN>(remaining) : sizeof(buffer);
+			const BOOLEAN positioned = handle.SetPosition(offset) == FileStatus::Success;
+			UINTN offsetReadCount = offsetRequest;
+			const FileStatus offsetReadStatus = positioned
+				? handle.Read(&offsetReadCount, buffer) : FileStatus::InvalidParameters;
+			UINT64 offsetPosition = 0;
+			const BOOLEAN offsetReadPassed = offsetReadStatus == FileStatus::Success &&
+				offsetReadCount == offsetRequest && handle.GetPosition(&offsetPosition) == FileStatus::Success &&
+				offsetPosition == offset + offsetRequest;
+
+			const BOOLEAN eofPositioned = handle.SetPosition(selectedFileSize) == FileStatus::Success;
+			UINTN eofReadCount = 1;
+			const FileStatus eofStatus = eofPositioned
+				? handle.Read(&eofReadCount, buffer) : FileStatus::InvalidParameters;
+			const BOOLEAN eofHandled = eofStatus == FileStatus::EndOfFile && eofReadCount == 0;
+			const BOOLEAN closed = handle.Close() == FileStatus::Success;
+			rangeReadsPassed = firstReadPassed && offsetReadPassed && eofHandled && closed;
+		}
+		else if (handle.IsValid())
+			handle.Close();
+		WriteDiagnosticResult(console, u8"VFS offset reads, seeking and EOF handling",
+			rangeReadsPassed ? u8"PASS" : u8"FAIL");
+
+		g_vfsDiagnosticsPassed = rootEnumerationPassed && nestedEnumerationPassed &&
+			metadataPassed && opened && rangeReadsPassed;
+		return g_vfsDiagnosticsPassed;
+	}
+
+	BOOLEAN RunAddressSpaceDiagnostics(Kernel::System::Console& console, UINT64 firmwareCr3,
+		UINT64* userAddressBase)
+	{
+		if (userAddressBase == nullptr)
+			return FALSE;
+
+		Kernel::Memory::AddressSpace addressSpace;
+		const auto createStatus = Kernel::Memory::VirtualMemoryManager::CreateAddressSpace(addressSpace);
+		const BOOLEAN created = createStatus == Kernel::Memory::VirtualMemoryStatus::Success;
+		WriteDiagnosticResult(console, u8"user address-space create", created ? u8"PASS" : u8"FAIL");
+		if (!created)
+			return FALSE;
+
+		const UINT64 base = addressSpace.GetUserAddressBase();
+		*userAddressBase = base;
+		BOOLEAN passed = TRUE;
+
+		Kernel::Memory::UserPage wxPage;
+		const BOOLEAN wxPageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(wxPage) ==
+			Kernel::Memory::Status::Success;
+		const auto wxStatus = wxPageAllocated
+			? Kernel::Memory::VirtualMemoryManager::MapUserPage(addressSpace, base,
+				static_cast<Kernel::Memory::UserPage&&>(wxPage),
+				Kernel::Memory::PagePermissions::Writable | Kernel::Memory::PagePermissions::Executable)
+			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
+		const BOOLEAN wxRejected = wxPageAllocated &&
+			wxStatus == Kernel::Memory::VirtualMemoryStatus::InvalidParameters && wxPage.IsValid();
+		if (wxPage.IsValid())
+			passed = Kernel::Memory::Status::Success == wxPage.Release() && passed;
+		WriteDiagnosticResult(console, u8"W^X mapping rejection", wxRejected ? u8"PASS" : u8"FAIL");
+		passed = wxRejected && passed;
+
+		Kernel::Memory::UserPage userPage;
+		const BOOLEAN pageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(userPage) ==
+			Kernel::Memory::Status::Success;
+		const UINT64 expectedPhysicalAddress = pageAllocated ? userPage.GetPhysicalAddress() : 0;
+		if (pageAllocated)
+			*static_cast<volatile UINT8*>(userPage.GetAddress()) = 0xA5;
+		const auto mapStatus = pageAllocated
+			? Kernel::Memory::VirtualMemoryManager::MapUserPage(addressSpace, base,
+				static_cast<Kernel::Memory::UserPage&&>(userPage), Kernel::Memory::PagePermissions::None)
+			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
+		const BOOLEAN mapped = pageAllocated && mapStatus == Kernel::Memory::VirtualMemoryStatus::Success;
+		if (userPage.IsValid())
+			passed = Kernel::Memory::Status::Success == userPage.Release() && passed;
+
+		UINT64 translatedAddress = 0;
+		const auto translateStatus = mapped
+			? Kernel::Memory::VirtualMemoryManager::TranslateUserAddress(addressSpace, base, &translatedAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN translated = mapped && translateStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			translatedAddress == expectedPhysicalAddress;
+		WriteDiagnosticResult(console, u8"user-page mapping and physical translation",
+			translated ? u8"PASS" : u8"FAIL");
+		passed = translated && passed;
+
+		const UINT64 kernelRootBeforeSwitch = Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
+		const auto switchStatus = mapped
+			? Kernel::Memory::VirtualMemoryManager::SwitchAddressSpace(addressSpace)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const UINT64 activeRoot = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
+		const BOOLEAN switched = switchStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			activeRoot != 0 && activeRoot != kernelRootBeforeSwitch &&
+			Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot() == activeRoot;
+		const BOOLEAN pageReadable = switched &&
+			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(base)) == 0xA5;
+		const BOOLEAN cr3Matches = switched && activeRoot == Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
+		WriteDiagnosticResult(console, u8"address-space switch and mapped-page access",
+			pageReadable && cr3Matches ? u8"PASS" : u8"FAIL");
+		passed = pageReadable && cr3Matches && passed;
+
+		const auto unmapStatus = mapped
+			? Kernel::Memory::VirtualMemoryManager::UnmapUserPage(addressSpace, base)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		translatedAddress = 0;
+		const auto unmappedTranslationStatus = Kernel::Memory::VirtualMemoryManager::TranslateUserAddress(
+			addressSpace, base, &translatedAddress);
+		const BOOLEAN unmapped = unmapStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			unmappedTranslationStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		WriteDiagnosticResult(console, u8"active unmap and stale-translation rejection",
+			unmapped ? u8"PASS" : u8"FAIL");
+		passed = unmapped && passed;
+
+		const BOOLEAN returnedToKernel = Kernel::Memory::VirtualMemoryManager::SwitchToKernelAddressSpace() ==
+			Kernel::Memory::VirtualMemoryStatus::Success &&
+			(ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF)) ==
+			Kernel::Memory::VirtualMemoryManager::GetKernelPageTableRoot();
+		const auto destroyStatus = returnedToKernel
+			? Kernel::Memory::VirtualMemoryManager::DestroyAddressSpace(addressSpace)
+			: Kernel::Memory::VirtualMemoryStatus::AddressSpaceActive;
+		const BOOLEAN destroyed = returnedToKernel && destroyStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			!addressSpace.IsInitialized();
+		WriteDiagnosticResult(console, u8"kernel-root restore and address-space destroy",
+			destroyed ? u8"PASS" : u8"FAIL");
+		passed = destroyed && passed;
+
+		const UINT64 kernelRoot = Kernel::Memory::VirtualMemoryManager::GetKernelPageTableRoot();
+		const UINT64 currentRoot = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
+		const BOOLEAN rootHandoff = firmwareCr3 != 0 && firmwareCr3 != kernelRoot &&
+			kernelRoot == currentRoot && Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot() == currentRoot;
+		WriteDiagnosticText(console, u8"[KTEST] CR3 firmware=");
+		WriteDiagnosticHex64(console, firmwareCr3);
+		WriteDiagnosticText(console, u8" kernel=");
+		WriteDiagnosticHex64(console, kernelRoot);
+		WriteDiagnosticText(console, u8"\r\n");
+		WriteDiagnosticResult(console, u8"firmware-to-kernel CR3 handoff",
+			rootHandoff ? u8"PASS" : u8"FAIL");
+		g_addressSpaceDiagnosticsPassed = rootHandoff && passed;
+		return g_addressSpaceDiagnosticsPassed;
+	}
+
+	BOOLEAN RunCapabilityDiagnostics(Kernel::System::Console& console, UINT64 userAddressBase)
+	{
+		using namespace Kernel::System::Processes;
+		using Kernel::System::Time::KernelClock;
+		using Kernel::System::Time::MonotonicClockReading;
+		using Kernel::System::Time::MonotonicClockStatus;
+		constexpr UINT32 ReadAccess = static_cast<UINT32>(MemoryMapAccess::Read);
+		MonotonicClockReading initialClock{};
+		if (KernelClock::ReadMonotonicClock(&initialClock) != MonotonicClockStatus::Success ||
+			initialClock.FrequencyHz == 0 ||
+			initialClock.FrequencyHz > ~static_cast<UINT64>(0) / 60 ||
+			initialClock.Ticks > ~static_cast<UINT64>(0) - initialClock.FrequencyHz * 60)
+		{
+			WriteDiagnosticResult(console, u8"capability expiry clock available", u8"FAIL");
+			return FALSE;
+		}
+		WriteDiagnosticResult(console, u8"capability expiry clock available", u8"PASS");
+		const UINT64 longExpiryTicks = initialClock.Ticks + initialClock.FrequencyHz * 60;
+		const CapabilityRequest requests[] = {
+			{ CapabilityType::MemoryMap, userAddressBase + 0x1000, ReadAccess },
+			{ CapabilityType::MemoryMap, userAddressBase + 0x2000, ReadAccess },
+			{ CapabilityType::MemoryMap, userAddressBase + 0x3000, ReadAccess }
+		};
+		const ProcessCreateRequest createRequest = {
+			ProcessEnvironment::UserMode, SyscallAbi::NativeMyOS, 0,
+			0x4D4F534449414701ULL, requests, sizeof(requests) / sizeof(requests[0])
+		};
+		ProcessId processId = 0;
+		const BOOLEAN processCreated = ProcessManager::Create(createRequest, &processId) == ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"capability diagnostic process create",
+			processCreated ? u8"PASS" : u8"FAIL");
+		if (!processCreated)
+			return FALSE;
+		ProcessId otherProcessId = 0;
+		const BOOLEAN otherProcessCreated = ProcessManager::Create(createRequest, &otherProcessId) ==
+			ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"second capability test process create",
+			otherProcessCreated ? u8"PASS" : u8"FAIL");
+		if (!otherProcessCreated)
+		{
+			ProcessManager::Destroy(processId);
+			return FALSE;
+		}
+
+		g_capabilityDiagnosticProcessId = processId;
+		g_capabilityDiagnosticAddressA = requests[0].ResourceId;
+		g_capabilityDiagnosticAddressC = requests[2].ResourceId;
+		const BOOLEAN policyInstalled = SecurityManager::InstallCapabilityPolicy(
+			DiagnosticCapabilityPolicy, nullptr) == SecurityStatus::Success;
+		WriteDiagnosticResult(console, u8"scoped diagnostic authorization policy",
+			policyInstalled ? u8"PASS" : u8"FAIL");
+
+		Kernel::Memory::VirtualMemoryStatus memoryStatus = Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		auto expectDeniedMap = [&](UINT64 address,
+			Kernel::Memory::PagePermissions permissions) -> BOOLEAN
+		{
+			Kernel::Memory::UserPage page;
+			if (Kernel::Memory::PageAllocator::AllocateUserPage(page) != Kernel::Memory::Status::Success)
+				return FALSE;
+			const ProcessStatus status = ProcessManager::MapUserPage(processId, address,
+				static_cast<Kernel::Memory::UserPage&&>(page), permissions, &memoryStatus);
+			if (status == ProcessStatus::Success)
+				ProcessManager::UnmapUserPage(processId, address, &memoryStatus);
+			const BOOLEAN denied = status == ProcessStatus::CapabilityDenied;
+			const BOOLEAN released = !page.IsValid() || page.Release() == Kernel::Memory::Status::Success;
+			return denied && released;
+		};
+
+		const BOOLEAN automaticGrantDenied = expectDeniedMap(requests[0].ResourceId,
+			Kernel::Memory::PagePermissions::None);
+		WriteDiagnosticResult(console, u8"requested capability is not auto-granted",
+			automaticGrantDenied ? u8"PASS" : u8"FAIL");
+
+		const SecurityStatus installStatus = policyInstalled ? SecurityStatus::Success : SecurityStatus::PolicyDenied;
+		CapabilityGrantId exactGrantId = 0;
+		CapabilityGrantId expiredGrantId = 0;
+		SecurityStatus accessGrantStatus = SecurityStatus::NotInitialized;
+		SecurityStatus scopeGrantStatus = SecurityStatus::NotInitialized;
+		BOOLEAN accessAndScopeDenied = FALSE;
+		if (policyInstalled)
+		{
+			const CapabilityRequest excessiveAccess = {
+				CapabilityType::MemoryMap, requests[0].ResourceId,
+				ReadAccess | static_cast<UINT32>(MemoryMapAccess::Write)
+			};
+			accessGrantStatus = SecurityManager::GrantCapability(processId, excessiveAccess,
+				longExpiryTicks, &exactGrantId);
+			scopeGrantStatus = SecurityManager::GrantCapability(processId, requests[1],
+				longExpiryTicks, &exactGrantId);
+			accessAndScopeDenied = accessGrantStatus == SecurityStatus::CapabilityNotRequested &&
+				scopeGrantStatus == SecurityStatus::PolicyDenied;
+		}
+		WriteDiagnosticResult(console, u8"unrequested access and other resource scope denied",
+			accessAndScopeDenied ? u8"PASS" : u8"FAIL");
+
+		const SecurityStatus grantStatus = policyInstalled
+			? SecurityManager::GrantCapability(processId, requests[0], longExpiryTicks,
+				&exactGrantId)
+			: installStatus;
+		Kernel::Memory::UserPage writePage;
+		const BOOLEAN writePageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(writePage) ==
+			Kernel::Memory::Status::Success;
+		const ProcessStatus writeMapStatus = writePageAllocated
+			? ProcessManager::MapUserPage(processId, requests[0].ResourceId,
+				static_cast<Kernel::Memory::UserPage&&>(writePage), Kernel::Memory::PagePermissions::Writable,
+				&memoryStatus)
+			: ProcessStatus::AddressSpaceFailure;
+		if (writeMapStatus == ProcessStatus::Success)
+			ProcessManager::UnmapUserPage(processId, requests[0].ResourceId, &memoryStatus);
+		const BOOLEAN writeDenied = grantStatus == SecurityStatus::Success && writePageAllocated &&
+			writeMapStatus == ProcessStatus::CapabilityDenied;
+		const BOOLEAN writePageReleased = !writePage.IsValid() ||
+			writePage.Release() == Kernel::Memory::Status::Success;
+		WriteDiagnosticResult(console, u8"read-only grant rejects writable mapping",
+			writeDenied && writePageReleased ? u8"PASS" : u8"FAIL");
+
+		const BOOLEAN otherScopeDenied = grantStatus == SecurityStatus::Success &&
+			expectDeniedMap(requests[1].ResourceId, Kernel::Memory::PagePermissions::None);
+		WriteDiagnosticResult(console, u8"grant does not authorize another requested address",
+			otherScopeDenied ? u8"PASS" : u8"FAIL");
+
+		Kernel::Memory::UserPage otherProcessPage;
+		const BOOLEAN otherProcessPageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(otherProcessPage) ==
+			Kernel::Memory::Status::Success;
+		const ProcessStatus otherProcessMapStatus = otherProcessPageAllocated
+			? ProcessManager::MapUserPage(otherProcessId, requests[0].ResourceId,
+				static_cast<Kernel::Memory::UserPage&&>(otherProcessPage), Kernel::Memory::PagePermissions::None,
+				&memoryStatus)
+			: ProcessStatus::AddressSpaceFailure;
+		const BOOLEAN otherProcessDenied = otherProcessMapStatus == ProcessStatus::CapabilityDenied;
+		const BOOLEAN otherProcessPageReleased = !otherProcessPage.IsValid() ||
+			otherProcessPage.Release() == Kernel::Memory::Status::Success;
+		WriteDiagnosticResult(console, u8"grant does not authorize another process",
+			otherProcessDenied && otherProcessPageReleased ? u8"PASS" : u8"FAIL");
+
+		Kernel::Memory::UserPage mappedPage;
+		const BOOLEAN mappedPageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(mappedPage) ==
+			Kernel::Memory::Status::Success;
+		const UINT64 expectedPhysical = mappedPageAllocated ? mappedPage.GetPhysicalAddress() : 0;
+		const ProcessStatus mappedStatus = grantStatus == SecurityStatus::Success && mappedPageAllocated
+			? ProcessManager::MapUserPage(processId, requests[0].ResourceId,
+				static_cast<Kernel::Memory::UserPage&&>(mappedPage), Kernel::Memory::PagePermissions::None,
+				&memoryStatus)
+			: ProcessStatus::CapabilityDenied;
+		if (mappedStatus == ProcessStatus::Success && mappedPage.IsValid())
+			mappedPage.Release();
+		UINT64 translatedPhysical = 0;
+		const ProcessStatus translatedStatus = mappedStatus == ProcessStatus::Success
+			? ProcessManager::TranslateUserAddress(processId, requests[0].ResourceId,
+				&translatedPhysical, &memoryStatus)
+			: ProcessStatus::AddressSpaceFailure;
+		const BOOLEAN mappedAndTranslated = mappedStatus == ProcessStatus::Success &&
+			translatedStatus == ProcessStatus::Success && translatedPhysical == expectedPhysical;
+		if (mappedPage.IsValid())
+			mappedPage.Release();
+		const ProcessStatus unmapStatus = mappedAndTranslated
+			? ProcessManager::UnmapUserPage(processId, requests[0].ResourceId, &memoryStatus)
+			: ProcessStatus::AddressSpaceFailure;
+		WriteDiagnosticResult(console, u8"authorized read-only mapping and unmapping",
+			mappedAndTranslated && unmapStatus == ProcessStatus::Success ? u8"PASS" : u8"FAIL");
+
+		const BOOLEAN revoked = grantStatus == SecurityStatus::Success &&
+			SecurityManager::RevokeCapability(processId, exactGrantId) == SecurityStatus::Success;
+		const BOOLEAN revokedGrantDenied = revoked && expectDeniedMap(requests[0].ResourceId,
+			Kernel::Memory::PagePermissions::None);
+		WriteDiagnosticResult(console, u8"revocation immediately denies subsequent mapping",
+			revokedGrantDenied ? u8"PASS" : u8"FAIL");
+
+		MonotonicClockReading expiryClock{};
+		const BOOLEAN expiryClockReadable = KernelClock::ReadMonotonicClock(&expiryClock) ==
+			MonotonicClockStatus::Success && expiryClock.FrequencyHz != 0;
+		const UINT64 expiryDurationTicks = expiryClock.FrequencyHz / 10 == 0
+			? 1 : expiryClock.FrequencyHz / 10;
+		const BOOLEAN expiryClockAvailable = expiryClockReadable &&
+			expiryClock.Ticks <= ~static_cast<UINT64>(0) - expiryDurationTicks;
+		const UINT64 shortExpiryTicks = expiryClockAvailable
+			? expiryClock.Ticks + expiryDurationTicks : 0;
+		const SecurityStatus expiredGrantStatus = policyInstalled && expiryClockAvailable
+			? SecurityManager::GrantCapability(processId, requests[2], shortExpiryTicks, &expiredGrantId)
+			: installStatus;
+		BOOLEAN expiryReached = FALSE;
+		while (expiredGrantStatus == SecurityStatus::Success && !expiryReached)
+		{
+			MonotonicClockReading currentClock{};
+			if (KernelClock::ReadMonotonicClock(&currentClock) != MonotonicClockStatus::Success)
+				break;
+			expiryReached = currentClock.Ticks >= shortExpiryTicks;
+		}
+		const BOOLEAN expiredDenied = expiryReached &&
+			expectDeniedMap(requests[2].ResourceId, Kernel::Memory::PagePermissions::None);
+		WriteDiagnosticResult(console, u8"expired capability is denied at expiry tick",
+			expiredDenied ? u8"PASS" : u8"FAIL");
+
+		g_capabilityDiagnosticProcessId = 0;
+		const BOOLEAN destroyed = ProcessManager::Destroy(processId) == ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"capability diagnostic process cleanup",
+			destroyed ? u8"PASS" : u8"FAIL");
+		const BOOLEAN otherProcessDestroyed = ProcessManager::Destroy(otherProcessId) == ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"second capability test process cleanup",
+			otherProcessDestroyed ? u8"PASS" : u8"FAIL");
+		g_capabilityDiagnosticsPassed = automaticGrantDenied && policyInstalled && accessAndScopeDenied && writeDenied &&
+			writePageReleased && otherScopeDenied && otherProcessDenied && otherProcessPageReleased &&
+			mappedAndTranslated &&
+			unmapStatus == ProcessStatus::Success && revokedGrantDenied && expiredDenied && destroyed &&
+			otherProcessDestroyed;
+		return g_capabilityDiagnosticsPassed;
+	}
+
+	BOOLEAN RunExtendedStateDiagnostics(Kernel::System::Console& console)
+	{
+		g_extendedStateInterruptCount = 0;
+		const auto registrationStatus = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
+			ExtendedStateDiagnosticVector, ExtendedStateDiagnosticHandler, nullptr);
+		const BOOLEAN registered = registrationStatus == Kernel::System::Interrupts::InterruptStatus::Success;
+		const UINT32 stateResult = registered ? RunKernelExtendedStateDiagnostic() : 0;
+		const UINT8 featureMask = Kernel::System::Interrupts::InterruptArchitecture::GetExtendedStateFeatureMask();
+		const BOOLEAN xsaveAvailable = (featureMask & static_cast<UINT8>(
+			Kernel::System::Interrupts::ExtendedStateFeature::Xsave)) != 0;
+		const BOOLEAN avxAvailable = (featureMask & static_cast<UINT8>(
+			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
+		const BOOLEAN scalarStateRestored = registered && (stateResult & 1) != 0 &&
+			g_extendedStateInterruptCount == 1;
+		const BOOLEAN avxStateRestored = !avxAvailable || (stateResult & 2) != 0;
+		const auto removalStatus = registered
+			? Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(ExtendedStateDiagnosticVector)
+			: Kernel::System::Interrupts::InterruptStatus::HandlerNotRegistered;
+		const BOOLEAN removed = removalStatus == Kernel::System::Interrupts::InterruptStatus::Success;
+		g_extendedStateDiagnosticsPassed = scalarStateRestored && avxStateRestored && removed;
+		WriteDiagnosticResult(console, u8"x87/SSE state survives interrupt-handler clobber",
+			scalarStateRestored ? u8"PASS" : u8"FAIL");
+		WriteDiagnosticResult(console, u8"XSAVE state restoration",
+			!xsaveAvailable ? u8"SKIP (FXSAVE fallback)" :
+				(scalarStateRestored ? u8"PASS" : u8"FAIL"));
+		WriteDiagnosticResult(console, u8"AVX YMM state survives interrupt-handler clobber",
+			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
+				((stateResult & 2) != 0 ? u8"PASS" : u8"FAIL"));
+		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership", u8"NOT IMPLEMENTED");
+		return g_extendedStateDiagnosticsPassed;
+	}
+
+	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::System::Architecture::CpuArchitecture;
+		using Kernel::System::Architecture::CpuArchitectureStatus;
+		g_contextSwitchDiagnosticPhase = 0;
+		g_contextSwitchDiagnosticStackValid = FALSE;
+		const BOOLEAN overlappingStackRejected = CpuArchitecture::InitializeContext(&g_contextSwitchContext,
+			&g_contextSwitchContext, 1024, CpuContextDiagnosticEntry, nullptr,
+			&g_contextSwitchReturnContext) == CpuArchitectureStatus::InvalidParameters;
+		WriteDiagnosticResult(console, u8"context initializer rejects overlapping stack",
+			overlappingStackRejected ? u8"PASS" : u8"FAIL");
+		const BOOLEAN initialized = CpuArchitecture::InitializeContext(&g_contextSwitchContext,
+			g_contextSwitchStack, sizeof(g_contextSwitchStack), CpuContextDiagnosticEntry, nullptr,
+			&g_contextSwitchReturnContext) == CpuArchitectureStatus::Success;
+		WriteDiagnosticResult(console, u8"cooperative x64 context initialization",
+			initialized ? u8"PASS" : u8"FAIL");
+		if (!initialized)
+		{
+			g_contextSwitchDiagnosticsPassed = FALSE;
+			return FALSE;
+		}
+
+		const BOOLEAN firstSwitchReturned = CpuArchitecture::SwitchContext(&g_contextSwitchReturnContext,
+			&g_contextSwitchContext) == CpuArchitectureStatus::Success;
+		const BOOLEAN yieldedOnDedicatedStack = firstSwitchReturned &&
+			g_contextSwitchDiagnosticPhase == 1 && g_contextSwitchDiagnosticStackValid;
+		WriteDiagnosticResult(console, u8"cooperative context enters and yields from dedicated stack",
+			yieldedOnDedicatedStack ? u8"PASS" : u8"FAIL");
+
+		const BOOLEAN resumedAndReturned = yieldedOnDedicatedStack &&
+			CpuArchitecture::SwitchContext(&g_contextSwitchReturnContext, &g_contextSwitchContext) ==
+			CpuArchitectureStatus::Success && g_contextSwitchDiagnosticPhase == 2;
+		WriteDiagnosticResult(console, u8"cooperative context resumes and returns to caller",
+			resumedAndReturned ? u8"PASS" : u8"FAIL");
+		g_contextSwitchDiagnosticsPassed = overlappingStackRejected && initialized &&
+			yieldedOnDedicatedStack && resumedAndReturned;
+		return g_contextSwitchDiagnosticsPassed;
+	}
+
+	BOOLEAN RunIrqSpinLockDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::System::Architecture::CpuArchitecture;
+		using Kernel::System::Architecture::CpuArchitectureStatus;
+		using Kernel::System::Architecture::CpuInterruptState;
+		using Kernel::System::Interrupts::InterruptDispatcher;
+		using Kernel::System::Interrupts::InterruptStatus;
+		constexpr UINT32 InterruptEnableFlag = 1U << 9;
+		constexpr UINTN DiagnosticVector = 0xF2;
+
+		CpuInterruptState originalState{};
+		const BOOLEAN initialStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&originalState) ==
+			CpuArchitectureStatus::Success;
+		const BOOLEAN initialRestoreSucceeded = initialStateSaved &&
+			CpuArchitecture::RestoreInterrupts(originalState) == CpuArchitectureStatus::Success;
+		const BOOLEAN originallyEnabled = (originalState.Value & InterruptEnableFlag) != 0;
+		const auto registrationStatus = initialRestoreSucceeded
+			? InterruptDispatcher::RegisterHandler(DiagnosticVector, IrqLockDiagnosticHandler, nullptr)
+			: InterruptStatus::UnsupportedArchitecture;
+		BOOLEAN enabledStateRestored = FALSE;
+		BOOLEAN dispatchSucceeded = FALSE;
+		if (registrationStatus == InterruptStatus::Success)
+		{
+			BOOLEAN registrationStateEnabled = FALSE;
+			enabledStateRestored = CaptureInterruptEnableState(&registrationStateEnabled) &&
+				registrationStateEnabled == originallyEnabled;
+			dispatchSucceeded = InterruptDispatcher::Dispatch(DiagnosticVector, nullptr) ==
+				InterruptStatus::Success;
+			BOOLEAN dispatchStateEnabled = FALSE;
+			dispatchSucceeded = dispatchSucceeded && CaptureInterruptEnableState(&dispatchStateEnabled) &&
+				dispatchStateEnabled == originallyEnabled;
+		}
+
+		CpuInterruptState outerState{};
+		const BOOLEAN outerStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&outerState) ==
+			CpuArchitectureStatus::Success;
+		BOOLEAN remainedDisabled = FALSE;
+		BOOLEAN unregistered = FALSE;
+		if (outerStateSaved && registrationStatus == InterruptStatus::Success)
+		{
+			unregistered = InterruptDispatcher::UnregisterHandler(DiagnosticVector) == InterruptStatus::Success;
+			CpuInterruptState afterDisabledScope{};
+			const BOOLEAN disabledStateCaptured = CpuArchitecture::SaveAndDisableInterrupts(&afterDisabledScope) ==
+				CpuArchitectureStatus::Success;
+			remainedDisabled = disabledStateCaptured &&
+				(afterDisabledScope.Value & InterruptEnableFlag) == 0;
+			if (disabledStateCaptured)
+				CpuArchitecture::RestoreInterrupts(afterDisabledScope);
+			CpuArchitecture::RestoreInterrupts(outerState);
+		}
+		else if (outerStateSaved)
+		{
+			CpuArchitecture::RestoreInterrupts(outerState);
+		}
+
+		if (initialStateSaved)
+			CpuArchitecture::RestoreInterrupts(originalState);
+		g_irqSpinLockDiagnosticsPassed = registrationStatus == InterruptStatus::Success &&
+			enabledStateRestored && dispatchSucceeded && unregistered && remainedDisabled;
+		WriteDiagnosticResult(console, u8"IRQ-safe handler registry preserves prior interrupt state",
+			registrationStatus == InterruptStatus::Success && enabledStateRestored && dispatchSucceeded
+				? u8"PASS" : u8"FAIL");
+		WriteDiagnosticResult(console, u8"IRQ-safe handler registry preserves disabled interrupt state",
+			unregistered && remainedDisabled ? u8"PASS" : u8"FAIL");
+		return g_irqSpinLockDiagnosticsPassed;
+	}
+
+	BOOLEAN RunLocalTimerDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::System::Interrupts::InterruptArchitecture;
+		const auto startStatus = InterruptArchitecture::StartPeriodicLocalTimer(100);
+		const BOOLEAN timerStartedHere = startStatus ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		if (!timerStartedHere && startStatus !=
+			Kernel::System::Interrupts::InterruptArchitectureStatus::TimerAlreadyRunning)
+		{
+			WriteDiagnosticResult(console, u8"PIT-calibrated local APIC periodic timer", u8"FAIL (setup)");
+			return FALSE;
+		}
+
+		UINT64 initialTicks = 0;
+		UINT64 currentTicks = 0;
+		BOOLEAN ticksReadable = InterruptArchitecture::ReadLocalTimerTicks(&initialTicks) ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		InterruptArchitecture::EnableInterrupts();
+		for (UINTN spin = 0; ticksReadable && spin < 100000000 && currentTicks < initialTicks + 2; ++spin)
+			ticksReadable = InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+
+		const BOOLEAN ticksDelivered = ticksReadable && currentTicks >= initialTicks + 2;
+		BOOLEAN atomicWaitPassed = FALSE;
+		if (ticksDelivered)
+		{
+			using Kernel::System::Architecture::CpuArchitecture;
+			using Kernel::System::Architecture::CpuArchitectureStatus;
+			using Kernel::System::Architecture::CpuInterruptState;
+			CpuInterruptState beforeWaitState{};
+			const BOOLEAN beforeStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&beforeWaitState) ==
+				CpuArchitectureStatus::Success;
+			UINT64 ticksBeforeWait = 0;
+			const BOOLEAN ticksBeforeReadable = beforeStateSaved &&
+				InterruptArchitecture::ReadLocalTimerTicks(&ticksBeforeWait) ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+			const auto waitStatus = ticksBeforeReadable
+				? CpuArchitecture::EnableInterruptsAndWait()
+				: CpuArchitectureStatus::InvalidParameters;
+			CpuInterruptState wakeState{};
+			const BOOLEAN wakeStateSaved = waitStatus == CpuArchitectureStatus::Success &&
+				CpuArchitecture::SaveAndDisableInterrupts(&wakeState) == CpuArchitectureStatus::Success;
+			const BOOLEAN interruptsEnabledOnWake = wakeStateSaved && (wakeState.Value & 0x200) != 0;
+			UINT64 ticksAfterWait = 0;
+			const BOOLEAN ticksAfterReadable = wakeStateSaved &&
+				InterruptArchitecture::ReadLocalTimerTicks(&ticksAfterWait) ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+			if (wakeStateSaved)
+				CpuArchitecture::RestoreInterrupts(wakeState);
+			if (beforeStateSaved)
+				CpuArchitecture::RestoreInterrupts(beforeWaitState);
+			atomicWaitPassed = ticksBeforeReadable && waitStatus == CpuArchitectureStatus::Success &&
+				wakeStateSaved && interruptsEnabledOnWake && ticksAfterReadable &&
+				ticksAfterWait > ticksBeforeWait;
+		}
+		g_interruptWaitDiagnosticsPassed = atomicWaitPassed;
+		WriteDiagnosticResult(console, u8"atomic x86/x64 enable-and-wait wakes on APIC timer",
+			atomicWaitPassed ? u8"PASS" : u8"FAIL");
+		const auto stopStatus = timerStartedHere
+			? InterruptArchitecture::StopPeriodicLocalTimer()
+			: Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		g_timerDiagnosticsPassed = ticksDelivered &&
+			stopStatus == Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		WriteDiagnosticResult(console, u8"PIT-calibrated local APIC periodic timer",
+			g_timerDiagnosticsPassed ? u8"PASS (two ticks)" : u8"FAIL (interrupt or shutdown)");
+		return g_timerDiagnosticsPassed;
+	}
+#endif
 }
 
 namespace kernel
@@ -116,6 +1580,30 @@ namespace kernel
 		
 		CRT_Initialize();
 
+#if defined(KERNEL_ARCH_X64)
+		if (Kernel::System::MemoryManagement::GDT::Initialize() !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success)
+			return;
+		if (Kernel::System::MemoryManagement::GDT::SetKernelStack(
+			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack))) !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
+			Kernel::System::MemoryManagement::GDT::SetInterruptStack(1,
+				reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack))) !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
+			Kernel::System::MemoryManagement::GDT::SetInterruptStack(2,
+				reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack))) !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
+			Kernel::System::MemoryManagement::GDT::SetInterruptStack(3,
+				reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack))) !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
+			Kernel::System::MemoryManagement::GDT::SetInterruptStack(4,
+				reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))) !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
+			Kernel::System::MemoryManagement::GDT::Load() !=
+			Kernel::System::MemoryManagement::GDT::GDTStatus::Success)
+			return;
+#endif
+
 		if (Kernel::System::Interrupts::InterruptDispatcher::Initialize() != Kernel::System::Interrupts::InterruptStatus::Success)
 			return;
 
@@ -123,6 +1611,20 @@ namespace kernel
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 		if (Kernel::System::Interrupts::InterruptArchitecture::Initialize() != Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			return;
+#endif
+
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		PanicInitializeSerial();
+#endif
+
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_BREAKPOINT)
+		TriggerKernelBreakpoint();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_PAGE_FAULT)
+		TriggerKernelPageFault();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_NMI_VECTOR)
+		TriggerKernelNmiVector();
 #endif
 
 		Kernel::Graphics::RenderContext* renderContext = Kernel::Graphics::RenderContext::Initialize(bootInformation);
@@ -143,6 +1645,31 @@ namespace kernel
 		console.Write(startupMessage, sizeof(startupMessage) - 1);
 
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+		const auto kernelClockStatus = Kernel::System::Time::KernelClock::Initialize();
+#if defined(KERNEL_ARCH_X64)
+		if (kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success)
+			Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		g_kernelClockDiagnosticsPassed =
+			kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success;
+#endif
+#elif defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		g_kernelClockDiagnosticsPassed = FALSE;
+#endif
+
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
+		WriteDiagnosticResult(console, u8"kernel monotonic clock initialization",
+			g_kernelClockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+		RunExtendedStateDiagnostics(console);
+#endif
+
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		const UINT64 firmwareCr3 = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
+		UINT64 diagnosticUserAddressBase = 0;
+#endif
 		const Kernel::Memory::VirtualMemoryStatus virtualMemoryStatus =
 			Kernel::Memory::VirtualMemoryManager::Initialize(bootInformation);
 		if (virtualMemoryStatus != Kernel::Memory::VirtualMemoryStatus::Success)
@@ -161,6 +1688,9 @@ namespace kernel
 		{
 			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nx64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
 			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
+#if defined(_DEBUG)
+			RunAddressSpaceDiagnostics(console, firmwareCr3, &diagnosticUserAddressBase);
+#endif
 		}
 #else
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
@@ -177,6 +1707,23 @@ namespace kernel
 			console.Write(processManagerFailure, sizeof(processManagerFailure) - 1);
 			return;
 		}
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			Kernel::System::Processes::ThreadManager::Initialize() !=
+			Kernel::System::Processes::ThreadManagerStatus::Success)
+		{
+			constexpr CHAR8 threadManagerFailure[] = u8"\r\nKernel thread manager initialization failed.\r\n";
+			console.Write(threadManagerFailure, sizeof(threadManagerFailure) - 1);
+			return;
+		}
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			if (diagnosticUserAddressBase != 0)
+				g_capabilityDiagnosticsPassed = RunCapabilityDiagnostics(console, diagnosticUserAddressBase);
+			else
+				WriteDiagnosticResult(console, u8"capability diagnostics", u8"SKIP (no user range)");
+		}
+#endif
 #endif
 
 		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
@@ -274,7 +1821,27 @@ namespace kernel
 			? Kernel::IO::Drivers::AhciController::GetDevice(0)
 			: Kernel::IO::Drivers::AtaPioController::GetDevice(0);
 		if (bootDisk == nullptr) return;
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		const UINT64 ahciInterruptCountBefore = useAhci
+			? Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount()
+			: 0;
+#endif
 		const Kernel::IO::BlockIoStatus readStatus = bootDisk->ReadBlocks(0, 1, g_sectorZero);
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		if (!useAhci)
+			WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (AHCI not active)");
+		else if (!Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
+			WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (MSI unavailable)");
+		else
+		{
+			g_ahciInterruptDiagnosticExecuted = TRUE;
+			const BOOLEAN interruptDelivered = readStatus == Kernel::IO::BlockIoStatus::Success &&
+				Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount() > ahciInterruptCountBefore;
+			g_ahciInterruptDiagnosticPassed = interruptDelivered;
+			WriteDiagnosticResult(console, u8"AHCI completion interrupt delivered",
+				interruptDelivered ? u8"PASS" : u8"FAIL");
+		}
+#endif
 		if (readStatus == Kernel::IO::BlockIoStatus::Success)
 		{
 			if (useAhci)
@@ -381,6 +1948,31 @@ namespace kernel
 				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
 			}
 		}
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		RunPartitionDiagnostics(console);
+		RunFat12Diagnostics(console);
+		RunExtDiagnostics(console);
+		RunExFatDiagnostics(console);
+		RunVfsDiagnostics(console);
+		RunLocalTimerDiagnostics(console);
+		RunCpuContextDiagnostics(console);
+		RunIrqSpinLockDiagnostics(console);
+		RunThreadManagerDiagnostics(console);
+		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
+			g_addressSpaceDiagnosticsPassed && g_kernelClockDiagnosticsPassed && g_capabilityDiagnosticsPassed &&
+			g_ahciInterruptDiagnosticPassed && g_partitionDiagnosticsPassed && g_fat12DiagnosticsPassed &&
+			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&
+			g_vfsDiagnosticsPassed &&
+			g_timerDiagnosticsPassed &&
+			g_interruptWaitDiagnosticsPassed && g_contextSwitchDiagnosticsPassed &&
+			g_threadManagerDiagnosticsPassed &&
+			g_irqSpinLockDiagnosticsPassed;
+		const CHAR8* suiteResult = allDiagnosticsPassed
+			? u8"PASS"
+			: g_ahciInterruptDiagnosticExecuted ? u8"FAIL (see individual results)"
+			: u8"INCOMPLETE (AHCI MSI unavailable)";
+		WriteDiagnosticResult(console, u8"x64 kernel diagnostic suite", suiteResult);
+#endif
 		CRT_Terminate();
 		Kernel::System::Architecture::CpuArchitecture::Halt();
 	}

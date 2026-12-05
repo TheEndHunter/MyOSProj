@@ -65,4 +65,5 @@ namespace Kernel::System::Synchronization
         ScopedLock(const ScopedLock&) = delete;
         ScopedLock& operator=(const ScopedLock&) = delete;
     };
+
 }

@@ -1212,6 +1212,8 @@ namespace Kernel::System::IO::FileSystems::FAT
 				}
 				else if (directoryContiguous)
 				{
+					if (clusterIndex + 1 >= directoryClusterLimit)
+						break;
 					if (cluster == MAX_UINT32)
 						return Kernel::IO::BlockIoStatus::IoError;
 					++cluster;
@@ -1247,8 +1249,25 @@ namespace Kernel::System::IO::FileSystems::FAT
 					}
 				}
 			}
-			return Kernel::IO::BlockIoStatus::IoError;
+			if (!found)
+				return Kernel::IO::BlockIoStatus::NotFound;
+			if (hasMoreComponents)
+			{
+				if (!foundRecord.is_directory)
+					return Kernel::IO::BlockIoStatus::NotFound;
+				if (foundRecord.file_length == 0)
+					return Kernel::IO::BlockIoStatus::NotFound;
+				directoryCluster = foundRecord.first_cluster;
+				directoryLength = foundRecord.file_length;
+				directoryContiguous = foundRecord.is_contiguous;
+				isRootDirectory = FALSE;
+				continue;
+			}
+			file->Type = m_type;
+			file->ExFatEntry = foundRecord;
+			return Kernel::IO::BlockIoStatus::Success;
 		}
+		return Kernel::IO::BlockIoStatus::InvalidParameters;
 	}
 	Kernel::IO::BlockIoStatus FATVolume::MountFirstRecognizedVolume(const Kernel::IO::BlockDevice& device, FATVolume* volume)
 	{

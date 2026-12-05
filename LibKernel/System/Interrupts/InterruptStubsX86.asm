@@ -137,11 +137,36 @@ _MemoryFence PROC
     ret
 _MemoryFence ENDP
 
+PUBLIC _SaveAndDisableCpuInterrupts
+_SaveAndDisableCpuInterrupts PROC
+    pushfd
+    pop eax
+    cli
+    ret
+_SaveAndDisableCpuInterrupts ENDP
+
+PUBLIC _RestoreCpuInterrupts
+_RestoreCpuInterrupts PROC
+    mov eax, dword ptr [esp + 4]
+    test eax, 200h
+    jz restore_interrupts_done
+    sti
+restore_interrupts_done:
+    ret
+_RestoreCpuInterrupts ENDP
+
 PUBLIC _CpuWaitForInterrupt
 _CpuWaitForInterrupt PROC
     hlt
     ret
 _CpuWaitForInterrupt ENDP
+
+PUBLIC _CpuEnableInterruptsAndWait
+_CpuEnableInterruptsAndWait PROC
+    sti
+    hlt
+    ret
+_CpuEnableInterruptsAndWait ENDP
 
 PUBLIC _CpuHaltForever
 _CpuHaltForever PROC

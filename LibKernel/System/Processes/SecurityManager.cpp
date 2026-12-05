@@ -1,5 +1,6 @@
 #include <System\Processes\SecurityManager.h>
 #include <System\Synchronization\SpinLock.h>
+#include <System\Time\KernelClock.h>
 
 namespace
 {
@@ -9,6 +10,8 @@ namespace
 	using Kernel::System::Processes::CapabilityType;
 	using Kernel::System::Processes::ProcessId;
 	using Kernel::System::Processes::SecurityStatus;
+	using Kernel::System::Time::KernelClock;
+	using Kernel::System::Time::MonotonicClockStatus;
 
 	constexpr UINTN MaximumProcesses = 64;
 	constexpr UINTN MaximumCapabilityRequests = 16;
@@ -41,6 +44,16 @@ namespace
 	BOOLEAN IsValidCapabilityType(CapabilityType type)
 	{
 		return static_cast<UINT8>(type) < static_cast<UINT8>(CapabilityType::Count);
+	}
+
+	BOOLEAN ReadCurrentTicks(UINT64* currentTicks)
+	{
+		if (currentTicks == nullptr)
+			return FALSE;
+
+		if (KernelClock::ReadMonotonicTicks(currentTicks) != MonotonicClockStatus::Success)
+			return FALSE;
+		return TRUE;
 	}
 
 	SecurityContext* FindContext(ProcessId processId)
@@ -117,7 +130,7 @@ namespace Kernel::System::Processes
 
 	SecurityStatus SecurityManager::CreateProcess(ProcessId processId, ProcessId parentProcessId,
 		UINT64 imageIdentity, ProcessEnvironment environment, SyscallAbi abi,
-		const CapabilityRequest* requests, UINTN requestCount, UINT64 currentTicks,
+		const CapabilityRequest* requests, UINTN requestCount,
 		Kernel::Memory::AddressSpace& addressSpace)
 	{
 		if (processId == 0 || imageIdentity == 0 || requestCount > MaximumCapabilityRequests ||
@@ -138,6 +151,9 @@ namespace Kernel::System::Processes
 		Kernel::System::Synchronization::ScopedLock lock(SecurityLock);
 		if (!IsInitialized)
 			return SecurityStatus::NotInitialized;
+		UINT64 currentTicks = 0;
+		if (parentProcessId != 0 && !ReadCurrentTicks(&currentTicks))
+			return SecurityStatus::ClockUnavailable;
 		if (FindContext(processId) != nullptr)
 			return SecurityStatus::InvalidParameters;
 		if (parentProcessId != 0)
@@ -207,11 +223,12 @@ namespace Kernel::System::Processes
 	}
 
 	SecurityStatus SecurityManager::GrantCapability(ProcessId processId, const CapabilityRequest& request,
-		UINT64 expiresAtTicks, UINT64 currentTicks, CapabilityGrantId* grantId)
+		UINT64 expiresAtTicks, CapabilityGrantId* grantId)
 	{
 		if (grantId == nullptr || processId == 0 || !IsValidCapabilityType(request.Type) ||
-			request.AccessMask == 0 || expiresAtTicks <= currentTicks)
+			request.AccessMask == 0)
 			return SecurityStatus::InvalidParameters;
+		*grantId = 0;
 
 		CapabilityPolicy policy = nullptr;
 		VOID_PTR policyContext = nullptr;
@@ -222,6 +239,11 @@ namespace Kernel::System::Processes
 			SecurityContext* context = FindContext(processId);
 			if (context == nullptr)
 				return SecurityStatus::InvalidProcess;
+			UINT64 currentTicks = 0;
+			if (!ReadCurrentTicks(&currentTicks))
+				return SecurityStatus::ClockUnavailable;
+			if (expiresAtTicks <= currentTicks)
+				return SecurityStatus::InvalidParameters;
 			if (!WasRequested(*context, request))
 				return SecurityStatus::CapabilityNotRequested;
 			policy = InstalledPolicy;
@@ -236,6 +258,9 @@ namespace Kernel::System::Processes
 		SecurityContext* context = FindContext(processId);
 		if (context == nullptr)
 			return SecurityStatus::InvalidProcess;
+		UINT64 currentTicks = 0;
+		if (!ReadCurrentTicks(&currentTicks))
+			return SecurityStatus::ClockUnavailable;
 		if (!WasRequested(*context, request))
 			return SecurityStatus::CapabilityNotRequested;
 		if (expiresAtTicks <= currentTicks)
@@ -265,7 +290,7 @@ namespace Kernel::System::Processes
 	SecurityStatus SecurityManager::MapUserPage(ProcessId processId,
 		Kernel::Memory::AddressSpace& addressSpace, UINT64 virtualAddress,
 		Kernel::Memory::UserPage&& page, Kernel::Memory::PagePermissions permissions,
-		UINT64 currentTicks, Kernel::Memory::VirtualMemoryStatus* memoryStatus)
+		Kernel::Memory::VirtualMemoryStatus* memoryStatus)
 	{
 		if (processId == 0 || memoryStatus == nullptr)
 			return SecurityStatus::InvalidParameters;
@@ -276,6 +301,9 @@ namespace Kernel::System::Processes
 		SecurityContext* context = FindContext(processId);
 		if (context == nullptr)
 			return SecurityStatus::InvalidProcess;
+		UINT64 currentTicks = 0;
+		if (!ReadCurrentTicks(&currentTicks))
+			return SecurityStatus::ClockUnavailable;
 
 		UINT32 requiredAccess = static_cast<UINT32>(MemoryMapAccess::Read);
 		const UINT8 permissionBits = static_cast<UINT8>(permissions);

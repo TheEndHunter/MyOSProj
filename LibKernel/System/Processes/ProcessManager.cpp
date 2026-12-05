@@ -21,6 +21,7 @@ namespace
 		ProcessId ParentProcessId = 0;
 		ProcessEnvironment Environment = ProcessEnvironment::UserMode;
 		SyscallAbi Abi = SyscallAbi::NativeMyOS;
+		UINTN ThreadReferenceCount = 0;
 		Kernel::Memory::AddressSpace AddressSpace;
 	};
 
@@ -103,7 +104,7 @@ namespace Kernel::System::Processes
 		const ProcessId newProcessId = NextProcessId;
 		const SecurityStatus securityStatus = SecurityManager::CreateProcess(newProcessId,
 			request.ParentProcessId, request.ImageIdentity, request.Environment, request.Abi,
-			request.Capabilities, request.CapabilityCount, request.CurrentTicks, freeEntry->AddressSpace);
+			request.Capabilities, request.CapabilityCount, freeEntry->AddressSpace);
 		if (securityStatus == SecurityStatus::PolicyDenied)
 			return ProcessStatus::CapabilityDenied;
 		if (securityStatus == SecurityStatus::InvalidProcess)
@@ -116,6 +117,8 @@ namespace Kernel::System::Processes
 			return ProcessStatus::InvalidParameters;
 		if (securityStatus == SecurityStatus::NotInitialized)
 			return ProcessStatus::NotInitialized;
+		if (securityStatus == SecurityStatus::ClockUnavailable)
+			return ProcessStatus::TimeUnavailable;
 		if (securityStatus != SecurityStatus::Success)
 			return ProcessStatus::SecurityFailure;
 
@@ -146,6 +149,8 @@ namespace Kernel::System::Processes
 			if (ProcessTable[index].Active && ProcessTable[index].ParentProcessId == processId)
 				return ProcessStatus::ProcessHasChildren;
 		}
+		if (process->ThreadReferenceCount != 0)
+			return ProcessStatus::ProcessHasThreads;
 
 		const Kernel::Memory::VirtualMemoryStatus memoryStatus =
 			Kernel::Memory::VirtualMemoryManager::DestroyAddressSpace(process->AddressSpace);
@@ -155,14 +160,66 @@ namespace Kernel::System::Processes
 		{
 			process->Id = 0;
 			process->ParentProcessId = 0;
+			process->ThreadReferenceCount = 0;
 			process->Active = FALSE;
 			return ProcessStatus::SecurityFailure;
 		}
 
 		process->Id = 0;
 		process->ParentProcessId = 0;
+		process->ThreadReferenceCount = 0;
 		process->Active = FALSE;
 		return ProcessStatus::Success;
+	}
+
+	ProcessStatus ProcessManager::AcquireThreadReference(ProcessId processId)
+	{
+		if (processId == 0)
+			return ProcessStatus::InvalidParameters;
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+		if (process->ThreadReferenceCount == ~static_cast<UINTN>(0))
+			return ProcessStatus::CapacityExceeded;
+		++process->ThreadReferenceCount;
+		return ProcessStatus::Success;
+	}
+
+	ProcessStatus ProcessManager::ReleaseThreadReference(ProcessId processId)
+	{
+		if (processId == 0)
+			return ProcessStatus::InvalidParameters;
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+		if (process->ThreadReferenceCount == 0)
+			return ProcessStatus::SecurityFailure;
+		--process->ThreadReferenceCount;
+		return ProcessStatus::Success;
+	}
+
+	ProcessStatus ProcessManager::SwitchThreadAddressSpace(ProcessId processId)
+	{
+		if (processId == 0)
+			return TranslateMemoryStatus(
+				Kernel::Memory::VirtualMemoryManager::SwitchToKernelAddressSpace());
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		const ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+		return TranslateMemoryStatus(
+			Kernel::Memory::VirtualMemoryManager::SwitchAddressSpace(process->AddressSpace));
 	}
 
 	ProcessStatus ProcessManager::GetInformation(ProcessId processId, ProcessInformation* information)
@@ -183,7 +240,7 @@ namespace Kernel::System::Processes
 
 	ProcessStatus ProcessManager::MapUserPage(ProcessId processId, UINT64 virtualAddress,
 		Kernel::Memory::UserPage&& page, Kernel::Memory::PagePermissions permissions,
-		UINT64 currentTicks, Kernel::Memory::VirtualMemoryStatus* memoryStatus)
+		Kernel::Memory::VirtualMemoryStatus* memoryStatus)
 	{
 		if (memoryStatus == nullptr || processId == 0)
 			return ProcessStatus::InvalidParameters;
@@ -197,9 +254,11 @@ namespace Kernel::System::Processes
 			return ProcessStatus::InvalidProcess;
 
 		const SecurityStatus securityStatus = SecurityManager::MapUserPage(processId, process->AddressSpace,
-			virtualAddress, static_cast<Kernel::Memory::UserPage&&>(page), permissions, currentTicks, memoryStatus);
+			virtualAddress, static_cast<Kernel::Memory::UserPage&&>(page), permissions, memoryStatus);
 		return securityStatus == SecurityStatus::PolicyDenied
 			? ProcessStatus::CapabilityDenied
+			: securityStatus == SecurityStatus::ClockUnavailable
+				? ProcessStatus::TimeUnavailable
 			: securityStatus == SecurityStatus::Success
 				? TranslateMemoryStatus(*memoryStatus)
 				: ProcessStatus::SecurityFailure;

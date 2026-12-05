@@ -10,8 +10,17 @@ extern "C" void CDECL WriteModelSpecificRegister(UINT32 registerIndex, UINT64 va
 extern "C" void CDECL EnableCpuInterrupts();
 extern "C" BOOLEAN CDECL HasApicAndFxSaveSupport();
 extern "C" void CDECL EnableFxSaveSupport();
+#if defined(KERNEL_ARCH_X64)
+extern "C" UINT32 CDECL ConfigureXsaveState();
+extern "C" BOOLEAN CDECL WaitForPitChannel0Expiration();
+extern "C" UINT64 CDECL SaveAndDisableCpuInterrupts();
+extern "C" void CDECL RestoreCpuInterrupts(UINT64 flags);
+#endif
 extern "C" void CDECL InterruptDefaultTrapStub();
 extern "C" void CDECL InterruptSpuriousStub();
+#if defined(KERNEL_ARCH_X64)
+extern "C" UINTN InterruptStubTable[];
+#else
 extern "C" void CDECL InterruptVector32();
 extern "C" void CDECL InterruptVector33();
 extern "C" void CDECL InterruptVector34();
@@ -29,6 +38,7 @@ extern "C" void CDECL InterruptVector45();
 extern "C" void CDECL InterruptVector46();
 extern "C" void CDECL InterruptVector47();
 extern "C" void CDECL InterruptVector48();
+#endif
 
 #pragma pack(push, 1)
 #if defined(KERNEL_ARCH_X64)
@@ -74,6 +84,17 @@ namespace
 	volatile UINT32* LocalApic = nullptr;
 	UINT32 LocalApicId = 0;
 	BOOLEAN X2Apic = FALSE;
+	UINT8 ExtendedStateFeatures = 0;
+#if defined(KERNEL_ARCH_X64)
+	constexpr UINTN LocalTimerVector = 0x30;
+	volatile UINT64 LocalTimerTicks = 0;
+	BOOLEAN LocalTimerRunning = FALSE;
+
+	void LocalTimerInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
+	{
+		LocalTimerTicks = LocalTimerTicks + 1;
+	}
+#endif
 
 	UINT32 ReadApicRegister(UINT32 offset)
 	{
@@ -90,12 +111,17 @@ namespace
 			LocalApic[offset / sizeof(UINT32)] = value;
 	}
 
-	void SetGate(UINTN vector, UINTN address, UINT16 selector)
+	void SetGate(UINTN vector, UINTN address, UINT16 selector, UINT8 istIndex = 0)
 	{
 		IdtGate& gate = Idt[vector];
 		gate = {};
 		gate.OffsetLow = static_cast<UINT16>(address);
 		gate.Selector = selector;
+#if defined(KERNEL_ARCH_X64)
+		gate.Ist = istIndex & 0x07;
+#else
+		(void)istIndex;
+#endif
 		gate.Attributes = 0x8E;
 #if defined(KERNEL_ARCH_X64)
 		gate.OffsetMiddle = static_cast<UINT16>(address >> 16);
@@ -115,6 +141,13 @@ namespace Kernel::System::Interrupts
 		if (Initialized) return InterruptArchitectureStatus::AlreadyInitialized;
 
 		const UINT16 codeSegment = ReadCurrentCodeSegment();
+#if defined(KERNEL_ARCH_X64)
+		for (UINTN vector = 0; vector < 0xFF; ++vector)
+		{
+			const UINT8 istIndex = vector == 8 ? 1 : vector == 2 ? 2 : vector == 18 ? 3 : vector == 14 ? 4 : 0;
+			SetGate(vector, InterruptStubTable[vector], codeSegment, istIndex);
+		}
+#else
 		const UINTN defaultStub = reinterpret_cast<UINTN>(&InterruptDefaultTrapStub);
 		for (UINTN vector = 0; vector < InterruptDispatcher::VectorCount; ++vector)
 			SetGate(vector, defaultStub, codeSegment);
@@ -134,11 +167,24 @@ namespace Kernel::System::Interrupts
 		};
 		for (UINTN irq = 0; irq < sizeof(interruptStubs) / sizeof(interruptStubs[0]); ++irq)
 			SetGate(32 + irq, interruptStubs[irq], codeSegment);
+#endif
 		SetGate(0xFF, reinterpret_cast<UINTN>(&InterruptSpuriousStub), codeSegment);
 
 		if (!HasApicAndFxSaveSupport())
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		EnableFxSaveSupport();
+#if defined(KERNEL_ARCH_X64)
+		ExtendedStateFeatures = static_cast<UINT8>(ExtendedStateFeature::X87) |
+			static_cast<UINT8>(ExtendedStateFeature::Sse);
+		const UINT32 xsaveFeatures = ConfigureXsaveState();
+		if ((xsaveFeatures & 1U) != 0)
+			ExtendedStateFeatures |= static_cast<UINT8>(ExtendedStateFeature::Xsave);
+		if ((xsaveFeatures & 2U) != 0)
+			ExtendedStateFeatures |= static_cast<UINT8>(ExtendedStateFeature::Avx);
+#elif defined(KERNEL_ARCH_X86)
+		ExtendedStateFeatures = static_cast<UINT8>(ExtendedStateFeature::X87) |
+			static_cast<UINT8>(ExtendedStateFeature::Sse);
+#endif
 		MaskLegacyInterrupts();
 		const UINT64 apicBase = ReadModelSpecificRegister(0x1B);
 		X2Apic = (apicBase & (1ULL << 10)) != 0;
@@ -192,6 +238,97 @@ namespace Kernel::System::Interrupts
 #endif
 	}
 
+	InterruptArchitectureStatus InterruptArchitecture::StartPeriodicLocalTimer(UINT32 frequencyHz)
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (!Initialized || (!X2Apic && LocalApic == nullptr))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (LocalTimerRunning)
+			return InterruptArchitectureStatus::TimerAlreadyRunning;
+		if (frequencyHz == 0 || frequencyHz > 1000)
+			return InterruptArchitectureStatus::InvalidTimerFrequency;
+
+		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
+		WriteApicRegister(0x320, (1U << 16) | static_cast<UINT32>(LocalTimerVector));
+		WriteApicRegister(0x3E0, 0x3);
+		WriteApicRegister(0x380, 0xFFFFFFFFU);
+		if (!WaitForPitChannel0Expiration())
+		{
+			WriteApicRegister(0x380, 0);
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::TimerCalibrationFailed;
+		}
+
+		const UINT32 remainingCount = ReadApicRegister(0x390);
+		const UINT64 elapsedCounts = 0xFFFFFFFFULL - remainingCount;
+		WriteApicRegister(0x380, 0);
+		if (elapsedCounts == 0)
+		{
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::TimerCalibrationFailed;
+		}
+
+		const UINT64 countsPerSecond = (elapsedCounts * 1193182ULL) / 11932ULL;
+		const UINT64 initialCount = countsPerSecond / frequencyHz;
+		if (initialCount == 0 || initialCount > 0xFFFFFFFFULL)
+		{
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::InvalidTimerFrequency;
+		}
+
+		if (InterruptDispatcher::RegisterHandler(LocalTimerVector, LocalTimerInterruptHandler, nullptr) !=
+			InterruptStatus::Success)
+		{
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::LoadFailed;
+		}
+
+		LocalTimerTicks = 0;
+		WriteApicRegister(0x320, (1U << 16) | (1U << 17) | static_cast<UINT32>(LocalTimerVector));
+		WriteApicRegister(0x380, static_cast<UINT32>(initialCount));
+		LocalTimerRunning = TRUE;
+		WriteApicRegister(0x320, (1U << 17) | static_cast<UINT32>(LocalTimerVector));
+		RestoreCpuInterrupts(interruptFlags);
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)frequencyHz;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::StopPeriodicLocalTimer()
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (!LocalTimerRunning)
+			return InterruptArchitectureStatus::TimerNotRunning;
+		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
+		WriteApicRegister(0x320, (1U << 16) | static_cast<UINT32>(LocalTimerVector));
+		WriteApicRegister(0x380, 0);
+		const InterruptStatus status = InterruptDispatcher::UnregisterHandler(LocalTimerVector);
+		LocalTimerRunning = FALSE;
+		RestoreCpuInterrupts(interruptFlags);
+		return status == InterruptStatus::Success
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitectureStatus::LoadFailed;
+#else
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::ReadLocalTimerTicks(UINT64* ticks)
+	{
+		if (ticks == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64)
+		if (!LocalTimerRunning)
+			return InterruptArchitectureStatus::TimerNotRunning;
+		*ticks = LocalTimerTicks;
+		return InterruptArchitectureStatus::Success;
+#else
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
 	VOID InterruptArchitecture::EnableInterrupts()
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
@@ -213,6 +350,15 @@ namespace Kernel::System::Interrupts
 		return Initialized;
 #else
 		return FALSE;
+#endif
+	}
+
+	UINT8 InterruptArchitecture::GetExtendedStateFeatureMask()
+	{
+#if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+		return ExtendedStateFeatures;
+#else
+		return 0;
 #endif
 	}
 }

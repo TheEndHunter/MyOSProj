@@ -12,7 +12,9 @@ namespace Kernel::System::Interrupts
 		InvalidParameters,
 		HandlerAlreadyRegistered,
 		HandlerNotRegistered,
-		NoHandler
+		HandlerRemovalInProgress,
+		NoHandler,
+		UnsupportedArchitecture
 	};
 
 	using InterruptHandler = void (*)(UINTN vector, VOID_PTR interruptFrame, VOID_PTR context);
@@ -23,7 +25,8 @@ namespace Kernel::System::Interrupts
 		static constexpr UINTN VectorCount = 256;
 
 		static InterruptStatus Initialize();
-		// Update handlers only while the corresponding hardware interrupt is masked.
+		// Register while the source is masked; unregister waits for active callbacks.
+		// A handler must not unregister itself from inside its callback.
 		static InterruptStatus RegisterHandler(UINTN vector, InterruptHandler handler, VOID_PTR context);
 		static InterruptStatus UnregisterHandler(UINTN vector);
 		static InterruptStatus Dispatch(UINTN vector, VOID_PTR interruptFrame);

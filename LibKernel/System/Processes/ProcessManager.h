@@ -68,7 +68,6 @@ namespace Kernel::System::Processes
 		SyscallAbi Abi;
 		ProcessId ParentProcessId;
 		UINT64 ImageIdentity;
-		UINT64 CurrentTicks;
 		const CapabilityRequest* Capabilities;
 		UINTN CapabilityCount;
 	};
@@ -90,14 +89,18 @@ namespace Kernel::System::Processes
 		CapacityExceeded,
 		InvalidProcess,
 		ProcessHasChildren,
+		ProcessHasThreads,
 		AddressSpaceInUse,
 		AddressSpaceFailure,
 		CapabilityDenied,
+		TimeUnavailable,
 		SecurityFailure
 	};
 
 	class ProcessManager
 	{
+		friend class ThreadManager;
+
 	public:
 		static ProcessStatus Initialize();
 		static ProcessStatus Create(const ProcessCreateRequest& request, ProcessId* processId);
@@ -105,10 +108,15 @@ namespace Kernel::System::Processes
 		static ProcessStatus GetInformation(ProcessId processId, ProcessInformation* information);
 		static ProcessStatus MapUserPage(ProcessId processId, UINT64 virtualAddress,
 			Kernel::Memory::UserPage&& page, Kernel::Memory::PagePermissions permissions,
-			UINT64 currentTicks, Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 		static ProcessStatus UnmapUserPage(ProcessId processId, UINT64 virtualAddress,
 			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 		static ProcessStatus TranslateUserAddress(ProcessId processId, UINT64 virtualAddress,
 			UINT64* physicalAddress, Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+
+	private:
+		static ProcessStatus AcquireThreadReference(ProcessId processId);
+		static ProcessStatus ReleaseThreadReference(ProcessId processId);
+		static ProcessStatus SwitchThreadAddressSpace(ProcessId processId);
 	};
 }
