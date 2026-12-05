@@ -14,8 +14,12 @@ namespace Kernel::System::Interrupts
 		TimerAlreadyRunning,
 		TimerNotRunning,
 		TimerCalibrationFailed,
-		InvalidTimerFrequency
+		InvalidTimerFrequency,
+		TimerCallbackAlreadyRegistered,
+		TimerCallbackNotRegistered
 	};
+
+	using LocalTimerCallback = void (*)(VOID_PTR context);
 
 	enum class ExtendedStateFeature : UINT8
 	{
@@ -38,6 +42,10 @@ namespace Kernel::System::Interrupts
 		// x64-only, single-CPU boot-time timer; stop it outside interrupt handlers.
 		static InterruptArchitectureStatus StartPeriodicLocalTimer(UINT32 frequencyHz);
 		static InterruptArchitectureStatus StopPeriodicLocalTimer();
+		// The callback runs in the local timer interrupt and must be nonblocking and allocation-free.
+		static InterruptArchitectureStatus RegisterLocalTimerCallback(LocalTimerCallback callback,
+			VOID_PTR context);
+		static InterruptArchitectureStatus UnregisterLocalTimerCallback();
 		static InterruptArchitectureStatus ReadLocalTimerTicks(UINT64* ticks);
 	};
 }

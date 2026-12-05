@@ -202,6 +202,94 @@ WaitForPitChannel0Complete:
     ret
 WaitForPitChannel0Expiration ENDP
 
+PUBLIC CalibrateInvariantTscFrequency
+CalibrateInvariantTscFrequency PROC
+    push r12
+    xor r8d, r8d
+    xor r9d, r9d
+    mov r10, -1
+    xor r11d, r11d
+CalibrateTscSample:
+    mov dx, 43h
+    mov al, 30h
+    out dx, al
+    mov dx, 40h
+    mov ax, 11932
+    out dx, al
+    mov al, ah
+    out dx, al
+
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r12, rax
+    mov ecx, 1000000
+CalibrateTscWait:
+    mov dx, 43h
+    xor al, al
+    out dx, al
+    mov dx, 40h
+    in al, dx
+    mov ah, al
+    in al, dx
+    xchg al, ah
+    test ax, ax
+    jz CalibrateTscExpired
+    pause
+    dec ecx
+    jnz CalibrateTscWait
+    xor eax, eax
+    jmp CalibrateTscDone
+
+CalibrateTscExpired:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, r12
+    test rax, rax
+    jz CalibrateTscFailure
+    imul rax, 1193182
+    mov ecx, 11932
+    xor edx, edx
+    div rcx
+    test rax, rax
+    jz CalibrateTscFailure
+
+    add r9, rax
+    cmp rax, r10
+    jae CalibrateTscMinimumReady
+    mov r10, rax
+CalibrateTscMinimumReady:
+    cmp rax, r11
+    jbe CalibrateTscMaximumReady
+    mov r11, rax
+CalibrateTscMaximumReady:
+    inc r8d
+    cmp r8d, 3
+    jb CalibrateTscSample
+
+    mov rax, r11
+    sub rax, r10
+    imul rax, 100
+    cmp rax, r10
+    ja CalibrateTscFailure
+    mov rax, r9
+    xor edx, edx
+    mov ecx, 3
+    div rcx
+    imul rax, 99
+    xor edx, edx
+    mov ecx, 100
+    div rcx
+    jmp CalibrateTscDone
+
+CalibrateTscFailure:
+    xor eax, eax
+CalibrateTscDone:
+    pop r12
+    ret
+CalibrateInvariantTscFrequency ENDP
+
 PUBLIC SaveAndDisableCpuInterrupts
 SaveAndDisableCpuInterrupts PROC
     pushfq
@@ -213,9 +301,11 @@ SaveAndDisableCpuInterrupts ENDP
 PUBLIC RestoreCpuInterrupts
 RestoreCpuInterrupts PROC
     test rcx, 200h
-    jz RestoreInterruptStateDone
+    jnz RestoreInterruptStateEnabled
+    cli
+    ret
+RestoreInterruptStateEnabled:
     sti
-RestoreInterruptStateDone:
     ret
 RestoreCpuInterrupts ENDP
 
@@ -623,5 +713,92 @@ ClobberKernelExtendedState PROC
 ClobberKernelExtendedStateDone:
     ret
 ClobberKernelExtendedState ENDP
+
+PUBLIC RunThreadExtendedStatePattern
+RunThreadExtendedStatePattern PROC
+    push r12
+    push r13
+    sub rsp, 40
+    mov r12, rcx
+    mov r13d, edx
+    cmp r13d, 1
+    jne ThreadStatePatternTwoSetup
+    mov rax, 1122334455667788h
+    mov rdx, 8877665544332211h
+    jmp ThreadStateSetLower
+ThreadStatePatternTwoSetup:
+    mov rax, 0F1E2D3C4B5A6978h
+    mov rdx, 8796A5B4C3D2E1F0h
+ThreadStateSetLower:
+    movq xmm0, rax
+    movq xmm1, rdx
+    punpcklqdq xmm0, xmm1
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz ThreadStateCallYield
+    cmp r13d, 1
+    jne ThreadStatePatternTwoUpperSetup
+    mov rax, 0123456789ABCDEFh
+    mov rdx, 0FEDCBA987654321h
+    jmp ThreadStateSetUpper
+ThreadStatePatternTwoUpperSetup:
+    mov rax, 1029384756ABCDEFh
+    mov rdx, 0EFCDAB5647382910h
+ThreadStateSetUpper:
+    movq xmm1, rax
+    movq xmm2, rdx
+    punpcklqdq xmm1, xmm2
+    vinsertf128 ymm0, ymm0, xmm1, 1
+ThreadStateCallYield:
+    xor ecx, ecx
+    call r12
+    mov r10d, eax
+    cmp r13d, 1
+    jne ThreadStateVerifyPatternTwo
+    mov rax, 1122334455667788h
+    mov rdx, 8877665544332211h
+    jmp ThreadStateVerifyLower
+ThreadStateVerifyPatternTwo:
+    mov rax, 0F1E2D3C4B5A6978h
+    mov rdx, 8796A5B4C3D2E1F0h
+ThreadStateVerifyLower:
+    movq r8, xmm0
+    cmp r8, rax
+    jne ThreadStateVerificationFailed
+    movhlps xmm1, xmm0
+    movq r8, xmm1
+    cmp r8, rdx
+    jne ThreadStateVerificationFailed
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz ThreadStateVerificationPassed
+    vextractf128 xmm1, ymm0, 1
+    cmp r13d, 1
+    jne ThreadStateVerifyPatternTwoUpper
+    mov rax, 0123456789ABCDEFh
+    mov rdx, 0FEDCBA987654321h
+    jmp ThreadStateVerifyUpper
+ThreadStateVerifyPatternTwoUpper:
+    mov rax, 1029384756ABCDEFh
+    mov rdx, 0EFCDAB5647382910h
+ThreadStateVerifyUpper:
+    movq r8, xmm1
+    cmp r8, rax
+    jne ThreadStateVerificationFailed
+    movhlps xmm2, xmm1
+    movq r8, xmm2
+    cmp r8, rdx
+    jne ThreadStateVerificationFailed
+ThreadStateVerificationPassed:
+    test r10d, r10d
+    jnz ThreadStateVerificationFailed
+    mov eax, 1
+    jmp ThreadStatePatternDone
+ThreadStateVerificationFailed:
+    xor eax, eax
+ThreadStatePatternDone:
+    add rsp, 40
+    pop r13
+    pop r12
+    ret
+RunThreadExtendedStatePattern ENDP
 
 END

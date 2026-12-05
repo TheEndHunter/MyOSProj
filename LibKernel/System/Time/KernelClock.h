@@ -1,5 +1,6 @@
 #pragma once
 
+#include <System/Boot/BootInformation.h>
 #include <TypeDefs.h>
 
 namespace Kernel::System::Time
@@ -21,7 +22,7 @@ namespace Kernel::System::Time
 	class KernelClock
 	{
 	public:
-		static MonotonicClockStatus Initialize();
+		static MonotonicClockStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static MonotonicClockStatus ReadMonotonicTicks(UINT64* ticks);
 		static MonotonicClockStatus ReadMonotonicClock(MonotonicClockReading* reading);
 	};

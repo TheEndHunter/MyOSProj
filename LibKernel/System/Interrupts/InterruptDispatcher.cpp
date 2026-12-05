@@ -1,7 +1,9 @@
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/KernelPanic.h>
+#include <System/Processes/SyscallDispatcher.h>
 #include <System/Synchronization/IrqSpinLock.h>
+#include <System/Synchronization/Preemption.h>
 
 namespace
 {
@@ -90,7 +92,18 @@ namespace Kernel::System::Interrupts
 			entry = registered;
 		}
 
-		entry.Handler(vector, interruptFrame, entry.Context);
+		const BOOLEAN isHardwareInterrupt = vector >= 32 && vector < 0xFF
+#if defined(KERNEL_ARCH_X64)
+			&& vector != Kernel::System::Processes::SyscallInterruptVector
+#endif
+			;
+		if (isHardwareInterrupt)
+		{
+			Kernel::System::Synchronization::Preemption::InterruptScope interruptScope;
+			entry.Handler(vector, interruptFrame, entry.Context);
+		}
+		else
+			entry.Handler(vector, interruptFrame, entry.Context);
 		{
 			HandlerLockGuard lock(HandlerLock);
 			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
@@ -113,7 +126,11 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 	}
 
 	const auto status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
-	if (vector >= 32 && vector < 0xFF)
+	if (vector >= 32 && vector < 0xFF
+#if defined(KERNEL_ARCH_X64)
+		&& vector != Kernel::System::Processes::SyscallInterruptVector
+#endif
+		)
 		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
 	return status;
 }

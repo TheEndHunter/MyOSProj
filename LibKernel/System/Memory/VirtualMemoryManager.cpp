@@ -628,6 +628,62 @@ namespace Kernel::Memory
 #endif
 	}
 
+	VirtualMemoryStatus VirtualMemoryManager::TranslateKernelAddress(UINT64 virtualAddress,
+		UINT64* physicalAddress)
+	{
+		if (physicalAddress == nullptr)
+			return VirtualMemoryStatus::InvalidParameters;
+		*physicalAddress = 0;
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+
+		const UINTN pml4Index = static_cast<UINTN>((virtualAddress >> 39) & Pml4IndexMask);
+		const UINTN pdptIndex = static_cast<UINTN>((virtualAddress >> 30) & Pml4IndexMask);
+		const UINTN pdIndex = static_cast<UINTN>((virtualAddress >> 21) & Pml4IndexMask);
+		const UINTN ptIndex = static_cast<UINTN>((virtualAddress >> 12) & Pml4IndexMask);
+		const auto* pml4 = GetPageTable(KernelRootPhysicalAddress);
+		const UINT64 pml4Entry = pml4[pml4Index];
+		if ((pml4Entry & (PageTablePresent | PageTableUser)) != PageTablePresent)
+			return VirtualMemoryStatus::AddressNotMapped;
+
+		const auto* pdpt = GetPageTable(pml4Entry);
+		const UINT64 pdptEntry = pdpt[pdptIndex];
+		if ((pdptEntry & (PageTablePresent | PageTableUser)) != PageTablePresent)
+			return VirtualMemoryStatus::AddressNotMapped;
+		if ((pdptEntry & PageTableLarge) != 0)
+		{
+			const UINT64 largePageMask = (1ull << 30) - 1;
+			*physicalAddress = (pdptEntry & PhysicalAddressMask & ~largePageMask) |
+				(virtualAddress & largePageMask);
+			return VirtualMemoryStatus::Success;
+		}
+
+		const auto* pd = GetPageTable(pdptEntry);
+		const UINT64 pdEntry = pd[pdIndex];
+		if ((pdEntry & (PageTablePresent | PageTableUser)) != PageTablePresent)
+			return VirtualMemoryStatus::AddressNotMapped;
+		if ((pdEntry & PageTableLarge) != 0)
+		{
+			const UINT64 largePageMask = (1ull << 21) - 1;
+			*physicalAddress = (pdEntry & PhysicalAddressMask & ~largePageMask) |
+				(virtualAddress & largePageMask);
+			return VirtualMemoryStatus::Success;
+		}
+
+		const auto* pt = GetPageTable(pdEntry);
+		const UINT64 ptEntry = pt[ptIndex];
+		if ((ptEntry & (PageTablePresent | PageTableUser)) != PageTablePresent)
+			return VirtualMemoryStatus::AddressNotMapped;
+		*physicalAddress = (ptEntry & PhysicalAddressMask) | (virtualAddress & PageOffsetMask);
+		return VirtualMemoryStatus::Success;
+#else
+		(void)virtualAddress;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
 	VirtualMemoryStatus VirtualMemoryManager::SwitchToKernelAddressSpace()
 	{
 #if defined(KERNEL_ARCH_X64)

@@ -113,6 +113,9 @@ namespace Kernel::System::Processes
 			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 		static ProcessStatus TranslateUserAddress(ProcessId processId, UINT64 virtualAddress,
 			UINT64* physicalAddress, Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+#if defined(_DEBUG)
+		static ProcessStatus FailNextThreadAddressSpaceSwitchForTesting();
+#endif
 
 	private:
 		static ProcessStatus AcquireThreadReference(ProcessId processId);

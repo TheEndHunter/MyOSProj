@@ -209,10 +209,12 @@
     <ClInclude Include="System\Memory\VirtualMemoryManager.h" />
     <ClInclude Include="System\Optional.h" />
     <ClInclude Include="System\Processes\ProcessManager.h" />
+    <ClInclude Include="System\Processes\SyscallDispatcher.h" />
     <ClInclude Include="System\Processes\ThreadManager.h" />
     <ClInclude Include="System\Architecture\CpuArchitecture.h" />
     <ClInclude Include="System\Processes\SecurityManager.h" />
     <ClInclude Include="System\Synchronization\IrqSpinLock.h" />
+    <ClInclude Include="System\Synchronization\Preemption.h" />
     <ClInclude Include="System\Synchronization\SpinLock.h" />
     <ClInclude Include="System\Time\KernelClock.h" />
     <ClInclude Include="TypeDefs.h" />
@@ -278,6 +280,7 @@
     <ClCompile Include="System\Memory\VirtualMemoryManager.cpp" />
     <ClCompile Include="System\Memory\VirtualMemoryManagerARM64.cpp" />
     <ClCompile Include="System\Processes\ProcessManager.cpp" />
+    <ClCompile Include="System\Processes\SyscallDispatcher.cpp" />
     <ClCompile Include="System\Processes\ThreadManager.cpp" />
     <ClCompile Include="System\Architecture\CpuArchitecture.cpp" />
     <ClCompile Include="System\Processes\SecurityManager.cpp" />

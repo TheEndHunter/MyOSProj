@@ -149,9 +149,11 @@ PUBLIC _RestoreCpuInterrupts
 _RestoreCpuInterrupts PROC
     mov eax, dword ptr [esp + 4]
     test eax, 200h
-    jz restore_interrupts_done
+    jnz restore_interrupts_enabled
+    cli
+    ret
+restore_interrupts_enabled:
     sti
-restore_interrupts_done:
     ret
 _RestoreCpuInterrupts ENDP
 

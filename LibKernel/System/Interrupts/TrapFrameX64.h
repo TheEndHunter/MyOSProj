@@ -27,6 +27,8 @@ namespace Kernel::System::Interrupts
 		UINT64 InstructionPointer;
 		UINT64 CodeSegment;
 		UINT64 Flags;
+		UINT64 UserStackPointer;
+		UINT64 UserStackSegment;
 	};
 
 	static_assert(offsetof(TrapFrameX64, R15) == 0);
@@ -36,5 +38,7 @@ namespace Kernel::System::Interrupts
 	static_assert(offsetof(TrapFrameX64, InstructionPointer) == 136);
 	static_assert(offsetof(TrapFrameX64, CodeSegment) == 144);
 	static_assert(offsetof(TrapFrameX64, Flags) == 152);
-	static_assert(sizeof(TrapFrameX64) == 160);
+	static_assert(offsetof(TrapFrameX64, UserStackPointer) == 160);
+	static_assert(offsetof(TrapFrameX64, UserStackSegment) == 168);
+	static_assert(sizeof(TrapFrameX64) == 176);
 }

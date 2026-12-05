@@ -69,6 +69,7 @@ namespace Kernel::Memory
 		static VirtualMemoryStatus UnmapUserPage(AddressSpace& addressSpace, UINT64 virtualAddress);
 		static VirtualMemoryStatus TranslateUserAddress(const AddressSpace& addressSpace,
 			UINT64 virtualAddress, UINT64* physicalAddress);
+		static VirtualMemoryStatus TranslateKernelAddress(UINT64 virtualAddress, UINT64* physicalAddress);
 		static VirtualMemoryStatus SwitchAddressSpace(const AddressSpace& addressSpace);
 		static VirtualMemoryStatus SwitchToKernelAddressSpace();
 		static UINT64 GetCurrentPageTableRoot();

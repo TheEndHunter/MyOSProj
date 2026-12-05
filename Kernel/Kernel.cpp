@@ -12,6 +12,7 @@
 #include <System/MemoryManagement/GDT/GDT.h>
 #include <System/Processes/ProcessManager.h>
 #include <System/Processes/ThreadManager.h>
+#include <System/Processes/SyscallDispatcher.h>
 #include <System/Processes/SecurityManager.h>
 #include <System/Architecture/CpuArchitecture.h>
 #include <System/Time/KernelClock.h>
@@ -37,7 +38,12 @@ extern "C" void CDECL PanicInitializeSerial();
 extern "C" void CDECL KernelDiagnosticWriteSerial(const CHAR8* text, UINTN length);
 extern "C" UINT64 CDECL ReadCurrentPageTableRoot();
 extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
+extern "C" UINT32 CDECL RunThreadExtendedStatePattern(UINT32 (CDECL* yieldFunction)(), UINT32 pattern);
 extern "C" void CDECL ClobberKernelExtendedState();
+extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
+{
+	return static_cast<UINT32>(Kernel::System::Processes::ThreadManager::Yield());
+}
 #endif
 
 namespace
@@ -109,6 +115,27 @@ namespace
 		ClobberKernelExtendedState();
 	}
 
+	struct ThreadExtendedStateDiagnosticState
+	{
+		UINT32 Results[2]{};
+	};
+
+	struct ThreadExtendedStateDiagnosticThreadArgument
+	{
+		ThreadExtendedStateDiagnosticState* State = nullptr;
+		UINT32 Pattern = 0;
+	};
+
+	void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* threadArgument = static_cast<ThreadExtendedStateDiagnosticThreadArgument*>(argument);
+		if (threadArgument == nullptr || threadArgument->State == nullptr ||
+			threadArgument->Pattern == 0 || threadArgument->Pattern > 2)
+			return;
+		threadArgument->State->Results[threadArgument->Pattern - 1] = RunThreadExtendedStatePattern(
+			&YieldForExtendedStateDiagnostic, threadArgument->Pattern);
+	}
+
 	void CpuContextDiagnosticEntry(VOID_PTR)
 	{
 		UINT8 stackMarker = 0;
@@ -152,7 +179,8 @@ namespace
 	struct ThreadEventDiagnosticState
 	{
 		Kernel::System::Processes::KernelEvent* Event = nullptr;
-		Kernel::System::Processes::KernelThreadId WaiterId = 0;
+		Kernel::System::Processes::KernelThreadId WaiterIds[2]{};
+		UINTN WaiterCount = 0;
 		Kernel::System::Processes::ThreadManagerStatus WaitStatus =
 			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
 		Kernel::System::Processes::ThreadManagerStatus SignalStatus =
@@ -175,22 +203,117 @@ namespace
 	void ThreadEventSignalDiagnosticEntry(VOID_PTR argument)
 	{
 		auto* state = static_cast<ThreadEventDiagnosticState*>(argument);
-		if (state == nullptr || state->Event == nullptr || state->WaiterId == 0)
+		if (state == nullptr || state->Event == nullptr || state->WaiterCount == 0)
 			return;
-		for (;;)
+		for (UINTN waiterIndex = 0; waiterIndex < state->WaiterCount; ++waiterIndex)
 		{
-			Kernel::System::Processes::KernelThreadInformation information{};
-			state->QueryStatus = Kernel::System::Processes::ThreadManager::GetInformation(
-				state->WaiterId, &information);
-			if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
-				return;
-			if (information.State == Kernel::System::Processes::KernelThreadState::Blocked)
-				break;
-			state->QueryStatus = Kernel::System::Processes::ThreadManager::Yield();
-			if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
-				return;
+			for (;;)
+			{
+				Kernel::System::Processes::KernelThreadInformation information{};
+				state->QueryStatus = Kernel::System::Processes::ThreadManager::GetInformation(
+					state->WaiterIds[waiterIndex], &information);
+				if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+					return;
+				if (information.State == Kernel::System::Processes::KernelThreadState::Blocked)
+					break;
+				state->QueryStatus = Kernel::System::Processes::ThreadManager::Yield();
+				if (state->QueryStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+					return;
+			}
 		}
 		state->SignalStatus = Kernel::System::Processes::ThreadManager::SignalEvent(*state->Event);
+	}
+
+	struct LocalTimerEventDiagnosticState
+	{
+		Kernel::System::Processes::KernelEvent* Event = nullptr;
+		volatile Kernel::System::Processes::ThreadManagerStatus SignalStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		volatile UINTN SignalCount = 0;
+		Kernel::System::Processes::ThreadManagerStatus WaitStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	};
+
+	void LocalTimerEventDiagnosticCallback(VOID_PTR context)
+	{
+		auto* state = static_cast<LocalTimerEventDiagnosticState*>(context);
+		if (state == nullptr || state->Event == nullptr || state->SignalCount != 0)
+			return;
+		state->SignalStatus = Kernel::System::Processes::ThreadManager::SignalEvent(*state->Event);
+		state->SignalCount = 1;
+	}
+
+	void LocalTimerEventWaitDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<LocalTimerEventDiagnosticState*>(argument);
+		if (state != nullptr && state->Event != nullptr)
+			state->WaitStatus = Kernel::System::Processes::ThreadManager::WaitForEvent(*state->Event);
+	}
+
+	void NoopThreadDiagnosticEntry(VOID_PTR)
+	{
+	}
+
+	struct JoinValidationDiagnosticState
+	{
+	Kernel::System::Processes::KernelThreadId ThreadId = 0;
+	Kernel::System::Processes::ThreadManagerStatus SelfJoinStatus =
+		Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	Kernel::System::Processes::ThreadManagerStatus InvalidJoinStatus =
+		Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	};
+
+	void JoinValidationDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<JoinValidationDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		state->SelfJoinStatus = Kernel::System::Processes::ThreadManager::Join(state->ThreadId);
+		state->InvalidJoinStatus = Kernel::System::Processes::ThreadManager::Join(~static_cast<UINT64>(0));
+	}
+
+	struct CyclicJoinDiagnosticState
+	{
+		Kernel::System::Processes::KernelThreadId FirstId = 0;
+		Kernel::System::Processes::KernelThreadId SecondId = 0;
+		Kernel::System::Processes::ThreadManagerStatus FirstStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		Kernel::System::Processes::ThreadManagerStatus SecondStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	};
+
+	void FirstCyclicJoinDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<CyclicJoinDiagnosticState*>(argument);
+		if (state != nullptr)
+			state->FirstStatus = Kernel::System::Processes::ThreadManager::Join(state->SecondId);
+	}
+
+	void SecondCyclicJoinDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<CyclicJoinDiagnosticState*>(argument);
+		if (state != nullptr)
+			state->SecondStatus = Kernel::System::Processes::ThreadManager::Join(state->FirstId);
+	}
+
+	struct ProcessThreadDiagnosticState
+	{
+		Kernel::System::Processes::ProcessId ExpectedProcessId = 0;
+		Kernel::System::Processes::ProcessId ActualProcessId = 0;
+		Kernel::System::Processes::ThreadManagerStatus QueryStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		UINT64 KernelRoot = 0;
+		UINT64 ActiveRoot = 0;
+	};
+
+	void ProcessThreadDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ProcessThreadDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		state->QueryStatus = Kernel::System::Processes::ThreadManager::GetCurrentProcessId(
+			&state->ActualProcessId);
+		state->ActiveRoot = Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
 	}
 
 	struct ThreadJoinDiagnosticState
@@ -802,6 +925,46 @@ namespace
 		using Kernel::System::Processes::ThreadManager;
 		using Kernel::System::Processes::ThreadManagerStatus;
 
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		ThreadExtendedStateDiagnosticState extendedState{};
+		ThreadExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
+		{
+			{ &extendedState, 1 }, { &extendedState, 2 }
+		};
+		KernelThreadId extendedStateThreadIds[2]{};
+		const ThreadManagerStatus extendedStateCreateStatus = ThreadManager::CreateKernelThread(
+			&ThreadExtendedStateDiagnosticEntry, &extendedStateArguments[0], &extendedStateThreadIds[0]);
+		const ThreadManagerStatus extendedStateSecondCreateStatus =
+			extendedStateCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadExtendedStateDiagnosticEntry,
+				&extendedStateArguments[1], &extendedStateThreadIds[1]) : extendedStateCreateStatus;
+		const ThreadManagerStatus extendedStateRunStatus =
+			extendedStateCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : extendedStateCreateStatus;
+		BOOLEAN extendedStateReleasePassed = TRUE;
+		for (UINTN index = 0; index < 2; ++index)
+		{
+			KernelThreadInformation information{};
+			const ThreadManagerStatus informationStatus = extendedStateThreadIds[index] != 0
+				? ThreadManager::GetInformation(extendedStateThreadIds[index], &information)
+				: ThreadManagerStatus::InvalidThread;
+			const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
+				information.State == KernelThreadState::Terminated
+				? ThreadManager::Release(extendedStateThreadIds[index]) : ThreadManagerStatus::InvalidState;
+			extendedStateReleasePassed = extendedStateReleasePassed &&
+				releaseStatus == ThreadManagerStatus::Success;
+		}
+		const BOOLEAN perThreadExtendedStatePassed =
+			extendedStateCreateStatus == ThreadManagerStatus::Success &&
+			extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
+			extendedStateRunStatus == ThreadManagerStatus::Success &&
+			extendedState.Results[0] == 1 && extendedState.Results[1] == 1 &&
+			extendedStateReleasePassed;
+		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && perThreadExtendedStatePassed;
+		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership",
+			perThreadExtendedStatePassed ? u8"PASS" : u8"FAIL");
+#endif
+
 		ThreadManagerDiagnosticState firstState{};
 		ThreadManagerDiagnosticState secondState{};
 		KernelThreadId firstThreadId = 0;
@@ -841,40 +1004,72 @@ namespace
 		KernelEvent event{};
 		ThreadEventDiagnosticState eventState{};
 		eventState.Event = &event;
-		KernelThreadId waiterId = 0;
+		eventState.WaiterCount = 2;
+		KernelThreadId waiterIds[2]{};
 		KernelThreadId signalerId = 0;
 		const ThreadManagerStatus waiterCreateStatus = ThreadManager::CreateKernelThread(
-			&ThreadEventWaitDiagnosticEntry, &eventState, &waiterId);
-		const ThreadManagerStatus signalerCreateStatus = waiterCreateStatus == ThreadManagerStatus::Success
-			? ThreadManager::CreateKernelThread(&ThreadEventSignalDiagnosticEntry, &eventState, &signalerId)
+			&ThreadEventWaitDiagnosticEntry, &eventState, &waiterIds[0]);
+		const ThreadManagerStatus secondWaiterCreateStatus = waiterCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadEventWaitDiagnosticEntry, &eventState, &waiterIds[1])
 			: waiterCreateStatus;
-		eventState.WaiterId = waiterId;
+		const ThreadManagerStatus signalerCreateStatus = secondWaiterCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadEventSignalDiagnosticEntry, &eventState, &signalerId)
+			: secondWaiterCreateStatus;
+		eventState.WaiterIds[0] = waiterIds[0];
+		eventState.WaiterIds[1] = waiterIds[1];
 		const ThreadManagerStatus eventRunStatus = waiterCreateStatus == ThreadManagerStatus::Success &&
+			secondWaiterCreateStatus == ThreadManagerStatus::Success &&
 			signalerCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::Run() : waiterCreateStatus;
-		KernelThreadInformation waiterInformation{};
+		KernelThreadInformation waiterInformation[2]{};
 		KernelThreadInformation signalerInformation{};
-		const ThreadManagerStatus waiterInformationStatus = waiterId != 0
-			? ThreadManager::GetInformation(waiterId, &waiterInformation) : waiterCreateStatus;
+		const ThreadManagerStatus waiterInformationStatus = waiterIds[0] != 0
+			? ThreadManager::GetInformation(waiterIds[0], &waiterInformation[0]) : waiterCreateStatus;
+		const ThreadManagerStatus secondWaiterInformationStatus = waiterIds[1] != 0
+			? ThreadManager::GetInformation(waiterIds[1], &waiterInformation[1]) : secondWaiterCreateStatus;
 		const ThreadManagerStatus signalerInformationStatus = signalerId != 0
 			? ThreadManager::GetInformation(signalerId, &signalerInformation) : signalerCreateStatus;
 		const BOOLEAN waiterTerminated = waiterInformationStatus == ThreadManagerStatus::Success &&
-			waiterInformation.State == KernelThreadState::Terminated;
+			waiterInformation[0].State == KernelThreadState::Terminated;
+		const BOOLEAN secondWaiterTerminated = secondWaiterInformationStatus == ThreadManagerStatus::Success &&
+			waiterInformation[1].State == KernelThreadState::Terminated;
 		const BOOLEAN signalerTerminated = signalerInformationStatus == ThreadManagerStatus::Success &&
 			signalerInformation.State == KernelThreadState::Terminated;
 		const ThreadManagerStatus waiterReleaseStatus = waiterTerminated
-			? ThreadManager::Release(waiterId) : ThreadManagerStatus::InvalidState;
+			? ThreadManager::Release(waiterIds[0]) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus secondWaiterReleaseStatus = secondWaiterTerminated
+			? ThreadManager::Release(waiterIds[1]) : ThreadManagerStatus::InvalidState;
 		const ThreadManagerStatus signalerReleaseStatus = signalerTerminated
 			? ThreadManager::Release(signalerId) : ThreadManagerStatus::InvalidState;
 		const ThreadManagerStatus resetEventStatus = ThreadManager::ResetEvent(event);
+		KernelEvent preSignaledEvent{};
+		ThreadEventDiagnosticState preSignaledState{};
+		preSignaledState.Event = &preSignaledEvent;
+		const ThreadManagerStatus preSignalStatus = ThreadManager::SignalEvent(preSignaledEvent);
+		KernelThreadId preSignaledWaiterId = 0;
+		const ThreadManagerStatus preSignaledCreateStatus = preSignalStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ThreadEventWaitDiagnosticEntry,
+				&preSignaledState, &preSignaledWaiterId)
+			: preSignalStatus;
+		const ThreadManagerStatus preSignaledRunStatus = preSignaledCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : preSignaledCreateStatus;
+		const ThreadManagerStatus preSignaledReleaseStatus = preSignaledRunStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(preSignaledWaiterId) : preSignaledRunStatus;
 		const BOOLEAN eventPassed = waiterCreateStatus == ThreadManagerStatus::Success &&
+			secondWaiterCreateStatus == ThreadManagerStatus::Success &&
 			signalerCreateStatus == ThreadManagerStatus::Success && eventRunStatus == ThreadManagerStatus::Success &&
-			waiterTerminated && signalerTerminated && eventState.QueryStatus == ThreadManagerStatus::Success &&
+			waiterTerminated && secondWaiterTerminated && signalerTerminated &&
+			eventState.QueryStatus == ThreadManagerStatus::Success &&
 			eventState.SignalStatus == ThreadManagerStatus::Success &&
-			eventState.WaitStatus == ThreadManagerStatus::Success && eventState.CompletedWaits == 1 &&
+			eventState.WaitStatus == ThreadManagerStatus::Success && eventState.CompletedWaits == 2 &&
 			waiterReleaseStatus == ThreadManagerStatus::Success &&
-			signalerReleaseStatus == ThreadManagerStatus::Success && resetEventStatus == ThreadManagerStatus::Success;
-		WriteDiagnosticResult(console, u8"thread manager blocked event wait, signal, and reset",
+			secondWaiterReleaseStatus == ThreadManagerStatus::Success &&
+			signalerReleaseStatus == ThreadManagerStatus::Success && resetEventStatus == ThreadManagerStatus::Success &&
+			preSignaledCreateStatus == ThreadManagerStatus::Success &&
+			preSignaledRunStatus == ThreadManagerStatus::Success &&
+			preSignaledState.WaitStatus == ThreadManagerStatus::Success &&
+			preSignaledState.CompletedWaits == 1 && preSignaledReleaseStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"manual-reset event wakes multiple waiters and retains early signals",
 			eventPassed ? u8"PASS" : u8"FAIL");
 
 		ThreadJoinDiagnosticState joinState{};
@@ -912,7 +1107,211 @@ namespace
 		WriteDiagnosticResult(console, u8"thread manager join waits for target completion",
 			joinPassed ? u8"PASS" : u8"FAIL");
 
-		g_threadManagerDiagnosticsPassed = yieldPassed && eventPassed && joinPassed;
+		JoinValidationDiagnosticState joinValidationState{};
+		KernelThreadId validationThreadId = 0;
+		const ThreadManagerStatus validationCreateStatus = ThreadManager::CreateKernelThread(
+			&JoinValidationDiagnosticEntry, &joinValidationState, &validationThreadId);
+		joinValidationState.ThreadId = validationThreadId;
+		const ThreadManagerStatus validationRunStatus = validationCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : validationCreateStatus;
+		const ThreadManagerStatus validationReleaseStatus = validationRunStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(validationThreadId) : validationRunStatus;
+		KernelThreadInformation staleInformation{};
+		const ThreadManagerStatus staleIdStatus = ThreadManager::GetInformation(validationThreadId,
+			&staleInformation);
+		const BOOLEAN joinValidationPassed = validationCreateStatus == ThreadManagerStatus::Success &&
+			validationRunStatus == ThreadManagerStatus::Success &&
+			joinValidationState.SelfJoinStatus == ThreadManagerStatus::InvalidState &&
+			joinValidationState.InvalidJoinStatus == ThreadManagerStatus::InvalidThread &&
+			validationReleaseStatus == ThreadManagerStatus::Success &&
+			staleIdStatus == ThreadManagerStatus::InvalidThread;
+		WriteDiagnosticResult(console, u8"self-join, invalid join, and stale thread IDs rejected",
+			joinValidationPassed ? u8"PASS" : u8"FAIL");
+
+		CyclicJoinDiagnosticState cyclicJoinState{};
+		KernelThreadId cyclicFirstId = 0;
+		KernelThreadId cyclicSecondId = 0;
+		const ThreadManagerStatus cyclicFirstCreateStatus = ThreadManager::CreateKernelThread(
+			&FirstCyclicJoinDiagnosticEntry, &cyclicJoinState, &cyclicFirstId);
+		cyclicJoinState.FirstId = cyclicFirstId;
+		const ThreadManagerStatus cyclicSecondCreateStatus = cyclicFirstCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&SecondCyclicJoinDiagnosticEntry,
+				&cyclicJoinState, &cyclicSecondId) : cyclicFirstCreateStatus;
+		cyclicJoinState.SecondId = cyclicSecondId;
+		const ThreadManagerStatus cyclicRunStatus = cyclicSecondCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : cyclicSecondCreateStatus;
+		const ThreadManagerStatus cyclicFirstReleaseStatus = cyclicRunStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(cyclicFirstId) : cyclicRunStatus;
+		const ThreadManagerStatus cyclicSecondReleaseStatus = cyclicFirstReleaseStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(cyclicSecondId) : cyclicFirstReleaseStatus;
+		const BOOLEAN cyclicJoinPassed = cyclicRunStatus == ThreadManagerStatus::Success &&
+			((cyclicJoinState.FirstStatus == ThreadManagerStatus::Deadlock &&
+				cyclicJoinState.SecondStatus == ThreadManagerStatus::Success) ||
+			(cyclicJoinState.SecondStatus == ThreadManagerStatus::Deadlock &&
+				cyclicJoinState.FirstStatus == ThreadManagerStatus::Success)) &&
+			cyclicFirstReleaseStatus == ThreadManagerStatus::Success &&
+			cyclicSecondReleaseStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"cyclic thread joins are detected without deadlock",
+			cyclicJoinPassed ? u8"PASS" : u8"FAIL");
+
+		const ThreadManagerStatus stackFailureArmed = ThreadManager::FailNextStackAllocationForTesting();
+		KernelThreadId failedStackThreadId = 1;
+		const ThreadManagerStatus stackFailureStatus = stackFailureArmed == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&NoopThreadDiagnosticEntry, nullptr, &failedStackThreadId)
+			: stackFailureArmed;
+		const BOOLEAN stackFailurePassed = stackFailureArmed == ThreadManagerStatus::Success &&
+			stackFailureStatus == ThreadManagerStatus::OutOfMemory && failedStackThreadId == 0;
+		WriteDiagnosticResult(console, u8"failed stack allocation rolls back thread and process ownership",
+			stackFailurePassed ? u8"PASS" : u8"FAIL");
+
+		const ThreadManagerStatus contextFailureArmed =
+			ThreadManager::FailNextContextInitializationForTesting();
+		KernelThreadId failedContextThreadId = 1;
+		const ThreadManagerStatus contextFailureStatus = contextFailureArmed == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&NoopThreadDiagnosticEntry, nullptr, &failedContextThreadId)
+			: contextFailureArmed;
+		const BOOLEAN contextFailurePassed = contextFailureArmed == ThreadManagerStatus::Success &&
+			contextFailureStatus == ThreadManagerStatus::ContextFailure && failedContextThreadId == 0;
+		WriteDiagnosticResult(console, u8"failed thread context initialization rolls back cleanly",
+			contextFailurePassed ? u8"PASS" : u8"FAIL");
+
+		KernelThreadId capacityThreadIds[ThreadManager::MaximumThreadCount]{};
+		UINTN capacityCreatedCount = 0;
+		ThreadManagerStatus capacityCreateStatus = ThreadManagerStatus::Success;
+		for (; capacityCreatedCount < ThreadManager::MaximumThreadCount; ++capacityCreatedCount)
+		{
+			capacityCreateStatus = ThreadManager::CreateKernelThread(&NoopThreadDiagnosticEntry, nullptr,
+				&capacityThreadIds[capacityCreatedCount]);
+			if (capacityCreateStatus != ThreadManagerStatus::Success)
+				break;
+		}
+		KernelThreadId overflowThreadId = 0;
+		const ThreadManagerStatus overflowCreateStatus = capacityCreatedCount == ThreadManager::MaximumThreadCount
+			? ThreadManager::CreateKernelThread(&NoopThreadDiagnosticEntry, nullptr, &overflowThreadId)
+			: capacityCreateStatus;
+		const ThreadManagerStatus capacityRunStatus = capacityCreatedCount != 0
+			? ThreadManager::Run() : capacityCreateStatus;
+		BOOLEAN capacityReleasePassed = capacityRunStatus == ThreadManagerStatus::Success;
+		for (UINTN index = 0; index < capacityCreatedCount; ++index)
+		{
+			const ThreadManagerStatus releaseStatus = capacityRunStatus == ThreadManagerStatus::Success
+				? ThreadManager::Release(capacityThreadIds[index]) : capacityRunStatus;
+			capacityReleasePassed = releaseStatus == ThreadManagerStatus::Success && capacityReleasePassed;
+		}
+		const BOOLEAN capacityPassed = capacityCreatedCount == ThreadManager::MaximumThreadCount &&
+			capacityCreateStatus == ThreadManagerStatus::Success &&
+			overflowCreateStatus == ThreadManagerStatus::CapacityExceeded && overflowThreadId == 0 &&
+			capacityReleasePassed;
+		WriteDiagnosticResult(console, u8"thread registry capacity exhaustion and repeated reclamation",
+			capacityPassed ? u8"PASS" : u8"FAIL");
+
+		KernelEvent timerEvent{};
+		LocalTimerEventDiagnosticState timerEventState{};
+		timerEventState.Event = &timerEvent;
+		const auto timerCallbackRegistration =
+			Kernel::System::Interrupts::InterruptArchitecture::RegisterLocalTimerCallback(
+				&LocalTimerEventDiagnosticCallback, &timerEventState);
+		KernelThreadId timerWaiterId = 0;
+		const ThreadManagerStatus timerWaiterCreateStatus = timerCallbackRegistration ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success
+			? ThreadManager::CreateKernelThread(&LocalTimerEventWaitDiagnosticEntry,
+				&timerEventState, &timerWaiterId)
+			: ThreadManagerStatus::UnsupportedArchitecture;
+		const ThreadManagerStatus timerEventRunStatus = timerWaiterCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : timerWaiterCreateStatus;
+		const auto timerCallbackRemoval = timerCallbackRegistration ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success
+			? Kernel::System::Interrupts::InterruptArchitecture::UnregisterLocalTimerCallback()
+			: Kernel::System::Interrupts::InterruptArchitectureStatus::TimerCallbackNotRegistered;
+		const ThreadManagerStatus timerWaiterReleaseStatus = timerEventRunStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(timerWaiterId) : timerEventRunStatus;
+		const BOOLEAN timerEventPassed = timerCallbackRegistration ==
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
+			timerEventRunStatus == ThreadManagerStatus::Success && timerEventState.SignalCount == 1 &&
+			timerEventState.SignalStatus == ThreadManagerStatus::Success &&
+			timerEventState.WaitStatus == ThreadManagerStatus::Success &&
+			timerCallbackRemoval == Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
+			timerWaiterReleaseStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"local APIC interrupt signals an idle scheduler event",
+			timerEventPassed ? u8"PASS" : u8"FAIL");
+
+		using Kernel::System::Processes::ProcessCreateRequest;
+		using Kernel::System::Processes::ProcessEnvironment;
+		using Kernel::System::Processes::ProcessId;
+		using Kernel::System::Processes::ProcessManager;
+		using Kernel::System::Processes::ProcessStatus;
+		using Kernel::System::Processes::SyscallAbi;
+		const ProcessCreateRequest processRequest = {
+			ProcessEnvironment::UserMode, SyscallAbi::NativeMyOS, 0,
+			0x4D4F535448524401ULL, nullptr, 0
+		};
+		ProcessId associatedProcessId = 0;
+		const ProcessStatus associatedProcessCreateStatus =
+			ProcessManager::Create(processRequest, &associatedProcessId);
+		ProcessThreadDiagnosticState processThreadState{};
+		processThreadState.ExpectedProcessId = associatedProcessId;
+		processThreadState.KernelRoot = Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
+		KernelThreadId associatedThreadId = 0;
+		const ThreadManagerStatus associatedThreadCreateStatus = associatedProcessCreateStatus == ProcessStatus::Success
+			? ThreadManager::CreateKernelThreadForProcess(associatedProcessId,
+				&ProcessThreadDiagnosticEntry, &processThreadState, &associatedThreadId)
+			: ThreadManagerStatus::ProcessFailure;
+		const ProcessStatus destroyWhileThreadActive = associatedThreadCreateStatus == ThreadManagerStatus::Success
+			? ProcessManager::Destroy(associatedProcessId) : associatedProcessCreateStatus;
+		const ThreadManagerStatus associatedThreadRunStatus = associatedThreadCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : associatedThreadCreateStatus;
+		const ThreadManagerStatus associatedThreadReleaseStatus = associatedThreadRunStatus == ThreadManagerStatus::Success
+			? ThreadManager::Release(associatedThreadId) : associatedThreadRunStatus;
+		const ProcessStatus associatedProcessDestroyStatus = associatedProcessCreateStatus == ProcessStatus::Success
+			? ProcessManager::Destroy(associatedProcessId) : associatedProcessCreateStatus;
+		const BOOLEAN associatedProcessPassed = associatedProcessCreateStatus == ProcessStatus::Success &&
+			associatedThreadCreateStatus == ThreadManagerStatus::Success &&
+			destroyWhileThreadActive == ProcessStatus::ProcessHasThreads &&
+			associatedThreadRunStatus == ThreadManagerStatus::Success &&
+			processThreadState.QueryStatus == ThreadManagerStatus::Success &&
+			processThreadState.ActualProcessId == processThreadState.ExpectedProcessId &&
+			processThreadState.ActiveRoot != 0 && processThreadState.ActiveRoot != processThreadState.KernelRoot &&
+			Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot() == processThreadState.KernelRoot &&
+			associatedThreadReleaseStatus == ThreadManagerStatus::Success &&
+			associatedProcessDestroyStatus == ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"process-bound thread identity, address-space restore, and destroy guard",
+			associatedProcessPassed ? u8"PASS" : u8"FAIL");
+
+		ProcessId failingProcessId = 0;
+		const ProcessStatus failingProcessCreateStatus = ProcessManager::Create(processRequest, &failingProcessId);
+		const ProcessStatus failureInjectionStatus = failingProcessCreateStatus == ProcessStatus::Success
+			? ProcessManager::FailNextThreadAddressSpaceSwitchForTesting() : failingProcessCreateStatus;
+		KernelThreadId failingThreadId = 0;
+		const ThreadManagerStatus failingThreadCreateStatus = failureInjectionStatus == ProcessStatus::Success
+			? ThreadManager::CreateKernelThreadForProcess(failingProcessId,
+				&NoopThreadDiagnosticEntry, nullptr, &failingThreadId)
+			: ThreadManagerStatus::ProcessFailure;
+		const ThreadManagerStatus addressSpaceFailureRunStatus =
+			failingThreadCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : failingThreadCreateStatus;
+		KernelThreadInformation failingThreadInformation{};
+		const ThreadManagerStatus failingThreadInformationStatus = failingThreadId != 0
+			? ThreadManager::GetInformation(failingThreadId, &failingThreadInformation)
+			: failingThreadCreateStatus;
+		const ThreadManagerStatus failingThreadReleaseStatus = failingThreadInformationStatus ==
+			ThreadManagerStatus::Success && failingThreadInformation.State == KernelThreadState::Faulted
+			? ThreadManager::Release(failingThreadId) : failingThreadInformationStatus;
+		const ProcessStatus failingProcessDestroyStatus = failingProcessCreateStatus == ProcessStatus::Success
+			? ProcessManager::Destroy(failingProcessId) : failingProcessCreateStatus;
+		const BOOLEAN addressSpaceFailurePassed = failureInjectionStatus == ProcessStatus::Success &&
+			failingThreadCreateStatus == ThreadManagerStatus::Success &&
+			addressSpaceFailureRunStatus == ThreadManagerStatus::AddressSpaceFailure &&
+			failingThreadInformationStatus == ThreadManagerStatus::Success &&
+			failingThreadInformation.State == KernelThreadState::Faulted &&
+			Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot() == processThreadState.KernelRoot &&
+			failingThreadReleaseStatus == ThreadManagerStatus::Success &&
+			failingProcessDestroyStatus == ProcessStatus::Success;
+		WriteDiagnosticResult(console, u8"address-space switch failure faults thread and restores kernel root",
+			addressSpaceFailurePassed ? u8"PASS" : u8"FAIL");
+
+		g_threadManagerDiagnosticsPassed = yieldPassed && eventPassed && joinPassed &&
+			joinValidationPassed && cyclicJoinPassed && stackFailurePassed && contextFailurePassed &&
+			capacityPassed && timerEventPassed && associatedProcessPassed && addressSpaceFailurePassed;
 		return g_threadManagerDiagnosticsPassed;
 	}
 
@@ -1388,7 +1787,6 @@ namespace
 		WriteDiagnosticResult(console, u8"AVX YMM state survives interrupt-handler clobber",
 			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
 				((stateResult & 2) != 0 ? u8"PASS" : u8"FAIL"));
-		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership", u8"NOT IMPLEMENTED");
 		return g_extendedStateDiagnosticsPassed;
 	}
 
@@ -1644,24 +2042,8 @@ namespace kernel
 		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
 		console.Write(startupMessage, sizeof(startupMessage) - 1);
 
-#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
-		const auto kernelClockStatus = Kernel::System::Time::KernelClock::Initialize();
-#if defined(KERNEL_ARCH_X64)
-		if (kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success)
-			Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		g_kernelClockDiagnosticsPassed =
-			kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success;
-#endif
-#elif defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		g_kernelClockDiagnosticsPassed = FALSE;
-#endif
-
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
-		WriteDiagnosticResult(console, u8"kernel monotonic clock initialization",
-			g_kernelClockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		RunExtendedStateDiagnostics(console);
 #endif
 
@@ -1699,6 +2081,38 @@ namespace kernel
 			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
 		}
 #endif
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			const auto kernelClockStatus = Kernel::System::Time::KernelClock::Initialize(bootInformation);
+#if defined(KERNEL_ARCH_X64)
+			const auto timerStatus = Kernel::System::Interrupts::InterruptArchitecture::StartPeriodicLocalTimer(100);
+			const BOOLEAN timerReady = timerStatus ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success || timerStatus ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::TimerAlreadyRunning;
+			if (timerReady)
+				Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
+#endif
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+			g_kernelClockDiagnosticsPassed =
+				kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success;
+			WriteDiagnosticResult(console, u8"kernel monotonic clock initialization",
+				g_kernelClockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+			UINT64 diagnosticCounterTicks = 0;
+			UINT64 diagnosticCounterFrequency = 0;
+			const auto diagnosticCounterStatus = Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
+				&diagnosticCounterTicks, &diagnosticCounterFrequency);
+			WriteDiagnosticResult(console, u8"invariant TSC frequency validated",
+				diagnosticCounterStatus == Kernel::System::Architecture::CpuArchitectureStatus::Success
+					? u8"PASS" : g_kernelClockDiagnosticsPassed ? u8"SKIP (reliable HPET source)" : u8"FAIL");
+#endif
+		}
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		else
+		{
+			g_kernelClockDiagnosticsPassed = FALSE;
+			WriteDiagnosticResult(console, u8"kernel monotonic clock initialization", u8"FAIL (virtual memory unavailable)");
+		}
+#endif
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
 			Kernel::System::Processes::ProcessManager::Initialize() !=
 			Kernel::System::Processes::ProcessStatus::Success)
@@ -1715,6 +2129,16 @@ namespace kernel
 			console.Write(threadManagerFailure, sizeof(threadManagerFailure) - 1);
 			return;
 		}
+#if defined(KERNEL_ARCH_X64)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			Kernel::System::Processes::SyscallDispatcher::Initialize() !=
+			Kernel::System::Processes::SyscallStatus::Success)
+		{
+			constexpr CHAR8 syscallDispatcherFailure[] = u8"\r\nSyscall dispatcher initialization failed.\r\n";
+			console.Write(syscallDispatcherFailure, sizeof(syscallDispatcherFailure) - 1);
+			return;
+		}
+#endif
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{

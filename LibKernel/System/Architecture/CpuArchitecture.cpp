@@ -17,6 +17,7 @@ extern "C" void CDECL CpuEnableInterruptsAndWait();
 #endif
 #if defined(KERNEL_ARCH_X64)
 extern "C" UINT64 CDECL ReadCpuFlagsX64();
+extern "C" UINT64 CDECL CalibrateInvariantTscFrequency();
 extern "C" void CDECL SwitchCpuContextX64(Kernel::System::Architecture::CpuContextX64* outgoing,
 	const Kernel::System::Architecture::CpuContextX64* incoming);
 extern "C" void CDECL CpuContextEntryTrampolineX64();
@@ -33,6 +34,14 @@ extern "C" void CDECL SwitchCpuContextARM64(
 extern "C" void CDECL CpuContextEntryTrampolineARM64();
 extern "C" [[noreturn]] void CDECL CpuContextReturnTrapARM64();
 #endif
+
+namespace
+{
+#if defined(KERNEL_ARCH_X64)
+	UINT64 ValidatedTscFrequencyHz = 0;
+	BOOLEAN TscFrequencyValidationComplete = FALSE;
+#endif
+}
 
 namespace Kernel::System::Architecture
 {
@@ -84,6 +93,18 @@ namespace Kernel::System::Architecture
 			return tickStatus;
 
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+	#if defined(KERNEL_ARCH_X64)
+		if (TscFrequencyValidationComplete)
+		{
+			if (ValidatedTscFrequencyHz == 0)
+			{
+				*ticks = 0;
+				return CpuArchitectureStatus::UnsupportedArchitecture;
+			}
+			*frequencyHz = ValidatedTscFrequencyHz;
+			return CpuArchitectureStatus::Success;
+		}
+	#endif
 		int registers[4]{};
 		__cpuid(registers, 0);
 		const UINT32 maximumBasicLeaf = static_cast<UINT32>(registers[0]);
@@ -97,7 +118,15 @@ namespace Kernel::System::Architecture
 			if (denominator != 0 && numerator != 0 && crystalFrequency != 0)
 				counterFrequency = static_cast<UINT64>(crystalFrequency) * numerator / denominator;
 		}
+		if (counterFrequency < 1000000ULL || counterFrequency > 10000000000ULL)
+			counterFrequency = 0;
+#if defined(KERNEL_ARCH_X64)
 		if (counterFrequency == 0)
+			counterFrequency = CalibrateInvariantTscFrequency();
+		TscFrequencyValidationComplete = TRUE;
+		ValidatedTscFrequencyHz = counterFrequency;
+#endif
+		if (counterFrequency < 1000000ULL || counterFrequency > 10000000000ULL)
 		{
 			*ticks = 0;
 			return CpuArchitectureStatus::UnsupportedArchitecture;

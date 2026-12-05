@@ -89,10 +89,14 @@ namespace
 	constexpr UINTN LocalTimerVector = 0x30;
 	volatile UINT64 LocalTimerTicks = 0;
 	BOOLEAN LocalTimerRunning = FALSE;
+	Kernel::System::Interrupts::LocalTimerCallback TimerCallback = nullptr;
+	VOID_PTR LocalTimerCallbackContext = nullptr;
 
 	void LocalTimerInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
 	{
 		LocalTimerTicks = LocalTimerTicks + 1;
+		if (TimerCallback != nullptr)
+			TimerCallback(LocalTimerCallbackContext);
 	}
 #endif
 
@@ -111,7 +115,8 @@ namespace
 			LocalApic[offset / sizeof(UINT32)] = value;
 	}
 
-	void SetGate(UINTN vector, UINTN address, UINT16 selector, UINT8 istIndex = 0)
+	void SetGate(UINTN vector, UINTN address, UINT16 selector, UINT8 istIndex = 0,
+		UINT8 descriptorPrivilegeLevel = 0)
 	{
 		IdtGate& gate = Idt[vector];
 		gate = {};
@@ -122,7 +127,7 @@ namespace
 #else
 		(void)istIndex;
 #endif
-		gate.Attributes = 0x8E;
+		gate.Attributes = static_cast<UINT8>(0x8E | ((descriptorPrivilegeLevel & 0x03) << 5));
 #if defined(KERNEL_ARCH_X64)
 		gate.OffsetMiddle = static_cast<UINT16>(address >> 16);
 		gate.OffsetHigh = static_cast<UINT32>(address >> 32);
@@ -147,6 +152,7 @@ namespace Kernel::System::Interrupts
 			const UINT8 istIndex = vector == 8 ? 1 : vector == 2 ? 2 : vector == 18 ? 3 : vector == 14 ? 4 : 0;
 			SetGate(vector, InterruptStubTable[vector], codeSegment, istIndex);
 		}
+		SetGate(0x80, InterruptStubTable[0x80], codeSegment, 0, 3);
 #else
 		const UINTN defaultStub = reinterpret_cast<UINTN>(&InterruptDefaultTrapStub);
 		for (UINTN vector = 0; vector < InterruptDispatcher::VectorCount; ++vector)
@@ -302,6 +308,8 @@ namespace Kernel::System::Interrupts
 		if (!LocalTimerRunning)
 			return InterruptArchitectureStatus::TimerNotRunning;
 		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
+		TimerCallback = nullptr;
+		LocalTimerCallbackContext = nullptr;
 		WriteApicRegister(0x320, (1U << 16) | static_cast<UINT32>(LocalTimerVector));
 		WriteApicRegister(0x380, 0);
 		const InterruptStatus status = InterruptDispatcher::UnregisterHandler(LocalTimerVector);
@@ -310,6 +318,48 @@ namespace Kernel::System::Interrupts
 		return status == InterruptStatus::Success
 			? InterruptArchitectureStatus::Success
 			: InterruptArchitectureStatus::LoadFailed;
+#else
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::RegisterLocalTimerCallback(
+		LocalTimerCallback callback, VOID_PTR context)
+	{
+		if (callback == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64)
+		if (!LocalTimerRunning)
+			return InterruptArchitectureStatus::TimerNotRunning;
+		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
+		if (TimerCallback != nullptr)
+		{
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::TimerCallbackAlreadyRegistered;
+		}
+		LocalTimerCallbackContext = context;
+		TimerCallback = callback;
+		RestoreCpuInterrupts(interruptFlags);
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)context;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::UnregisterLocalTimerCallback()
+	{
+#if defined(KERNEL_ARCH_X64)
+		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
+		if (TimerCallback == nullptr)
+		{
+			RestoreCpuInterrupts(interruptFlags);
+			return InterruptArchitectureStatus::TimerCallbackNotRegistered;
+		}
+		TimerCallback = nullptr;
+		LocalTimerCallbackContext = nullptr;
+		RestoreCpuInterrupts(interruptFlags);
+		return InterruptArchitectureStatus::Success;
 #else
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif

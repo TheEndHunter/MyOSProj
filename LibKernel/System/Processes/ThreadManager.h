@@ -38,7 +38,10 @@ namespace Kernel::System::Processes
 		ProcessFailure,
 		AddressSpaceFailure,
 		KernelAddressSpaceFailure,
-		NoRunnableThreads
+		NoRunnableThreads,
+		Deadlock,
+		PreemptionDisabled,
+		InterruptContext
 	};
 
 	struct KernelThreadInformation
@@ -63,6 +66,8 @@ namespace Kernel::System::Processes
 	class ThreadManager
 	{
 	public:
+		static constexpr UINTN MaximumThreadCount = 64;
+
 		// Scheduler APIs are kernel-context operations; only SignalEvent is safe from a maskable IRQ handler.
 		static ThreadManagerStatus Initialize();
 		static ThreadManagerStatus CreateKernelThread(KernelThreadEntry entry, VOID_PTR argument,
@@ -70,7 +75,7 @@ namespace Kernel::System::Processes
 		// Carries process identity to a privileged kernel callback; this neither creates user entry nor grants capabilities.
 		static ThreadManagerStatus CreateKernelThreadForProcess(ProcessId processId,
 			KernelThreadEntry entry, VOID_PTR argument, KernelThreadId* threadId);
-		// Cooperatively dispatches ready threads; returns NoRunnableThreads if only blocked threads remain.
+		// Cooperatively dispatches ready threads and idles while threads are blocked on x64.
 		static ThreadManagerStatus Run();
 		static ThreadManagerStatus Yield();
 		static ThreadManagerStatus BlockCurrent();
@@ -87,6 +92,10 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus GetInformation(KernelThreadId threadId,
 			KernelThreadInformation* information);
 		static ThreadManagerStatus Release(KernelThreadId threadId);
+#if defined(_DEBUG)
+		static ThreadManagerStatus FailNextStackAllocationForTesting();
+		static ThreadManagerStatus FailNextContextInitializationForTesting();
+#endif
 
 	private:
 		static ThreadManagerStatus CreateKernelThreadInternal(ProcessId processId,

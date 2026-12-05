@@ -1,5 +1,6 @@
 #pragma once
 #include <TypeDefs.h>
+#include <System/Synchronization/Preemption.h>
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -28,6 +29,7 @@ namespace Kernel::System::Synchronization
     public:
         void Acquire()
         {
+            Preemption::Disable();
 #if defined(_MSC_VER)
 #if defined(_M_ARM64)
             while (_InterlockedExchange_acq(&LockState, 1) != 0)
@@ -53,6 +55,7 @@ namespace Kernel::System::Synchronization
 #else
             __atomic_store_n(&LockState, 0, __ATOMIC_RELEASE);
 #endif
+            Preemption::Enable();
         }
     };
 

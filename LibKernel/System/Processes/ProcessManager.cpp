@@ -1,5 +1,11 @@
 #include <System\Processes\ProcessManager.h>
+#include <System\Processes\SyscallDispatcher.h>
 #include <System\Processes\SecurityManager.h>
+#include <System\Processes\ThreadManager.h>
+#include <System\Interrupts\InterruptDispatcher.h>
+#include <System\Interrupts\TrapFrameX64.h>
+#include <System\MemoryManagement\GDT\GDT.h>
+#include <System\Synchronization\IrqSpinLock.h>
 #include <System\Synchronization\SpinLock.h>
 
 namespace
@@ -29,6 +35,9 @@ namespace
 	Kernel::System::Synchronization::SpinLock ProcessLock;
 	ProcessId NextProcessId = 1;
 	BOOLEAN IsInitialized = FALSE;
+#if defined(_DEBUG)
+	BOOLEAN FailNextThreadAddressSpaceSwitch = FALSE;
+#endif
 
 	ProcessEntry* FindProcess(ProcessId processId)
 	{
@@ -215,12 +224,32 @@ namespace Kernel::System::Processes
 		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
 		if (!IsInitialized)
 			return ProcessStatus::NotInitialized;
+#if defined(_DEBUG)
+		if (FailNextThreadAddressSpaceSwitch)
+		{
+			FailNextThreadAddressSpaceSwitch = FALSE;
+			return ProcessStatus::AddressSpaceFailure;
+		}
+#endif
 		const ProcessEntry* process = FindProcess(processId);
 		if (process == nullptr)
 			return ProcessStatus::InvalidProcess;
 		return TranslateMemoryStatus(
 			Kernel::Memory::VirtualMemoryManager::SwitchAddressSpace(process->AddressSpace));
 	}
+
+#if defined(_DEBUG)
+	ProcessStatus ProcessManager::FailNextThreadAddressSpaceSwitchForTesting()
+	{
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		if (FailNextThreadAddressSpaceSwitch)
+			return ProcessStatus::InvalidParameters;
+		FailNextThreadAddressSpaceSwitch = TRUE;
+		return ProcessStatus::Success;
+	}
+#endif
 
 	ProcessStatus ProcessManager::GetInformation(ProcessId processId, ProcessInformation* information)
 	{
@@ -299,5 +328,161 @@ namespace Kernel::System::Processes
 		*memoryStatus = Kernel::Memory::VirtualMemoryManager::TranslateUserAddress(
 			process->AddressSpace, virtualAddress, physicalAddress);
 		return TranslateMemoryStatus(*memoryStatus);
+	}
+}
+
+namespace
+{
+	using Kernel::System::Processes::SyscallAbiHandler;
+	using Kernel::System::Processes::SyscallContext;
+	using Kernel::System::Processes::SyscallStatus;
+
+	struct ProcessSyscallAbiHandlerEntry
+	{
+		SyscallAbiHandler Handler = nullptr;
+		VOID_PTR Context = nullptr;
+	};
+
+	ProcessSyscallAbiHandlerEntry ProcessSyscallAbiHandlers[3]{};
+	Kernel::System::Synchronization::SpinLock ProcessSyscallDispatcherLock;
+	BOOLEAN ProcessSyscallDispatcherInitialized = FALSE;
+	constexpr UINT64 MaximumUserAddress = 0x00007FFFFFFFFFFFULL;
+
+	void SetSyscallResult(Kernel::System::Interrupts::TrapFrameX64& frame, SyscallStatus status)
+	{
+		frame.Rax = static_cast<UINT64>(status);
+	}
+
+	void DispatchUserSyscall(UINTN, VOID_PTR rawFrame, VOID_PTR)
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (rawFrame == nullptr)
+			return;
+		auto& frame = *static_cast<Kernel::System::Interrupts::TrapFrameX64*>(rawFrame);
+		if (frame.CodeSegment != Kernel::System::MemoryManagement::GDT::UserCodeSelector ||
+			(frame.CodeSegment & 0x03) != 0x03)
+		{
+			SetSyscallResult(frame, SyscallStatus::InvalidCaller);
+			return;
+		}
+		if (frame.UserStackSegment != Kernel::System::MemoryManagement::GDT::UserDataSelector ||
+			frame.InstructionPointer == 0 || frame.InstructionPointer > MaximumUserAddress ||
+			frame.UserStackPointer == 0 ||
+			frame.UserStackPointer > MaximumUserAddress || (frame.Flags & (3ULL << 12)) != 0)
+		{
+			SetSyscallResult(frame, SyscallStatus::InvalidCaller);
+			return;
+		}
+
+		ProcessId processId = 0;
+		if (Kernel::System::Processes::ThreadManager::GetCurrentProcessId(&processId) !=
+			Kernel::System::Processes::ThreadManagerStatus::Success || processId == 0)
+		{
+			SetSyscallResult(frame, SyscallStatus::ProcessContextUnavailable);
+			return;
+		}
+
+		ProcessInformation processInformation{};
+		if (Kernel::System::Processes::ProcessManager::GetInformation(processId, &processInformation) !=
+			ProcessStatus::Success || !IsValidEnvironment(processInformation.Environment) ||
+			!IsValidAbi(processInformation.Abi))
+		{
+			SetSyscallResult(frame, SyscallStatus::ProcessContextUnavailable);
+			return;
+		}
+
+		ProcessSyscallAbiHandlerEntry entry{};
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ProcessSyscallDispatcherLock);
+			if (!lock.Acquired())
+			{
+				SetSyscallResult(frame, SyscallStatus::UnsupportedArchitecture);
+				return;
+			}
+			if (!ProcessSyscallDispatcherInitialized)
+			{
+				SetSyscallResult(frame, SyscallStatus::NotInitialized);
+				return;
+			}
+			entry = ProcessSyscallAbiHandlers[static_cast<UINTN>(processInformation.Abi)];
+		}
+		if (entry.Handler == nullptr)
+		{
+			SetSyscallResult(frame, SyscallStatus::HandlerNotRegistered);
+			return;
+		}
+
+		SyscallContext context{};
+		context.Process = processId;
+		context.Environment = processInformation.Environment;
+		context.Abi = processInformation.Abi;
+		context.Number = frame.Rax;
+		context.NativeArguments[0] = frame.Rdi;
+		context.NativeArguments[1] = frame.Rsi;
+		context.NativeArguments[2] = frame.Rdx;
+		context.NativeArguments[3] = frame.R10;
+		context.NativeArguments[4] = frame.R8;
+		context.NativeArguments[5] = frame.R9;
+		context.WindowsArguments[0] = frame.Rcx;
+		context.WindowsArguments[1] = frame.Rdx;
+		context.WindowsArguments[2] = frame.R8;
+		context.WindowsArguments[3] = frame.R9;
+		context.UserInstructionPointer = frame.InstructionPointer;
+		context.UserStackPointer = frame.UserStackPointer;
+
+		UINT64 result = 0;
+		const SyscallStatus dispatchStatus = entry.Handler(context, &result, entry.Context);
+		frame.Rax = dispatchStatus == SyscallStatus::Success
+			? result : static_cast<UINT64>(dispatchStatus);
+#else
+		(void)rawFrame;
+#endif
+	}
+}
+
+namespace Kernel::System::Processes
+{
+	SyscallStatus SyscallDispatcher::Initialize()
+	{
+#if defined(KERNEL_ARCH_X64)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ProcessSyscallDispatcherLock);
+			if (!lock.Acquired())
+				return SyscallStatus::UnsupportedArchitecture;
+			if (ProcessSyscallDispatcherInitialized)
+				return SyscallStatus::AlreadyInitialized;
+			ProcessSyscallDispatcherInitialized = TRUE;
+		}
+
+		if (Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
+			SyscallInterruptVector, &DispatchUserSyscall, nullptr) !=
+			Kernel::System::Interrupts::InterruptStatus::Success)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ProcessSyscallDispatcherLock);
+			if (lock.Acquired())
+				ProcessSyscallDispatcherInitialized = FALSE;
+			return SyscallStatus::HandlerRegistrationFailed;
+		}
+		return SyscallStatus::Success;
+#else
+		return SyscallStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	SyscallStatus SyscallDispatcher::InstallAbiHandler(SyscallAbi abi, SyscallAbiHandler handler,
+		VOID_PTR handlerContext)
+	{
+		if (!IsValidAbi(abi) || handler == nullptr)
+			return SyscallStatus::InvalidParameters;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ProcessSyscallDispatcherLock);
+		if (!lock.Acquired())
+			return SyscallStatus::UnsupportedArchitecture;
+		if (!ProcessSyscallDispatcherInitialized)
+			return SyscallStatus::NotInitialized;
+		ProcessSyscallAbiHandlerEntry& entry = ProcessSyscallAbiHandlers[static_cast<UINTN>(abi)];
+		if (entry.Handler != nullptr)
+			return SyscallStatus::HandlerAlreadyRegistered;
+		entry = { handler, handlerContext };
+		return SyscallStatus::Success;
 	}
 }
