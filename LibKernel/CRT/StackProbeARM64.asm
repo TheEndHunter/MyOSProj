@@ -72,23 +72,44 @@ cpu_halt_loop
     WFI
     B       cpu_halt_loop
 
-    EXPORT _InterlockedExchange_acq
-_InterlockedExchange_acq
-exchange_acq_retry
-    ldaxr   w2, [x0]
-    stxr    w3, w1, [x0]
-    cbnz    w3, exchange_acq_retry
-    mov     w0, w2
-    ret
+    EXPORT PreemptionAtomicLoad32
+PreemptionAtomicLoad32
+    LDAR    W0, [X0]
+    RET
 
-    EXPORT _InterlockedExchange_rel
-_InterlockedExchange_rel
-exchange_rel_retry
-    ldxr    w2, [x0]
-    stlxr   w3, w1, [x0]
-    cbnz    w3, exchange_rel_retry
-    mov     w0, w2
-    ret
+    EXPORT PreemptionAtomicCompareExchange32
+PreemptionAtomicCompareExchange32
+compare_exchange_retry
+    LDAXR   W3, [X0]
+    CMP     W3, W2
+    B.NE    compare_exchange_mismatch
+    STLXR   W4, W1, [X0]
+    CBNZ    W4, compare_exchange_retry
+    MOV     W0, W3
+    RET
+compare_exchange_mismatch
+    CLREX
+    MOV     W0, W3
+    RET
+
+    EXPORT PreemptionAtomicExchange32
+PreemptionAtomicExchange32
+exchange_retry
+    LDAXR   W2, [X0]
+    STLXR   W3, W1, [X0]
+    CBNZ    W3, exchange_retry
+    MOV     W0, W2
+    RET
+
+    EXPORT PreemptionAtomicStore32
+PreemptionAtomicStore32
+    STLR    W1, [X0]
+    RET
+
+    EXPORT PreemptionCpuRelax
+PreemptionCpuRelax
+    YIELD
+    RET
 
     EXPORT VmmArm64ReadCurrentEl
 VmmArm64ReadCurrentEl

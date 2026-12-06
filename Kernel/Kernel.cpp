@@ -15,6 +15,8 @@
 #include <System/Processes/SyscallDispatcher.h>
 #include <System/Processes/SecurityManager.h>
 #include <System/Architecture/CpuArchitecture.h>
+#include <System/Architecture/CpuManager.h>
+#include <System/Synchronization/Preemption.h>
 #include <System/Time/KernelClock.h>
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
@@ -56,6 +58,151 @@ namespace
 	alignas(16) UINT8 g_nmiStack[16 * 1024]{};
 	alignas(16) UINT8 g_machineCheckStack[16 * 1024]{};
 	alignas(16) UINT8 g_pageFaultStack[16 * 1024]{};
+	Kernel::Memory::KernelStack g_guardedRingTransitionStack;
+	Kernel::Memory::KernelStack g_guardedDoubleFaultStack;
+	Kernel::Memory::KernelStack g_guardedNmiStack;
+	Kernel::Memory::KernelStack g_guardedMachineCheckStack;
+	Kernel::Memory::KernelStack g_guardedPageFaultStack;
+	BOOLEAN g_guardedEntryStacksConfigured = FALSE;
+	constexpr UINTN GuardedEntryStackSize = 16 * 1024;
+	constexpr UINTN GuardedEntryStackCount = 5;
+
+	enum class GuardedEntryStackStatus : UINT8
+	{
+		Success,
+		StackAllocationFailure,
+		ContextReferenceFailure,
+		CleanupFailure,
+		InterruptStateFailure,
+		DescriptorConfigurationFailure
+	};
+
+	Kernel::Memory::KernelStack** GetGuardedEntryStacks()
+	{
+		static Kernel::Memory::KernelStack* stacks[GuardedEntryStackCount] =
+		{
+			&g_guardedRingTransitionStack,
+			&g_guardedDoubleFaultStack,
+			&g_guardedNmiStack,
+			&g_guardedMachineCheckStack,
+			&g_guardedPageFaultStack
+		};
+		return stacks;
+	}
+
+	BOOLEAN ReleaseGuardedEntryStacks(UINTN stackCount)
+	{
+		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
+		BOOLEAN cleanupSucceeded = TRUE;
+		while (stackCount != 0)
+		{
+			Kernel::Memory::KernelStack& stack = *stacks[--stackCount];
+			if (stack.GetExecutionContextReferenceCount() != 0 &&
+				stack.ReleaseExecutionContextReference() != Kernel::Memory::KernelStackStatus::Success)
+			{
+				cleanupSucceeded = FALSE;
+				continue;
+			}
+			if (stack.Release() != Kernel::Memory::KernelStackStatus::Success)
+				cleanupSucceeded = FALSE;
+		}
+		return cleanupSucceeded;
+	}
+
+	BOOLEAN RestoreBootstrapEntryStacks()
+	{
+		using Kernel::System::MemoryManagement::GDT::GDTStatus;
+		BOOLEAN restored = Kernel::System::MemoryManagement::GDT::SetKernelStack(
+			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack))) == GDTStatus::Success;
+		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(1,
+			reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack))) == GDTStatus::Success && restored;
+		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(2,
+			reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack))) == GDTStatus::Success && restored;
+		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(3,
+			reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack))) == GDTStatus::Success && restored;
+		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(4,
+			reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))) == GDTStatus::Success && restored;
+		return restored;
+	}
+
+	GuardedEntryStackStatus InitializeGuardedEntryStacks()
+	{
+		if (g_guardedEntryStacksConfigured)
+			return GuardedEntryStackStatus::Success;
+
+		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
+		UINTN allocatedCount = 0;
+		for (; allocatedCount < GuardedEntryStackCount; ++allocatedCount)
+		{
+			if (stacks[allocatedCount]->Allocate(GuardedEntryStackSize, 16) !=
+				Kernel::Memory::KernelStackStatus::Success)
+				return ReleaseGuardedEntryStacks(allocatedCount +
+					(stacks[allocatedCount]->HasResources() ? 1 : 0))
+					? GuardedEntryStackStatus::StackAllocationFailure
+					: GuardedEntryStackStatus::CleanupFailure;
+		}
+
+		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
+		{
+			if (stacks[stackIndex]->RetainForExecutionContext() != Kernel::Memory::KernelStackStatus::Success)
+				return ReleaseGuardedEntryStacks(allocatedCount)
+					? GuardedEntryStackStatus::ContextReferenceFailure
+					: GuardedEntryStackStatus::CleanupFailure;
+		}
+
+		Kernel::System::Architecture::CpuInterruptState savedInterruptState{};
+		if (Kernel::System::Architecture::CpuArchitecture::SaveAndDisableInterrupts(&savedInterruptState) !=
+			Kernel::System::Architecture::CpuArchitectureStatus::Success)
+			return ReleaseGuardedEntryStacks(allocatedCount)
+				? GuardedEntryStackStatus::InterruptStateFailure
+				: GuardedEntryStackStatus::CleanupFailure;
+
+		using Kernel::System::MemoryManagement::GDT::GDTStatus;
+		BOOLEAN descriptorsConfigured = Kernel::System::MemoryManagement::GDT::SetKernelStack(
+			static_cast<UINTN>(stacks[0]->GetTopAddress())) == GDTStatus::Success;
+		for (UINTN stackIndex = 1; stackIndex < GuardedEntryStackCount; ++stackIndex)
+			descriptorsConfigured = Kernel::System::MemoryManagement::GDT::SetInterruptStack(
+				static_cast<UINT8>(stackIndex), static_cast<UINTN>(stacks[stackIndex]->GetTopAddress())) ==
+				GDTStatus::Success && descriptorsConfigured;
+
+		const BOOLEAN descriptorsRestored = descriptorsConfigured || RestoreBootstrapEntryStacks();
+		const BOOLEAN interruptsRestored = Kernel::System::Architecture::CpuArchitecture::RestoreInterrupts(
+			savedInterruptState) == Kernel::System::Architecture::CpuArchitectureStatus::Success;
+		if (!descriptorsConfigured || !interruptsRestored)
+		{
+			if (!descriptorsRestored || !interruptsRestored)
+				return GuardedEntryStackStatus::DescriptorConfigurationFailure;
+			return ReleaseGuardedEntryStacks(allocatedCount)
+				? GuardedEntryStackStatus::DescriptorConfigurationFailure
+				: GuardedEntryStackStatus::CleanupFailure;
+		}
+
+		g_guardedEntryStacksConfigured = TRUE;
+		return GuardedEntryStackStatus::Success;
+	}
+
+	BOOLEAN VerifyGuardedEntryStacks()
+	{
+		if (!g_guardedEntryStacksConfigured)
+			return FALSE;
+		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
+		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
+		{
+			const Kernel::Memory::KernelStack& stack = *stacks[stackIndex];
+			if (!stack.IsAllocated() || stack.GetMappedSize() != GuardedEntryStackSize ||
+				stack.GetExecutionContextReferenceCount() != 1 ||
+				(stack.GetTopAddress() & 15) != 0)
+				return FALSE;
+
+			UINT64 physicalAddress = 0;
+			if (Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetLowerGuardAddress(),
+				&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped ||
+				Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetUpperGuardAddress(),
+					&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped)
+				return FALSE;
+		}
+		return TRUE;
+	}
 #endif
 
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
@@ -94,6 +241,8 @@ namespace
 	BOOLEAN g_contextSwitchDiagnosticsPassed = FALSE;
 	BOOLEAN g_irqSpinLockDiagnosticsPassed = FALSE;
 	BOOLEAN g_syscallDiagnosticsPassed = FALSE;
+	BOOLEAN g_cpuTopologyDiagnosticsPassed = FALSE;
+	BOOLEAN g_guardedEntryStackDiagnosticsPassed = FALSE;
 	alignas(16) UINT8 g_contextSwitchStack[16 * 1024]{};
 	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchContext{};
 	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchReturnContext{};
@@ -1415,8 +1564,80 @@ namespace
 		const ThreadManagerStatus secondCreateStatus = firstCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::CreateKernelThread(&CooperativeThreadDiagnosticEntry, &secondState, &secondThreadId)
 			: firstCreateStatus;
+		BOOLEAN threadStacksGuarded = TRUE;
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		Kernel::System::Processes::KernelThreadStackBoundsForTesting stackBounds{};
+		const ThreadManagerStatus stackBoundsStatus = firstThreadId != 0
+			? ThreadManager::GetStackBoundsForTesting(firstThreadId, &stackBounds)
+			: firstCreateStatus;
+		UINT64 translatedStackGuard = 0;
+		const auto lowerStackGuardStatus = stackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				stackBounds.StackLowerGuardAddress, &translatedStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto upperStackGuardStatus = stackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				stackBounds.StackUpperGuardAddress, &translatedStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto lowerResumeGuardStatus = stackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				stackBounds.ResumeStackLowerGuardAddress, &translatedStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto upperResumeGuardStatus = stackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				stackBounds.ResumeStackUpperGuardAddress, &translatedStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		threadStacksGuarded = stackBoundsStatus == ThreadManagerStatus::Success &&
+			stackBounds.StackUsableBaseAddress - stackBounds.StackLowerGuardAddress ==
+				Kernel::Memory::VirtualMemoryPageSize &&
+			stackBounds.StackTopAddress - stackBounds.StackUsableBaseAddress ==
+				4 * Kernel::Memory::VirtualMemoryPageSize &&
+			stackBounds.StackUpperGuardAddress == stackBounds.StackTopAddress &&
+			stackBounds.ResumeStackUsableBaseAddress - stackBounds.ResumeStackLowerGuardAddress ==
+				Kernel::Memory::VirtualMemoryPageSize &&
+			stackBounds.ResumeStackTopAddress - stackBounds.ResumeStackUsableBaseAddress ==
+				Kernel::Memory::VirtualMemoryPageSize &&
+			stackBounds.ResumeStackUpperGuardAddress == stackBounds.ResumeStackTopAddress &&
+			stackBounds.StackExecutionContextReferences == 1 &&
+			stackBounds.ResumeStackExecutionContextReferences == 1 &&
+			lowerStackGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			upperStackGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			lowerResumeGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			upperResumeGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		WriteDiagnosticResult(console, u8"thread and asynchronous-resume stacks have guarded owned mappings",
+			threadStacksGuarded ? u8"PASS" : u8"FAIL");
+#endif
 		const ThreadManagerStatus runStatus = firstCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::Run() : firstCreateStatus;
+		BOOLEAN schedulerStackGuarded = TRUE;
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		Kernel::System::Processes::KernelSchedulerStackBoundsForTesting schedulerStackBounds{};
+		const ThreadManagerStatus schedulerStackBoundsStatus = ThreadManager::GetSchedulerStackBoundsForTesting(
+			&schedulerStackBounds);
+		UINT64 translatedSchedulerStackGuard = 0;
+		const auto lowerSchedulerGuardStatus = schedulerStackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				schedulerStackBounds.StackLowerGuardAddress, &translatedSchedulerStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto upperSchedulerGuardStatus = schedulerStackBoundsStatus == ThreadManagerStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				schedulerStackBounds.StackUpperGuardAddress, &translatedSchedulerStackGuard)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		schedulerStackGuarded = schedulerStackBoundsStatus == ThreadManagerStatus::Success &&
+			schedulerStackBounds.StackUsableBaseAddress >= schedulerStackBounds.StackLowerGuardAddress &&
+			schedulerStackBounds.StackTopAddress >= schedulerStackBounds.StackUsableBaseAddress &&
+			schedulerStackBounds.StackUsableBaseAddress - schedulerStackBounds.StackLowerGuardAddress ==
+				Kernel::Memory::VirtualMemoryPageSize &&
+			schedulerStackBounds.StackTopAddress - schedulerStackBounds.StackUsableBaseAddress ==
+				4 * Kernel::Memory::VirtualMemoryPageSize &&
+			schedulerStackBounds.StackUpperGuardAddress == schedulerStackBounds.StackTopAddress &&
+			schedulerStackBounds.ObservedStackAddress >= schedulerStackBounds.StackUsableBaseAddress &&
+			schedulerStackBounds.ObservedStackAddress < schedulerStackBounds.StackTopAddress &&
+			lowerSchedulerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			upperSchedulerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		WriteDiagnosticResult(console, u8"scheduler executes on guarded owned bootstrap stack",
+			schedulerStackGuarded ? u8"PASS" : u8"FAIL");
+#endif
 
 		KernelThreadInformation firstInformation{};
 		KernelThreadInformation secondInformation{};
@@ -1432,7 +1653,8 @@ namespace
 			? ThreadManager::Release(firstThreadId) : ThreadManagerStatus::InvalidState;
 		const ThreadManagerStatus secondReleaseStatus = secondTerminated
 			? ThreadManager::Release(secondThreadId) : ThreadManagerStatus::InvalidState;
-		const BOOLEAN yieldPassed = firstCreateStatus == ThreadManagerStatus::Success &&
+		const BOOLEAN yieldPassed = threadStacksGuarded && schedulerStackGuarded &&
+			firstCreateStatus == ThreadManagerStatus::Success &&
 			secondCreateStatus == ThreadManagerStatus::Success && runStatus == ThreadManagerStatus::Success &&
 			firstTerminated && secondTerminated && firstState.EntryCount == 1 && firstState.ResumeCount == 1 &&
 			secondState.EntryCount == 1 && secondState.ResumeCount == 1 &&
@@ -1970,6 +2192,221 @@ namespace
 		const UINT64 base = addressSpace.GetUserAddressBase();
 		*userAddressBase = base;
 		BOOLEAN passed = TRUE;
+
+#if defined(KERNEL_ARCH_X64)
+		Kernel::Memory::KernelVirtualRange kernelRange;
+		const auto reserveKernelRangeStatus = Kernel::Memory::VirtualMemoryManager::ReserveKernelVirtualRange(
+			1, kernelRange);
+		const BOOLEAN kernelRangeReserved = reserveKernelRangeStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success && kernelRange.IsValid();
+		const UINT64 kernelRangeReservedBase = kernelRangeReserved
+			? kernelRange.GetReservedBaseAddress() : 0;
+		const BOOLEAN guardedLayoutValid = kernelRangeReserved &&
+			kernelRange.GetUsableBaseAddress() == kernelRangeReservedBase +
+				Kernel::Memory::VirtualMemoryPageSize &&
+			kernelRange.GetUpperGuardAddress() == kernelRange.GetUsableBaseAddress() +
+				kernelRange.GetUsablePageCount() * Kernel::Memory::VirtualMemoryPageSize;
+		if (!guardedLayoutValid)
+		{
+			WriteDiagnosticText(console, u8"[KTEST detail] guarded range reserve status=");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(reserveKernelRangeStatus));
+			WriteDiagnosticText(console, u8"\r\n");
+		}
+		WriteDiagnosticResult(console, u8"guarded kernel virtual-range reservation",
+			guardedLayoutValid ? u8"PASS" : u8"FAIL");
+		passed = guardedLayoutValid && passed;
+
+		VOID_PTR kernelPage = kernelRangeReserved
+			? Kernel::Memory::PageAllocator::AllocatePagesZeroed(1) : nullptr;
+		const UINT64 kernelPagePhysicalAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(kernelPage));
+		const auto executableKernelMapStatus = kernelPage != nullptr
+			? Kernel::Memory::VirtualMemoryManager::MapKernelPage(kernelRange, 0, kernelPagePhysicalAddress,
+				Kernel::Memory::PagePermissions::Writable | Kernel::Memory::PagePermissions::Executable)
+			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
+		const BOOLEAN executableKernelMapRejected = kernelPage != nullptr && executableKernelMapStatus ==
+			Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		WriteDiagnosticResult(console, u8"kernel range rejects executable stack mappings",
+			executableKernelMapRejected ? u8"PASS" : u8"FAIL");
+		passed = executableKernelMapRejected && passed;
+
+		const auto kernelMapStatus = kernelPage != nullptr && kernelRangeReserved
+			? Kernel::Memory::VirtualMemoryManager::MapKernelPage(kernelRange, 0, kernelPagePhysicalAddress,
+				Kernel::Memory::PagePermissions::Writable)
+			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
+		const BOOLEAN kernelPageMapped = kernelMapStatus == Kernel::Memory::VirtualMemoryStatus::Success;
+		const auto duplicateKernelMapStatus = kernelPageMapped
+			? Kernel::Memory::VirtualMemoryManager::MapKernelPage(kernelRange, 0, kernelPagePhysicalAddress,
+				Kernel::Memory::PagePermissions::Writable)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN duplicateKernelMapRejected = kernelPageMapped && duplicateKernelMapStatus ==
+			Kernel::Memory::VirtualMemoryStatus::AddressAlreadyMapped;
+		WriteDiagnosticResult(console, u8"duplicate kernel-page mapping rejected",
+			duplicateKernelMapRejected ? u8"PASS" : u8"FAIL");
+		passed = duplicateKernelMapRejected && passed;
+		if (kernelPageMapped)
+			*static_cast<volatile UINT8*>(kernelPage) = 0x5A;
+
+		UINT64 kernelPageTranslation = 0;
+		const auto kernelTranslationStatus = kernelPageMapped
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				kernelRange.GetUsableBaseAddress(), &kernelPageTranslation)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelPageTranslationMatched = kernelPageMapped &&
+			kernelTranslationStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			kernelPageTranslation == kernelPagePhysicalAddress;
+		const auto lowerGuardStatus = kernelRangeReserved
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				kernelRange.GetReservedBaseAddress(), &kernelPageTranslation)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto upperGuardStatus = kernelRangeReserved
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				kernelRange.GetUpperGuardAddress(), &kernelPageTranslation)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelGuardsUnmapped = kernelPageMapped &&
+			lowerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			upperGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		WriteDiagnosticResult(console, u8"kernel stack mapping and guard pages",
+			kernelPageTranslationMatched && kernelGuardsUnmapped ? u8"PASS" : u8"FAIL");
+		passed = kernelPageTranslationMatched && kernelGuardsUnmapped && passed;
+
+		const auto releaseWhileMappedStatus = kernelPageMapped
+			? Kernel::Memory::VirtualMemoryManager::ReleaseKernelVirtualRange(kernelRange)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN mappedRangeProtected = kernelPageMapped && releaseWhileMappedStatus ==
+			Kernel::Memory::VirtualMemoryStatus::KernelRangeStillMapped;
+		WriteDiagnosticResult(console, u8"mapped kernel range cannot be reclaimed",
+			mappedRangeProtected ? u8"PASS" : u8"FAIL");
+		passed = mappedRangeProtected && passed;
+
+		const auto kernelAddressSpaceSwitchStatus = kernelPageMapped
+			? Kernel::Memory::VirtualMemoryManager::SwitchAddressSpace(addressSpace)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelRangeShared = kernelAddressSpaceSwitchStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success &&
+			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(kernelRange.GetUsableBaseAddress())) == 0x5A;
+		if (kernelRangeShared)
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(kernelRange.GetUsableBaseAddress())) = 0xA5;
+		const BOOLEAN kernelRootRestored = Kernel::Memory::VirtualMemoryManager::SwitchToKernelAddressSpace() ==
+			Kernel::Memory::VirtualMemoryStatus::Success;
+		const BOOLEAN kernelWriteShared = kernelRootRestored && kernelPageMapped &&
+			*static_cast<volatile const UINT8*>(kernelPage) == 0xA5;
+		WriteDiagnosticResult(console, u8"supervisor kernel mapping shared across address spaces",
+			kernelRangeShared && kernelWriteShared ? u8"PASS" : u8"FAIL");
+		passed = kernelRangeShared && kernelWriteShared && passed;
+
+		const auto kernelUnmapStatus = kernelPageMapped && kernelRootRestored
+			? Kernel::Memory::VirtualMemoryManager::UnmapKernelPage(kernelRange, 0)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		UINT64 unmappedKernelPhysicalAddress = 0;
+		const auto unmappedKernelTranslationStatus = kernelUnmapStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				kernelRange.GetUsableBaseAddress(), &unmappedKernelPhysicalAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelPageUnmapped = kernelUnmapStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			unmappedKernelTranslationStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		const auto releaseKernelRangeStatus = kernelRange.IsValid() && (!kernelPageMapped || kernelPageUnmapped)
+			? Kernel::Memory::VirtualMemoryManager::ReleaseKernelVirtualRange(kernelRange)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelRangeReleased = (kernelRangeReserved && (!kernelPageMapped || kernelPageUnmapped)) &&
+			releaseKernelRangeStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success && !kernelRange.IsValid();
+		if (kernelPage != nullptr && (!kernelPageMapped || kernelPageUnmapped))
+			passed = Kernel::Memory::PageAllocator::FreePages(kernelPage, 1) ==
+				Kernel::Memory::Status::Success && passed;
+		WriteDiagnosticResult(console, u8"kernel page unmap and range reclamation",
+			kernelPageUnmapped && kernelRangeReleased ? u8"PASS" : u8"FAIL");
+		passed = kernelPageUnmapped && kernelRangeReleased && passed;
+
+		Kernel::Memory::KernelVirtualRange reusedKernelRange;
+		const auto reuseKernelRangeStatus = kernelRangeReleased
+			? Kernel::Memory::VirtualMemoryManager::ReserveKernelVirtualRange(1, reusedKernelRange)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN kernelRangeReused = reuseKernelRangeStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success && reusedKernelRange.IsValid() &&
+			reusedKernelRange.GetReservedBaseAddress() == kernelRangeReservedBase;
+		const auto releaseReusedRangeStatus = reusedKernelRange.IsValid()
+			? Kernel::Memory::VirtualMemoryManager::ReleaseKernelVirtualRange(reusedKernelRange)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		WriteDiagnosticResult(console, u8"kernel virtual-range slot reclamation and reuse",
+			kernelRangeReused && releaseReusedRangeStatus == Kernel::Memory::VirtualMemoryStatus::Success
+				? u8"PASS" : u8"FAIL");
+		passed = kernelRangeReused && releaseReusedRangeStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success && passed;
+
+		Kernel::Memory::KernelStack stack;
+		const BOOLEAN invalidStackParametersRejected =
+			stack.Allocate(0) == Kernel::Memory::KernelStackStatus::InvalidParameters &&
+			stack.Allocate(Kernel::Memory::VirtualMemoryPageSize, 24) ==
+				Kernel::Memory::KernelStackStatus::InvalidParameters &&
+			stack.Allocate(1023 * Kernel::Memory::VirtualMemoryPageSize) ==
+				Kernel::Memory::KernelStackStatus::InvalidParameters;
+		const auto stackAllocateStatus = stack.Allocate(2 * Kernel::Memory::VirtualMemoryPageSize + 1, 64);
+		const BOOLEAN stackAllocated = stackAllocateStatus == Kernel::Memory::KernelStackStatus::Success &&
+			stack.IsAllocated();
+		const UINT64 stackBase = stack.GetUsableBaseAddress();
+		const UINT64 stackTop = stack.GetTopAddress();
+		const BOOLEAN stackGeometryValid = stackAllocated && invalidStackParametersRejected &&
+			stack.GetRequestedSize() == 2 * Kernel::Memory::VirtualMemoryPageSize + 1 &&
+			stack.GetMappedSize() == 3 * Kernel::Memory::VirtualMemoryPageSize &&
+			stack.GetAlignment() == 64 && stackBase > stack.GetLowerGuardAddress() &&
+			stackBase - stack.GetLowerGuardAddress() == Kernel::Memory::VirtualMemoryPageSize &&
+			stackTop == stack.GetUpperGuardAddress() && (stackTop & 63) == 0;
+		WriteDiagnosticResult(console, u8"kernel stack allocation size, alignment and bounds",
+			stackGeometryValid ? u8"PASS" : u8"FAIL");
+		passed = stackGeometryValid && passed;
+
+		UINT64 translatedStackAddress = 0;
+		const auto stackMapStatus = stackAllocated
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stackBase, &translatedStackAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto stackLowerGuardStatus = stackAllocated
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				stack.GetLowerGuardAddress(), &translatedStackAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto stackUpperGuardStatus = stackAllocated
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stackTop, &translatedStackAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		if (stackAllocated)
+		{
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(stackBase)) = 0x5A;
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(stackTop - 1)) = 0xA5;
+		}
+		const BOOLEAN stackMappingAndGuardsValid = stackAllocated &&
+			stackMapStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			stackLowerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			stackUpperGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		WriteDiagnosticResult(console, u8"kernel stack pages mapped with unmapped guard pages",
+			stackMappingAndGuardsValid ? u8"PASS" : u8"FAIL");
+		passed = stackMappingAndGuardsValid && passed;
+
+		const BOOLEAN stackReferenceRetained = stackAllocated &&
+			stack.RetainForExecutionContext() == Kernel::Memory::KernelStackStatus::Success;
+		const BOOLEAN activeStackReleaseRejected = stackReferenceRetained &&
+			stack.Release() == Kernel::Memory::KernelStackStatus::ExecutionContextActive &&
+			stack.GetExecutionContextReferenceCount() == 1;
+		const BOOLEAN stackReferenceReleased = stackReferenceRetained &&
+			stack.ReleaseExecutionContextReference() == Kernel::Memory::KernelStackStatus::Success;
+		const BOOLEAN stackReclaimed = stackAllocated && stackReferenceReleased &&
+			stack.Release() == Kernel::Memory::KernelStackStatus::Success && !stack.IsAllocated();
+		const auto postReleaseStackStatus = stackReclaimed
+			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stackBase, &translatedStackAddress)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const auto finalStackCleanupStatus = stack.GetExecutionContextReferenceCount() == 0
+			? stack.Release() : Kernel::Memory::KernelStackStatus::ExecutionContextActive;
+		const BOOLEAN stackCleanupComplete = finalStackCleanupStatus ==
+			Kernel::Memory::KernelStackStatus::Success && !stack.HasResources();
+		WriteDiagnosticResult(console, u8"active execution context prevents stack reclamation",
+			activeStackReleaseRejected && stackReclaimed &&
+			postReleaseStackStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			stackCleanupComplete ? u8"PASS" : u8"FAIL");
+		passed = activeStackReleaseRejected && stackReclaimed &&
+			postReleaseStackStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
+			stackCleanupComplete && passed;
+#else
+		WriteDiagnosticResult(console, u8"guarded kernel virtual range",
+			u8"SKIP (architecture backend not implemented)");
+#endif
 
 		Kernel::Memory::UserPage wxPage;
 		const BOOLEAN wxPageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(wxPage) ==
@@ -2531,6 +2968,11 @@ namespace kernel
 	{
 		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
 			return;
+	#if defined(KERNEL_ARCH_X64)
+		if (Kernel::System::Architecture::CpuArchitecture::InitializeBootstrapCpuLocal() !=
+			Kernel::System::Architecture::CpuArchitectureStatus::Success)
+			return;
+	#endif
 
 		if (Kernel::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation) != Kernel::System::MemoryManagement::AllocatorStatus::Success)
 			return;
@@ -2627,6 +3069,172 @@ namespace kernel
 #if defined(KERNEL_ARCH_X64)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
+			const GuardedEntryStackStatus guardedEntryStackStatus = InitializeGuardedEntryStacks();
+#if defined(_DEBUG)
+			g_guardedEntryStackDiagnosticsPassed = guardedEntryStackStatus == GuardedEntryStackStatus::Success &&
+				VerifyGuardedEntryStacks();
+			WriteDiagnosticResult(console, u8"guarded RSP0 and IST exception stacks",
+				g_guardedEntryStackDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+#endif
+			if (guardedEntryStackStatus != GuardedEntryStackStatus::Success)
+			{
+				constexpr CHAR8 guardedStackFailure[] = u8"Guarded RSP0/IST stack initialization failed (status ";
+				console.Write(guardedStackFailure, sizeof(guardedStackFailure) - 1);
+				WriteDecimal(console, static_cast<UINTN>(guardedEntryStackStatus));
+				console.Write(u8"). Kernel startup stopped.\r\n", sizeof(u8"). Kernel startup stopped.\r\n") - 1);
+				return;
+			}
+
+			const auto cpuManagerStatus = Kernel::System::Architecture::CpuManager::Initialize(bootInformation);
+			BOOLEAN perCpuGdtStatesReady = cpuManagerStatus ==
+				Kernel::System::Architecture::CpuManagerStatus::Success &&
+				Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(0) &&
+				Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(0);
+			Kernel::System::Architecture::CpuTopologySummary descriptorTopology{};
+			if (perCpuGdtStatesReady &&
+				Kernel::System::Architecture::CpuManager::GetTopologySummary(&descriptorTopology) !=
+				Kernel::System::Architecture::CpuManagerStatus::Success)
+				perCpuGdtStatesReady = FALSE;
+			for (UINT32 cpuId = 1; perCpuGdtStatesReady && cpuId < descriptorTopology.ProcessorCount; ++cpuId)
+			{
+				Kernel::System::Architecture::CpuInformation cpuInformation{};
+				if (Kernel::System::Architecture::CpuManager::GetCpuInformation(cpuId, &cpuInformation) !=
+					Kernel::System::Architecture::CpuManagerStatus::Success)
+				{
+					perCpuGdtStatesReady = FALSE;
+					break;
+				}
+				if ((cpuInformation.FirmwareFlags & 1U) != 0)
+					perCpuGdtStatesReady = Kernel::System::MemoryManagement::GDT::InitializeForCpu(cpuId) ==
+						Kernel::System::MemoryManagement::GDT::GDTStatus::Success;
+				else if (Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(cpuId))
+					perCpuGdtStatesReady = FALSE;
+			}
+			if (!perCpuGdtStatesReady)
+			{
+				constexpr CHAR8 descriptorInitializationFailure[] =
+					u8"Per-CPU descriptor state initialization failed; AP startup remains disabled.\r\n";
+				console.Write(descriptorInitializationFailure, sizeof(descriptorInitializationFailure) - 1);
+			}
+#if defined(_DEBUG)
+			using Kernel::System::Architecture::CpuInformation;
+			using Kernel::System::Architecture::CpuManager;
+			using Kernel::System::Architecture::CpuManagerStatus;
+			using Kernel::System::Architecture::CpuTopologySummary;
+			using Kernel::System::Architecture::ProcessorControlBlock;
+			using Kernel::System::Architecture::ProcessorLifecycleState;
+			CpuTopologySummary cpuSummary{};
+			CpuInformation bootstrapCpu{};
+			ProcessorControlBlock* currentProcessor = nullptr;
+			UINT32 currentCpuId = ~static_cast<UINT32>(0);
+			const BOOLEAN summaryReadable = CpuManager::GetTopologySummary(&cpuSummary) ==
+				CpuManagerStatus::Success;
+			const BOOLEAN bootstrapReadable = CpuManager::GetCpuInformation(0, &bootstrapCpu) ==
+				CpuManagerStatus::Success;
+			const BOOLEAN currentCpuReadable = CpuManager::GetCurrentCpuId(&currentCpuId) ==
+				CpuManagerStatus::Success;
+			const BOOLEAN currentProcessorReadable = CpuManager::GetCurrentProcessorControlBlock(&currentProcessor) ==
+				CpuManagerStatus::Success;
+			WriteDiagnosticText(console, u8"[KTEST] CPU inventory total=");
+			WriteDiagnosticHex64(console, cpuSummary.ProcessorCount);
+			WriteDiagnosticText(console, u8" enabled=");
+			WriteDiagnosticHex64(console, cpuSummary.EnabledProcessorCount);
+			WriteDiagnosticText(console, u8" online=");
+			WriteDiagnosticHex64(console, cpuSummary.OnlineProcessorCount);
+			WriteDiagnosticText(console, u8"\r\n");
+			const BOOLEAN bootstrapIdentityPassed = cpuManagerStatus == CpuManagerStatus::Success &&
+				summaryReadable && bootstrapReadable && currentCpuReadable &&
+				cpuSummary.ProcessorCount != 0 && cpuSummary.ProcessorCount <= CpuManager::MaximumCpuCount &&
+				cpuSummary.EnabledProcessorCount != 0 &&
+				cpuSummary.EnabledProcessorCount <= cpuSummary.ProcessorCount &&
+				cpuSummary.OnlineProcessorCount == 1 && cpuSummary.BootstrapCpuId == 0 &&
+				bootstrapCpu.CpuId == 0 && bootstrapCpu.IsBootstrapProcessor &&
+				bootstrapCpu.State == ProcessorLifecycleState::Online && currentCpuId == 0;
+			WriteDiagnosticResult(console, u8"ACPI MADT inventory and BSP identity",
+				bootstrapIdentityPassed ? u8"PASS" : u8"FAIL");
+			const BOOLEAN bootstrapLocalStatePassed = currentProcessorReadable && currentProcessor != nullptr &&
+				currentProcessor->Information.CpuId == 0 &&
+				currentProcessor->Local.Self == static_cast<UINT64>(
+					reinterpret_cast<UINTN>(&currentProcessor->Local)) &&
+				&Kernel::System::Synchronization::Preemption::CurrentCpuState() ==
+					&currentProcessor->Local.State;
+			WriteDiagnosticResult(console, u8"BSP GS anchor selects its private preemption state",
+				bootstrapLocalStatePassed ? u8"PASS" : u8"FAIL");
+			BOOLEAN perCpuGdtStatePassed = perCpuGdtStatesReady &&
+				Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(0) &&
+				Kernel::System::MemoryManagement::GDT::InitializeForCpu(
+					static_cast<UINT32>(MyOS::Common::MaximumProcessorCount)) ==
+					Kernel::System::MemoryManagement::GDT::GDTStatus::InvalidParameters;
+			for (UINT32 cpuId = 1; perCpuGdtStatePassed && cpuId < cpuSummary.ProcessorCount; ++cpuId)
+			{
+				CpuInformation information{};
+				if (CpuManager::GetCpuInformation(cpuId, &information) != CpuManagerStatus::Success)
+				{
+					perCpuGdtStatePassed = FALSE;
+					break;
+				}
+				const BOOLEAN enabled = (information.FirmwareFlags & 1U) != 0;
+				if (Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(cpuId) != enabled ||
+					Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(cpuId) ||
+					(enabled && Kernel::System::MemoryManagement::GDT::LoadForCpu(cpuId) !=
+						Kernel::System::MemoryManagement::GDT::GDTStatus::InvalidParameters))
+					perCpuGdtStatePassed = FALSE;
+			}
+			WriteDiagnosticResult(console, u8"per-CPU GDT/TSS state remains isolated from BSP load",
+				perCpuGdtStatePassed ? u8"PASS" : u8"FAIL");
+
+			BOOLEAN cpuRecordsPassed = bootstrapIdentityPassed;
+			UINT32 observedEnabledCount = 0;
+			UINT32 observedOnlineCount = 0;
+			for (UINT32 cpuId = 0; cpuRecordsPassed && cpuId < cpuSummary.ProcessorCount; ++cpuId)
+			{
+				CpuInformation information{};
+				if (CpuManager::GetCpuInformation(cpuId, &information) != CpuManagerStatus::Success ||
+					information.CpuId != cpuId || information.IsBootstrapProcessor != (cpuId == 0))
+				{
+					cpuRecordsPassed = FALSE;
+					break;
+				}
+				const BOOLEAN enabled = (information.FirmwareFlags & 1U) != 0;
+				const ProcessorLifecycleState expectedState = cpuId == 0
+					? ProcessorLifecycleState::Online
+					: enabled ? ProcessorLifecycleState::Discovered : ProcessorLifecycleState::Offline;
+				if (information.State != expectedState)
+					cpuRecordsPassed = FALSE;
+				if (enabled)
+					++observedEnabledCount;
+				if (information.State == ProcessorLifecycleState::Online)
+					++observedOnlineCount;
+				for (UINT32 previousId = 0; cpuRecordsPassed && previousId < cpuId; ++previousId)
+				{
+					CpuInformation previous{};
+					if (CpuManager::GetCpuInformation(previousId, &previous) != CpuManagerStatus::Success ||
+						previous.HardwareId == information.HardwareId ||
+						previous.FirmwareProcessorId == information.FirmwareProcessorId)
+						cpuRecordsPassed = FALSE;
+				}
+			}
+			cpuRecordsPassed = cpuRecordsPassed && observedEnabledCount == cpuSummary.EnabledProcessorCount &&
+				observedOnlineCount == cpuSummary.OnlineProcessorCount;
+			WriteDiagnosticResult(console, u8"CPU inventory IDs, uniqueness and lifecycle states",
+				cpuRecordsPassed ? u8"PASS" : u8"FAIL");
+
+			CpuInformation missingCpu{};
+			missingCpu.CpuId = 0xFFFFFFFFU;
+			const BOOLEAN invalidQueriesRejected =
+				CpuManager::GetTopologySummary(nullptr) == CpuManagerStatus::InvalidParameters &&
+				CpuManager::GetCpuInformation(0, nullptr) == CpuManagerStatus::InvalidParameters &&
+				CpuManager::GetCurrentCpuId(nullptr) == CpuManagerStatus::InvalidParameters &&
+				CpuManager::GetCurrentProcessorControlBlock(nullptr) == CpuManagerStatus::InvalidParameters &&
+				CpuManager::GetCpuInformation(cpuSummary.ProcessorCount, &missingCpu) ==
+					CpuManagerStatus::CpuNotFound && missingCpu.CpuId == 0 &&
+				CpuManager::Initialize(bootInformation) == CpuManagerStatus::AlreadyInitialized;
+			WriteDiagnosticResult(console, u8"CPU manager rejects invalid queries and repeat initialization",
+				invalidQueriesRejected ? u8"PASS" : u8"FAIL");
+			g_cpuTopologyDiagnosticsPassed = bootstrapIdentityPassed && bootstrapLocalStatePassed &&
+				perCpuGdtStatePassed &&
+				cpuRecordsPassed && invalidQueriesRejected;
+#endif
 			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nx64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
 			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
 #if defined(_DEBUG)
@@ -2944,6 +3552,7 @@ namespace kernel
 		RunAsyncPreemptionDiagnostics(console);
 		RunSyscallSafetyDiagnostics(console);
 		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
+			g_cpuTopologyDiagnosticsPassed && g_guardedEntryStackDiagnosticsPassed &&
 			g_addressSpaceDiagnosticsPassed && g_kernelClockDiagnosticsPassed && g_capabilityDiagnosticsPassed &&
 			g_ahciInterruptDiagnosticPassed && g_partitionDiagnosticsPassed && g_fat12DiagnosticsPassed &&
 			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&

@@ -1,4 +1,5 @@
 #include <System/Memory/VirtualMemoryManager.h>
+#include <System/Memory/KernelHeapAllocator.h>
 #include <System/Memory/PageAllocator.h>
 #include <System/Synchronization/SpinLock.h>
 
@@ -12,7 +13,7 @@ namespace
 	using Kernel::Memory::PagePermissions;
 	using Kernel::Memory::VirtualMemoryStatus;
 
-	constexpr UINT64 PageSize = 4096;
+	constexpr UINT64 PageSize = Kernel::Memory::VirtualMemoryPageSize;
 	constexpr UINT64 PageOffsetMask = PageSize - 1;
 	constexpr UINT64 Pml4IndexMask = 0x1FF;
 	constexpr UINT64 EntriesPerTable = 512;
@@ -33,8 +34,29 @@ namespace
 	constexpr UINT64 MinimumPhysicalAddressBits = 32;
 	constexpr UINT64 MaximumPhysicalAddressBits = 52;
 	constexpr UINT64 Pml4EntrySpan = 1ull << 39;
+	constexpr UINT64 KernelHighHalfBase = 0xFFFF800000000000ull;
+	constexpr UINTN KernelPml4IndexStart = 256;
+	constexpr UINTN Pml4IndexCount = 512;
+	constexpr UINTN KernelRangeSlotCount = 256;
+	constexpr UINTN KernelRangeSlotPageCount = 1024;
+	constexpr UINTN KernelRangeMaximumPageCount = KernelRangeSlotPageCount - 2;
+	constexpr UINTN KernelRangeMappedBitmapWordCount = KernelRangeSlotPageCount / 64;
+	constexpr UINT64 KernelRangeArenaSize =
+		static_cast<UINT64>(KernelRangeSlotCount) * KernelRangeSlotPageCount * PageSize;
+	static_assert(KernelRangeArenaSize <= Pml4EntrySpan);
+
+	struct KernelRangeSlot
+	{
+		UINT64 MappedPages[KernelRangeMappedBitmapWordCount]{};
+		UINTN UsablePageCount = 0;
+		UINT32 Generation = 0;
+		BOOLEAN InUse = FALSE;
+	};
 
 	Kernel::System::Synchronization::SpinLock VirtualMemoryLock;
+	KernelRangeSlot KernelRangeSlots[KernelRangeSlotCount]{};
+	UINTN KernelRangePml4Index = 0;
+	UINT64 KernelRangeArenaBase = 0;
 	UINT64 KernelRootPhysicalAddress = 0;
 	UINT64 PhysicalAddressMask = 0;
 	UINT8 UserPml4Index = 0;
@@ -43,6 +65,118 @@ namespace
 	UINT64* GetPageTable(UINT64 physicalAddress)
 	{
 		return reinterpret_cast<UINT64*>(static_cast<UINTN>(physicalAddress & PhysicalAddressMask));
+	}
+
+	UINT64* AllocatePageTable();
+	BOOLEAN ReleaseNewChildTable(UINT64& parentEntry, BOOLEAN wasCreated);
+
+	UINT64* GetOrCreateKernelChildTable(UINT64& parentEntry, BOOLEAN& created,
+		VirtualMemoryStatus* status)
+	{
+		created = FALSE;
+		if ((parentEntry & PageTablePresent) == 0)
+		{
+			UINT64* child = AllocatePageTable();
+			if (child == nullptr)
+			{
+				*status = VirtualMemoryStatus::OutOfMemory;
+				return nullptr;
+			}
+			parentEntry = static_cast<UINT64>(reinterpret_cast<UINTN>(child)) |
+				PageTablePresent | PageTableWritable;
+			created = TRUE;
+		}
+		else
+		{
+			if ((parentEntry & (PageTableLarge | PageTableUser)) != 0)
+			{
+				*status = VirtualMemoryStatus::InvalidParameters;
+				return nullptr;
+			}
+			parentEntry |= PageTableWritable;
+		}
+		*status = VirtualMemoryStatus::Success;
+		return GetPageTable(parentEntry);
+	}
+
+	UINT64* GetKernelPageTableEntry(UINT64 virtualAddress, BOOLEAN create,
+		VirtualMemoryStatus* status)
+	{
+		const UINTN pml4Index = static_cast<UINTN>((virtualAddress >> 39) & Pml4IndexMask);
+		if (pml4Index != KernelRangePml4Index || KernelRangePml4Index < KernelPml4IndexStart)
+		{
+			*status = VirtualMemoryStatus::AddressOutOfRange;
+			return nullptr;
+		}
+
+		auto* pml4 = GetPageTable(KernelRootPhysicalAddress);
+		const UINTN pdptIndex = static_cast<UINTN>((virtualAddress >> 30) & Pml4IndexMask);
+		const UINTN pdIndex = static_cast<UINTN>((virtualAddress >> 21) & Pml4IndexMask);
+		const UINTN ptIndex = static_cast<UINTN>((virtualAddress >> 12) & Pml4IndexMask);
+
+		if ((pml4[pml4Index] & (PageTablePresent | PageTableUser | PageTableLarge)) != PageTablePresent)
+		{
+			*status = VirtualMemoryStatus::InvalidBootInformation;
+			return nullptr;
+		}
+		auto* pdpt = GetPageTable(pml4[pml4Index]);
+
+		VirtualMemoryStatus childStatus = VirtualMemoryStatus::Success;
+		BOOLEAN createdPd = FALSE;
+		UINT64* pd = create ? GetOrCreateKernelChildTable(pdpt[pdptIndex], createdPd, &childStatus) :
+			((pdpt[pdptIndex] & (PageTablePresent | PageTableUser | PageTableLarge)) == PageTablePresent
+				? GetPageTable(pdpt[pdptIndex]) : nullptr);
+		if (pd == nullptr)
+		{
+			*status = create ? childStatus : VirtualMemoryStatus::AddressNotMapped;
+			return nullptr;
+		}
+
+		BOOLEAN createdPt = FALSE;
+		UINT64* pt = create ? GetOrCreateKernelChildTable(pd[pdIndex], createdPt, &childStatus) :
+			((pd[pdIndex] & (PageTablePresent | PageTableUser | PageTableLarge)) == PageTablePresent
+				? GetPageTable(pd[pdIndex]) : nullptr);
+		if (pt == nullptr)
+		{
+			const BOOLEAN releasedPd = ReleaseNewChildTable(pdpt[pdptIndex], createdPd);
+			*status = releasedPd
+				? (create ? childStatus : VirtualMemoryStatus::AddressNotMapped)
+				: VirtualMemoryStatus::AllocatorFailure;
+			return nullptr;
+		}
+
+		*status = VirtualMemoryStatus::Success;
+		return &pt[ptIndex];
+	}
+
+	BOOLEAN IsKernelAddressMapped(UINT64 virtualAddress)
+	{
+		const auto* pml4 = GetPageTable(KernelRootPhysicalAddress);
+		const UINTN pml4Index = static_cast<UINTN>((virtualAddress >> 39) & Pml4IndexMask);
+		if (pml4Index != KernelRangePml4Index)
+			return TRUE;
+		const UINT64 pml4Entry = pml4[pml4Index];
+		if ((pml4Entry & PageTablePresent) == 0)
+			return FALSE;
+		if ((pml4Entry & (PageTableUser | PageTableLarge)) != 0)
+			return TRUE;
+
+		const auto* pdpt = GetPageTable(pml4Entry);
+		const UINT64 pdptEntry = pdpt[(virtualAddress >> 30) & Pml4IndexMask];
+		if ((pdptEntry & PageTablePresent) == 0)
+			return FALSE;
+		if ((pdptEntry & PageTableLarge) != 0 || (pdptEntry & PageTableUser) != 0)
+			return TRUE;
+
+		const auto* pd = GetPageTable(pdptEntry);
+		const UINT64 pdEntry = pd[(virtualAddress >> 21) & Pml4IndexMask];
+		if ((pdEntry & PageTablePresent) == 0)
+			return FALSE;
+		if ((pdEntry & PageTableLarge) != 0 || (pdEntry & PageTableUser) != 0)
+			return TRUE;
+
+		const auto* pt = GetPageTable(pdEntry);
+		return (pt[(virtualAddress >> 12) & Pml4IndexMask] & PageTablePresent) != 0;
 	}
 
 	UINT64* AllocatePageTable()
@@ -220,6 +354,25 @@ namespace Kernel::Memory
 	static VirtualMemoryStatus ClonePageTableTree(UINT64 sourcePhysicalAddress, UINTN level, UINT64 sourceRootPhysicalAddress, UINT64 clonedRootPhysicalAddress, UINT64* clonedPhysicalAddress);
 #endif
 
+#if defined(KERNEL_ARCH_X64)
+	static KernelStackStatus MapKernelStackStatus(VirtualMemoryStatus status)
+	{
+		switch (status)
+		{
+		case VirtualMemoryStatus::UnsupportedArchitecture:
+			return KernelStackStatus::UnsupportedArchitecture;
+		case VirtualMemoryStatus::NotInitialized:
+			return KernelStackStatus::NotInitialized;
+		case VirtualMemoryStatus::OutOfMemory:
+			return KernelStackStatus::OutOfMemory;
+		case VirtualMemoryStatus::InvalidParameters:
+			return KernelStackStatus::InvalidParameters;
+		default:
+			return KernelStackStatus::MappingFailure;
+		}
+	}
+#endif
+
 	UINT64 AddressSpace::GetUserAddressBase() const
 	{
 		return UserAddressBase;
@@ -233,6 +386,241 @@ namespace Kernel::Memory
 	BOOLEAN AddressSpace::IsInitialized() const
 	{
 		return IsValid;
+	}
+
+	KernelVirtualRange::KernelVirtualRange(KernelVirtualRange&& other) noexcept
+		: ReservedBaseAddress(other.ReservedBaseAddress), UsablePageCount(other.UsablePageCount),
+		SlotIndex(other.SlotIndex), Generation(other.Generation), Valid(other.Valid)
+	{
+		other.ReservedBaseAddress = 0;
+		other.UsablePageCount = 0;
+		other.SlotIndex = 0;
+		other.Generation = 0;
+		other.Valid = FALSE;
+	}
+
+	UINT64 KernelVirtualRange::GetReservedBaseAddress() const
+	{
+		return Valid ? ReservedBaseAddress : 0;
+	}
+
+	UINT64 KernelVirtualRange::GetUsableBaseAddress() const
+	{
+		return Valid ? ReservedBaseAddress + VirtualMemoryPageSize : 0;
+	}
+
+	UINT64 KernelVirtualRange::GetUpperGuardAddress() const
+	{
+		return Valid ? ReservedBaseAddress + (UsablePageCount + 1) * VirtualMemoryPageSize : 0;
+	}
+
+	UINTN KernelVirtualRange::GetUsablePageCount() const
+	{
+		return Valid ? UsablePageCount : 0;
+	}
+
+	BOOLEAN KernelVirtualRange::IsValid() const
+	{
+		return Valid;
+	}
+
+	KernelStackStatus KernelStack::Allocate(UINTN sizeBytes, UINTN alignmentBytes)
+	{
+		if (sizeBytes == 0 || alignmentBytes < 16 ||
+			(alignmentBytes & (alignmentBytes - 1)) != 0 || alignmentBytes > VirtualMemoryPageSize)
+			return KernelStackStatus::InvalidParameters;
+		if (VirtualRange.IsValid() || PhysicalPages != nullptr || PageCount != 0 || MappedPageCount != 0 ||
+			ExecutionContextReferenceCount != 0)
+			return KernelStackStatus::AlreadyAllocated;
+#if !defined(KERNEL_ARCH_X64)
+		return KernelStackStatus::UnsupportedArchitecture;
+#else
+		if (!IsInitialized)
+			return KernelStackStatus::NotInitialized;
+		if (sizeBytes > static_cast<UINTN>(-1) - (VirtualMemoryPageSize - 1))
+			return KernelStackStatus::InvalidParameters;
+
+		const UINTN pageCount = (sizeBytes + VirtualMemoryPageSize - 1) / VirtualMemoryPageSize;
+		if (pageCount > KernelRangeMaximumPageCount || pageCount > static_cast<UINTN>(-1) / sizeof(UINT64))
+			return KernelStackStatus::InvalidParameters;
+		PhysicalPages = static_cast<UINT64*>(KernelHeapAllocator::AllocateZeroed(pageCount * sizeof(UINT64)));
+		if (PhysicalPages == nullptr)
+			return KernelHeapAllocator::GetLastStatus() == Status::NotInitialized
+				? KernelStackStatus::NotInitialized : KernelStackStatus::OutOfMemory;
+		PageCount = pageCount;
+		RequestedSize = sizeBytes;
+		Alignment = alignmentBytes;
+
+		const VirtualMemoryStatus reserveStatus =
+			VirtualMemoryManager::ReserveKernelVirtualRange(PageCount, VirtualRange);
+		if (reserveStatus != VirtualMemoryStatus::Success)
+		{
+			const KernelStackStatus releaseStatus = Release();
+			return releaseStatus == KernelStackStatus::Success
+				? MapKernelStackStatus(reserveStatus) : releaseStatus;
+		}
+
+		for (UINTN pageIndex = 0; pageIndex < PageCount; ++pageIndex)
+		{
+			VOID_PTR physicalPage = PageAllocator::AllocatePagesZeroed(1);
+			if (physicalPage == nullptr)
+			{
+				const KernelStackStatus allocationStatus = PageAllocator::GetLastStatus() == Status::NotInitialized
+					? KernelStackStatus::NotInitialized : KernelStackStatus::OutOfMemory;
+				const KernelStackStatus releaseStatus = Release();
+				return releaseStatus == KernelStackStatus::Success ? allocationStatus : releaseStatus;
+			}
+
+			PhysicalPages[pageIndex] = static_cast<UINT64>(reinterpret_cast<UINTN>(physicalPage));
+			const VirtualMemoryStatus mapStatus = VirtualMemoryManager::MapKernelPage(VirtualRange, pageIndex,
+				PhysicalPages[pageIndex], PagePermissions::Writable);
+			if (mapStatus != VirtualMemoryStatus::Success)
+			{
+				const KernelStackStatus translatedStatus = MapKernelStackStatus(mapStatus);
+				const KernelStackStatus releaseStatus = Release();
+				return releaseStatus == KernelStackStatus::Success ? translatedStatus : releaseStatus;
+			}
+			++MappedPageCount;
+		}
+
+		return KernelStackStatus::Success;
+#endif
+	}
+
+	KernelStackStatus KernelStack::Release()
+	{
+		if (ExecutionContextReferenceCount != 0)
+			return KernelStackStatus::ExecutionContextActive;
+		BOOLEAN pageTableCleanupFailed = FALSE;
+
+		while (MappedPageCount != 0)
+		{
+			const UINTN pageIndex = MappedPageCount - 1;
+			const VirtualMemoryStatus unmapStatus = VirtualMemoryManager::UnmapKernelPage(VirtualRange, pageIndex);
+			if (unmapStatus != VirtualMemoryStatus::Success)
+			{
+				UINT64 physicalAddress = 0;
+				const UINT64 virtualAddress = GetUsableBaseAddress() + pageIndex * VirtualMemoryPageSize;
+				if (VirtualMemoryManager::TranslateKernelAddress(virtualAddress, &physicalAddress) !=
+					VirtualMemoryStatus::AddressNotMapped)
+					return KernelStackStatus::MappingFailure;
+				pageTableCleanupFailed = TRUE;
+			}
+			--MappedPageCount;
+		}
+
+		while (PageCount != 0)
+		{
+			const UINTN pageIndex = PageCount - 1;
+			if (PhysicalPages[pageIndex] != 0 && PageAllocator::FreePages(
+				reinterpret_cast<VOID_PTR>(static_cast<UINTN>(PhysicalPages[pageIndex])), 1) != Status::Success)
+				return KernelStackStatus::AllocatorFailure;
+			PhysicalPages[pageIndex] = 0;
+			--PageCount;
+		}
+
+		if (VirtualRange.IsValid() &&
+			VirtualMemoryManager::ReleaseKernelVirtualRange(VirtualRange) != VirtualMemoryStatus::Success)
+			return KernelStackStatus::MappingFailure;
+
+		if (PhysicalPages != nullptr)
+		{
+			if (KernelHeapAllocator::Free(PhysicalPages) != Status::Success)
+				return KernelStackStatus::AllocatorFailure;
+			PhysicalPages = nullptr;
+		}
+
+		RequestedSize = 0;
+		Alignment = 0;
+		return pageTableCleanupFailed ? KernelStackStatus::MappingFailure : KernelStackStatus::Success;
+	}
+
+	KernelStackStatus KernelStack::RetainForExecutionContext()
+	{
+		if (!IsAllocated())
+			return KernelStackStatus::InvalidParameters;
+		if (ExecutionContextReferenceCount == static_cast<UINTN>(-1))
+			return KernelStackStatus::InvalidParameters;
+		++ExecutionContextReferenceCount;
+		return KernelStackStatus::Success;
+	}
+
+	KernelStackStatus KernelStack::ReleaseExecutionContextReference()
+	{
+		if (ExecutionContextReferenceCount == 0)
+			return KernelStackStatus::InvalidParameters;
+		--ExecutionContextReferenceCount;
+		return KernelStackStatus::Success;
+	}
+
+	UINT64 KernelStack::GetLowerGuardAddress() const
+	{
+		return VirtualRange.GetReservedBaseAddress();
+	}
+
+	UINT64 KernelStack::GetUsableBaseAddress() const
+	{
+		return VirtualRange.GetUsableBaseAddress();
+	}
+
+	UINT64 KernelStack::GetTopAddress() const
+	{
+		return VirtualRange.IsValid()
+			? VirtualRange.GetUsableBaseAddress() + static_cast<UINT64>(VirtualRange.GetUsablePageCount()) *
+				VirtualMemoryPageSize
+			: 0;
+	}
+
+	UINT64 KernelStack::GetUpperGuardAddress() const
+	{
+		return VirtualRange.GetUpperGuardAddress();
+	}
+
+	UINTN KernelStack::GetRequestedSize() const
+	{
+		return RequestedSize;
+	}
+
+	UINTN KernelStack::GetMappedSize() const
+	{
+		return PageCount * VirtualMemoryPageSize;
+	}
+
+	UINTN KernelStack::GetAlignment() const
+	{
+		return Alignment;
+	}
+
+	UINTN KernelStack::GetExecutionContextReferenceCount() const
+	{
+		return ExecutionContextReferenceCount;
+	}
+
+	BOOLEAN KernelStack::IsAllocated() const
+	{
+		return VirtualRange.IsValid() && PhysicalPages != nullptr && PageCount != 0 &&
+			MappedPageCount == PageCount;
+	}
+
+	BOOLEAN KernelStack::HasResources() const
+	{
+		return VirtualRange.IsValid() || PhysicalPages != nullptr || PageCount != 0 || MappedPageCount != 0;
+	}
+
+	BOOLEAN VirtualMemoryManager::IsValidKernelVirtualRange(const KernelVirtualRange& range)
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (!range.Valid || range.SlotIndex >= KernelRangeSlotCount)
+			return FALSE;
+		const KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
+		const UINT64 expectedBase = KernelRangeArenaBase +
+			static_cast<UINT64>(range.SlotIndex) * KernelRangeSlotPageCount * PageSize;
+		return slot.InUse && slot.Generation == range.Generation &&
+			slot.UsablePageCount == range.UsablePageCount && range.ReservedBaseAddress == expectedBase;
+#else
+		(void)range;
+		return FALSE;
+#endif
 	}
 
 	UINT64* VirtualMemoryManager::GetUserPageTable(const AddressSpace& addressSpace, UINT64 virtualAddress,
@@ -362,6 +750,44 @@ namespace Kernel::Memory
 		if (cloneStatus != VirtualMemoryStatus::Success)
 			return cloneStatus;
 		auto* kernelRoot = GetPageTable(clonedKernelRootAddress);
+		if ((kernelRoot[0] & (PageTablePresent | PageTableUser | PageTableLarge)) != PageTablePresent)
+		{
+			const VirtualMemoryStatus releaseStatus = ReleaseClonedPageTableTree(
+				clonedKernelRootAddress, 4, clonedKernelRootAddress);
+			return releaseStatus == VirtualMemoryStatus::Success
+				? VirtualMemoryStatus::InvalidBootInformation
+				: releaseStatus;
+		}
+		kernelRoot[0] |= PageTableWritable;
+
+		UINTN kernelRangePml4Index = Pml4IndexCount;
+		for (UINTN index = KernelPml4IndexStart; index < Pml4IndexCount; ++index)
+		{
+			if ((kernelRoot[index] & PageTablePresent) != 0)
+				continue;
+
+			auto* rangePdpt = AllocatePageTable();
+			if (rangePdpt == nullptr)
+			{
+				const VirtualMemoryStatus releaseStatus = ReleaseClonedPageTableTree(
+					clonedKernelRootAddress, 4, clonedKernelRootAddress);
+				return releaseStatus == VirtualMemoryStatus::Success
+					? VirtualMemoryStatus::OutOfMemory
+					: releaseStatus;
+			}
+			kernelRoot[index] = static_cast<UINT64>(reinterpret_cast<UINTN>(rangePdpt)) |
+				PageTablePresent | PageTableWritable;
+			kernelRangePml4Index = index;
+			break;
+		}
+		if (kernelRangePml4Index == Pml4IndexCount)
+		{
+			const VirtualMemoryStatus releaseStatus = ReleaseClonedPageTableTree(
+				clonedKernelRootAddress, 4, clonedKernelRootAddress);
+			return releaseStatus == VirtualMemoryStatus::Success
+				? VirtualMemoryStatus::KernelRangeUnavailable
+				: releaseStatus;
+		}
 
 		BOOLEAN foundUserRange = FALSE;
 		for (INTN index = 255; index > 0; --index)
@@ -382,6 +808,9 @@ namespace Kernel::Memory
 				: releaseStatus;
 		}
 
+		KernelRangePml4Index = kernelRangePml4Index;
+		KernelRangeArenaBase = KernelHighHalfBase +
+			static_cast<UINT64>(kernelRangePml4Index - KernelPml4IndexStart) * Pml4EntrySpan;
 		KernelRootPhysicalAddress = clonedKernelRootAddress;
 		FlushGlobalTranslationsAndSwitch(KernelRootPhysicalAddress);
 		IsInitialized = TRUE;
@@ -680,6 +1109,188 @@ namespace Kernel::Memory
 		return VirtualMemoryStatus::Success;
 #else
 		(void)virtualAddress;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::ReserveKernelVirtualRange(UINTN usablePageCount,
+		KernelVirtualRange& range)
+	{
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if (range.Valid || usablePageCount == 0 || usablePageCount > KernelRangeMaximumPageCount)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		for (UINTN slotIndex = 0; slotIndex < KernelRangeSlotCount; ++slotIndex)
+		{
+			KernelRangeSlot& slot = KernelRangeSlots[slotIndex];
+			if (slot.InUse)
+				continue;
+
+			const UINT64 reservedBase = KernelRangeArenaBase +
+				static_cast<UINT64>(slotIndex) * KernelRangeSlotPageCount * PageSize;
+			const UINTN reservedPageCount = usablePageCount + 2;
+			BOOLEAN available = TRUE;
+			for (UINTN pageIndex = 0; pageIndex < reservedPageCount; ++pageIndex)
+			{
+				if (IsKernelAddressMapped(reservedBase + static_cast<UINT64>(pageIndex) * PageSize))
+				{
+					available = FALSE;
+					break;
+				}
+			}
+			if (!available)
+				continue;
+
+			for (UINTN word = 0; word < KernelRangeMappedBitmapWordCount; ++word)
+				slot.MappedPages[word] = 0;
+			if (++slot.Generation == 0)
+				++slot.Generation;
+			slot.UsablePageCount = usablePageCount;
+			slot.InUse = TRUE;
+			range.ReservedBaseAddress = reservedBase;
+			range.UsablePageCount = usablePageCount;
+			range.SlotIndex = static_cast<UINT32>(slotIndex);
+			range.Generation = slot.Generation;
+			range.Valid = TRUE;
+			return VirtualMemoryStatus::Success;
+		}
+		return VirtualMemoryStatus::KernelRangeUnavailable;
+#else
+		(void)usablePageCount;
+		(void)range;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::MapKernelPage(KernelVirtualRange& range, UINTN pageIndex,
+		UINT64 physicalAddress, PagePermissions permissions)
+	{
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if (!IsValidKernelVirtualRange(range) || pageIndex >= range.UsablePageCount ||
+			(physicalAddress & PageOffsetMask) != 0 || physicalAddress == 0 ||
+			(physicalAddress & ~PhysicalAddressMask) != 0)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		const UINT8 permissionBits = static_cast<UINT8>(permissions);
+		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable);
+		if ((permissionBits & ~SupportedPermissionBits) != 0)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
+		const UINT64 bitmapMask = 1ull << (pageIndex % 64);
+		UINT64& bitmapWord = slot.MappedPages[pageIndex / 64];
+		if ((bitmapWord & bitmapMask) != 0)
+			return VirtualMemoryStatus::AddressAlreadyMapped;
+
+		const UINT64 virtualAddress = range.ReservedBaseAddress +
+			(pageIndex + 1) * PageSize;
+		VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+		UINT64* pageEntry = GetKernelPageTableEntry(virtualAddress, TRUE, &tableStatus);
+		if (pageEntry == nullptr)
+			return tableStatus;
+		if ((*pageEntry & PageTablePresent) != 0)
+			return VirtualMemoryStatus::AddressAlreadyMapped;
+
+		UINT64 entry = physicalAddress | PageTablePresent | PageTableNoExecute;
+		if ((permissionBits & static_cast<UINT8>(PagePermissions::Writable)) != 0)
+			entry |= PageTableWritable;
+		*pageEntry = entry;
+		bitmapWord |= bitmapMask;
+		__invlpg(reinterpret_cast<VOID_PTR>(static_cast<UINTN>(virtualAddress)));
+		return VirtualMemoryStatus::Success;
+#else
+		(void)range;
+		(void)pageIndex;
+		(void)physicalAddress;
+		(void)permissions;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::UnmapKernelPage(KernelVirtualRange& range, UINTN pageIndex)
+	{
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if (!IsValidKernelVirtualRange(range) || pageIndex >= range.UsablePageCount)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
+		const UINT64 bitmapMask = 1ull << (pageIndex % 64);
+		UINT64& bitmapWord = slot.MappedPages[pageIndex / 64];
+		if ((bitmapWord & bitmapMask) == 0)
+			return VirtualMemoryStatus::AddressNotMapped;
+
+		const UINT64 virtualAddress = range.ReservedBaseAddress +
+			(pageIndex + 1) * PageSize;
+		VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+		UINT64* pageEntry = GetKernelPageTableEntry(virtualAddress, FALSE, &tableStatus);
+		if (pageEntry == nullptr)
+			return tableStatus;
+		if ((*pageEntry & PageTablePresent) == 0 || (*pageEntry & PageTableUser) != 0 ||
+			(*pageEntry & PageTableOwnedUserPage) != 0)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		*pageEntry = 0;
+		bitmapWord &= ~bitmapMask;
+		__invlpg(reinterpret_cast<VOID_PTR>(static_cast<UINTN>(virtualAddress)));
+
+		auto* pml4 = GetPageTable(KernelRootPhysicalAddress);
+		const UINTN pml4Index = static_cast<UINTN>((virtualAddress >> 39) & Pml4IndexMask);
+		const UINTN pdptIndex = static_cast<UINTN>((virtualAddress >> 30) & Pml4IndexMask);
+		const UINTN pdIndex = static_cast<UINTN>((virtualAddress >> 21) & Pml4IndexMask);
+		auto* pdpt = GetPageTable(pml4[pml4Index]);
+		auto* pd = GetPageTable(pdpt[pdptIndex]);
+		VirtualMemoryStatus cleanupStatus = ReleaseEmptyChildTable(pd[pdIndex], virtualAddress, TRUE);
+		if (cleanupStatus == VirtualMemoryStatus::Success)
+			cleanupStatus = ReleaseEmptyChildTable(pdpt[pdptIndex], virtualAddress, TRUE);
+		return cleanupStatus;
+#else
+		(void)range;
+		(void)pageIndex;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::ReleaseKernelVirtualRange(KernelVirtualRange& range)
+	{
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if (!IsValidKernelVirtualRange(range))
+			return VirtualMemoryStatus::InvalidParameters;
+
+		KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
+		for (UINTN word = 0; word < KernelRangeMappedBitmapWordCount; ++word)
+		{
+			if (slot.MappedPages[word] != 0)
+				return VirtualMemoryStatus::KernelRangeStillMapped;
+		}
+		for (UINTN pageIndex = 0; pageIndex < range.UsablePageCount + 2; ++pageIndex)
+		{
+			const UINT64 virtualAddress = range.ReservedBaseAddress + pageIndex * PageSize;
+			if (IsKernelAddressMapped(virtualAddress))
+				return VirtualMemoryStatus::KernelRangeStillMapped;
+		}
+
+		slot.UsablePageCount = 0;
+		slot.InUse = FALSE;
+		range.ReservedBaseAddress = 0;
+		range.UsablePageCount = 0;
+		range.SlotIndex = 0;
+		range.Generation = 0;
+		range.Valid = FALSE;
+		return VirtualMemoryStatus::Success;
+#else
+		(void)range;
 		return VirtualMemoryStatus::UnsupportedArchitecture;
 #endif
 	}

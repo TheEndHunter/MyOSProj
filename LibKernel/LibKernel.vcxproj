@@ -161,10 +161,12 @@
     <ClInclude Include="Numerics\Math.h" />
     <ClInclude Include="Numerics\NumberBase.h" />
     <ClInclude Include="Numerics\Vectors.h" />
+    <ClInclude Include="System\Architecture\CpuManager.h" />
     <ClInclude Include="System\Array.h" />
     <ClInclude Include="System\BitMathCompat.h" />
     <ClInclude Include="System\Boot\BootInformation.h" />
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
+    <ClInclude Include="..\LibCommon\ProcessorLimits.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
     <ClInclude Include="System\Interrupts\KernelPanic.h" />
     <ClInclude Include="System\Interrupts\TrapFrameX64.h" />
@@ -249,6 +251,7 @@
     <ClCompile Include="Graphics\PixelBitMask.cpp" />
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
+    <ClCompile Include="System\Architecture\CpuManager.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
     <ClCompile Include="System\Interrupts\KernelPanic.cpp" />
     <ClCompile Include="System\IO\BlockCacheDevice.cpp" />

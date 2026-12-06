@@ -415,4 +415,21 @@ namespace Kernel::System::Interrupts
 		return 0;
 #endif
 	}
+
+	InterruptArchitectureStatus InterruptArchitecture::GetCurrentLocalApicId(UINT32* apicId)
+	{
+		if (apicId == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*apicId = 0;
+#if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+		if (!Initialized || (!X2Apic && LocalApic == nullptr))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		*apicId = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x802))
+			: ReadApicRegister(0x20) >> 24;
+		return InterruptArchitectureStatus::Success;
+#else
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
 }

@@ -102,6 +102,8 @@ namespace Kernel::System::Architecture
 	{
 	public:
 		// The caller must handle the idle-condition/interrupt-enable race before waiting.
+		static CpuArchitectureStatus InitializeBootstrapCpuLocal();
+		static CpuArchitectureStatus SetKernelCpuLocalAnchor(VOID_PTR anchor);
 		static CpuArchitectureStatus WaitForInterrupt();
 		// x86/x64 only. Check the wake condition with IRQs disabled; this returns with IRQs enabled.
 		static CpuArchitectureStatus EnableInterruptsAndWait();

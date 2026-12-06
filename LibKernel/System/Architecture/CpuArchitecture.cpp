@@ -1,4 +1,5 @@
 #include <System\Architecture\CpuArchitecture.h>
+#include <System\Synchronization\Preemption.h>
 
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 #include <intrin.h>
@@ -40,11 +41,56 @@ namespace
 #if defined(KERNEL_ARCH_X64)
 	UINT64 ValidatedTscFrequencyHz = 0;
 	BOOLEAN TscFrequencyValidationComplete = FALSE;
+	BOOLEAN BootstrapCpuLocalInitialized = FALSE;
 #endif
 }
 
 namespace Kernel::System::Architecture
 {
+	CpuArchitectureStatus CpuArchitecture::InitializeBootstrapCpuLocal()
+	{
+#if defined(KERNEL_ARCH_X64) && defined(_MSC_VER) && defined(_M_X64)
+		if (BootstrapCpuLocalInitialized)
+			return CpuArchitectureStatus::Success;
+
+		auto& anchor = Kernel::System::Synchronization::Preemption::BootstrapCpuLocalAnchor;
+		auto& source = Kernel::System::Synchronization::Preemption::BootstrapCpuState;
+		const UINTN anchorAddress = reinterpret_cast<UINTN>(&anchor);
+		anchor.Self = static_cast<UINT64>(anchorAddress);
+		anchor.State.DisableDepth = static_cast<long>(
+			Kernel::System::Synchronization::Preemption::Load(&source.DisableDepth));
+		anchor.State.InterruptNesting = static_cast<long>(
+			Kernel::System::Synchronization::Preemption::Load(&source.InterruptNesting));
+		anchor.State.ReschedulePending = static_cast<long>(
+			Kernel::System::Synchronization::Preemption::Load(&source.ReschedulePending));
+		anchor.State.AccountingValid = static_cast<long>(
+			Kernel::System::Synchronization::Preemption::Load(&source.AccountingValid));
+		const CpuArchitectureStatus status = SetKernelCpuLocalAnchor(&anchor);
+		if (status == CpuArchitectureStatus::Success)
+			BootstrapCpuLocalInitialized = TRUE;
+		return status;
+#else
+		return CpuArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	CpuArchitectureStatus CpuArchitecture::SetKernelCpuLocalAnchor(VOID_PTR anchor)
+	{
+#if defined(KERNEL_ARCH_X64) && defined(_MSC_VER) && defined(_M_X64)
+		if (anchor == nullptr || (reinterpret_cast<UINTN>(anchor) & 0x07) != 0)
+			return CpuArchitectureStatus::InvalidParameters;
+		const UINTN anchorAddress = reinterpret_cast<UINTN>(anchor);
+		if (static_cast<Kernel::System::Synchronization::Preemption::CpuLocalAnchor*>(anchor)->Self !=
+			static_cast<UINT64>(anchorAddress))
+			return CpuArchitectureStatus::InvalidParameters;
+		__writemsr(0xC0000101, static_cast<UINT64>(anchorAddress));
+		return CpuArchitectureStatus::Success;
+#else
+		(void)anchor;
+		return CpuArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
 	CpuArchitectureStatus CpuArchitecture::WaitForInterrupt()
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)

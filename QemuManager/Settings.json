@@ -103,6 +103,7 @@
             "Configuration": "debug",
             "Name": "qemu-system-x86_64",
             "Machine": "q35",
+            "Cpu": "max",
             "Accel": "Tcg",
             "Display": "Gtk",
             "Memory": "4096M",

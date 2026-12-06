@@ -1,4 +1,5 @@
 #pragma once
+#include <LibCommon/ProcessorLimits.h>
 #include <TypeDefs.h>
 #include <System/MemoryManagement/GDT/GDT.h>
 
@@ -6,11 +7,17 @@
 namespace Kernel::System::MemoryManagement::GDT::Architecture::X64
 {
 	GDTStatus Initialize();
+	GDTStatus InitializeForCpu(UINT32 cpuId);
 	GDTStatus Load();
+	GDTStatus LoadForCpu(UINT32 cpuId);
 	GDTStatus SetKernelStack(UINTN stackTop);
+	GDTStatus SetKernelStackForCpu(UINT32 cpuId, UINTN stackTop);
 	GDTStatus SetInterruptStack(UINT8 index, UINTN stackTop);
+	GDTStatus SetInterruptStackForCpu(UINT32 cpuId, UINT8 index, UINTN stackTop);
 	BOOLEAN IsInitialized();
+	BOOLEAN IsInitializedForCpu(UINT32 cpuId);
 	BOOLEAN IsLoaded();
+	BOOLEAN IsLoadedForCpu(UINT32 cpuId);
 }
 
 #pragma pack(push, 1)
@@ -45,10 +52,17 @@ static_assert(sizeof(TaskStateSegment) == 104);
 
 namespace
 {
-	alignas(16) UINT64 gdt[7]{};
-	TaskStateSegment taskState{};
-	BOOLEAN initialized = FALSE;
-	BOOLEAN loaded = FALSE;
+	constexpr UINTN MaximumCpuCount = static_cast<UINTN>(MyOS::Common::MaximumProcessorCount);
+
+	struct CpuGdtState
+	{
+		alignas(16) UINT64 Gdt[7]{};
+		TaskStateSegment TaskState{};
+		BOOLEAN Initialized = FALSE;
+		BOOLEAN Loaded = FALSE;
+	};
+
+	CpuGdtState CpuStates[MaximumCpuCount]{};
 
 	extern "C" void CDECL GDT_Load(const GdtDescriptorTablePointer* descriptor);
 
@@ -68,82 +82,100 @@ namespace Kernel::System::MemoryManagement::GDT::Architecture::X64
 {
 	GDTStatus Initialize()
 	{
-		if (initialized)
-		{
+		return InitializeForCpu(0);
+	}
+
+	GDTStatus InitializeForCpu(UINT32 cpuId)
+	{
+		if (cpuId >= MaximumCpuCount)
+			return GDTStatus::InvalidParameters;
+		CpuGdtState& cpu = CpuStates[cpuId];
+		if (cpu.Initialized)
 			return GDTStatus::AlreadyInitialized;
-		}
 
-		gdt[0] = 0;
-		gdt[1] = CreateDescriptor(0, 0xFFFFF, 0x9A, 0x0A);
-		gdt[2] = CreateDescriptor(0, 0xFFFFF, 0x92, 0x0C);
-		gdt[3] = CreateDescriptor(0, 0xFFFFF, 0xF2, 0x0C);
-		gdt[4] = CreateDescriptor(0, 0xFFFFF, 0xFA, 0x0A);
-		taskState.IoMapBase = sizeof(TaskStateSegment);
+		cpu.Gdt[0] = 0;
+		cpu.Gdt[1] = CreateDescriptor(0, 0xFFFFF, 0x9A, 0x0A);
+		cpu.Gdt[2] = CreateDescriptor(0, 0xFFFFF, 0x92, 0x0C);
+		cpu.Gdt[3] = CreateDescriptor(0, 0xFFFFF, 0xF2, 0x0C);
+		cpu.Gdt[4] = CreateDescriptor(0, 0xFFFFF, 0xFA, 0x0A);
+		cpu.TaskState.IoMapBase = sizeof(TaskStateSegment);
 
-		const UINT64 tssBase = static_cast<UINT64>(reinterpret_cast<UINTN>(&taskState));
-		gdt[5] = CreateDescriptor(tssBase, sizeof(TaskStateSegment) - 1, 0x89, 0x00);
-		gdt[6] = tssBase >> 32;
+		const UINT64 tssBase = static_cast<UINT64>(reinterpret_cast<UINTN>(&cpu.TaskState));
+		cpu.Gdt[5] = CreateDescriptor(tssBase, sizeof(TaskStateSegment) - 1, 0x89, 0x00);
+		cpu.Gdt[6] = tssBase >> 32;
 
-		initialized = TRUE;
+		cpu.Initialized = TRUE;
 		return GDTStatus::Success;
 	}
 
 	GDTStatus Load()
 	{
-		if (!initialized)
-		{
+		return LoadForCpu(0);
+	}
+
+	GDTStatus LoadForCpu(UINT32 cpuId)
+	{
+		if (cpuId >= MaximumCpuCount)
+			return GDTStatus::InvalidParameters;
+		CpuGdtState& cpu = CpuStates[cpuId];
+		if (!cpu.Initialized)
 			return GDTStatus::NotInitialized;
-		}
-		if (loaded)
-		{
+		if (cpu.Loaded)
 			return GDTStatus::AlreadyInitialized;
-		}
 
 		const GdtDescriptorTablePointer descriptor =
 		{
-			static_cast<UINT16>(sizeof(gdt) - 1),
-			static_cast<UINT64>(reinterpret_cast<UINTN>(gdt))
+			static_cast<UINT16>(sizeof(cpu.Gdt) - 1),
+			static_cast<UINT64>(reinterpret_cast<UINTN>(cpu.Gdt))
 		};
 		GDT_Load(&descriptor);
-		loaded = TRUE;
+		cpu.Loaded = TRUE;
 		return GDTStatus::Success;
 	}
 
 	GDTStatus SetKernelStack(UINTN stackTop)
 	{
-		if (!initialized)
-		{
-			return GDTStatus::NotInitialized;
-		}
-		if (stackTop == 0 || (stackTop & 0x0F) != 0)
-		{
-			return GDTStatus::InvalidParameters;
-		}
+		return SetKernelStackForCpu(0, stackTop);
+	}
 
-		taskState.Rsp0 = static_cast<UINT64>(stackTop);
+	GDTStatus SetKernelStackForCpu(UINT32 cpuId, UINTN stackTop)
+	{
+		if (cpuId >= MaximumCpuCount)
+			return GDTStatus::InvalidParameters;
+		CpuGdtState& cpu = CpuStates[cpuId];
+		if (!cpu.Initialized)
+			return GDTStatus::NotInitialized;
+		if (stackTop == 0 || (stackTop & 0x0F) != 0)
+			return GDTStatus::InvalidParameters;
+
+		cpu.TaskState.Rsp0 = static_cast<UINT64>(stackTop);
 		return GDTStatus::Success;
 	}
 
 	GDTStatus SetInterruptStack(UINT8 index, UINTN stackTop)
 	{
-		if (!initialized)
-		{
-			return GDTStatus::NotInitialized;
-		}
-		if (index < 1 || index > 7 || stackTop == 0 || (stackTop & 0x0F) != 0)
-		{
+		return SetInterruptStackForCpu(0, index, stackTop);
+	}
+
+	GDTStatus SetInterruptStackForCpu(UINT32 cpuId, UINT8 index, UINTN stackTop)
+	{
+		if (cpuId >= MaximumCpuCount)
 			return GDTStatus::InvalidParameters;
-		}
+		CpuGdtState& cpu = CpuStates[cpuId];
+		if (!cpu.Initialized)
+			return GDTStatus::NotInitialized;
+		if (index < 1 || index > 7 || stackTop == 0 || (stackTop & 0x0F) != 0)
+			return GDTStatus::InvalidParameters;
 
 		UINT64* interruptStacks[] =
 		{
-			&taskState.Ist1,
-			&taskState.Ist2,
-			&taskState.Ist3,
-			&taskState.Ist4,
-			&taskState.Ist5,
-			&taskState.Ist6,
-			&taskState.Ist7
+			&cpu.TaskState.Ist1,
+			&cpu.TaskState.Ist2,
+			&cpu.TaskState.Ist3,
+			&cpu.TaskState.Ist4,
+			&cpu.TaskState.Ist5,
+			&cpu.TaskState.Ist6,
+			&cpu.TaskState.Ist7
 		};
 		*interruptStacks[index - 1] = static_cast<UINT64>(stackTop);
 		return GDTStatus::Success;
@@ -151,12 +183,24 @@ namespace Kernel::System::MemoryManagement::GDT::Architecture::X64
 
 	BOOLEAN IsInitialized()
 	{
-		return initialized;
+		return IsInitializedForCpu(0);
+	}
+
+	BOOLEAN IsInitializedForCpu(UINT32 cpuId)
+	{
+		return cpuId < MaximumCpuCount &&
+			CpuStates[cpuId].Initialized;
 	}
 
 	BOOLEAN IsLoaded()
 	{
-		return loaded;
+		return IsLoadedForCpu(0);
+	}
+
+	BOOLEAN IsLoadedForCpu(UINT32 cpuId)
+	{
+		return cpuId < MaximumCpuCount &&
+			CpuStates[cpuId].Loaded;
 	}
 }
 #endif

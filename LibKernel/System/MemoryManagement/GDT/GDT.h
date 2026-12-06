@@ -19,11 +19,17 @@ namespace Kernel::System::MemoryManagement::GDT
 	inline constexpr UINT16 TaskStateSegmentSelector = 0x28;
 
 	GDTStatus Initialize();
+	GDTStatus InitializeForCpu(UINT32 cpuId);
 	// Replaces the active CPU GDT; call only after boot services are no longer in use.
 	GDTStatus Load();
+	GDTStatus LoadForCpu(UINT32 cpuId);
 	// Stack tops must be nonzero and appropriately aligned for the target architecture.
 	GDTStatus SetKernelStack(UINTN stackTop);
+	GDTStatus SetKernelStackForCpu(UINT32 cpuId, UINTN stackTop);
 	GDTStatus SetInterruptStack(UINT8 index, UINTN stackTop);
+	GDTStatus SetInterruptStackForCpu(UINT32 cpuId, UINT8 index, UINTN stackTop);
 	BOOLEAN IsInitialized();
+	BOOLEAN IsInitializedForCpu(UINT32 cpuId);
 	BOOLEAN IsLoaded();
+	BOOLEAN IsLoadedForCpu(UINT32 cpuId);
 }

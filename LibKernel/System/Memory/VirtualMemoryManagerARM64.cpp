@@ -294,6 +294,48 @@ namespace Kernel::Memory
 		return IsValid;
 	}
 
+	KernelVirtualRange::KernelVirtualRange(KernelVirtualRange&& other) noexcept
+		: ReservedBaseAddress(other.ReservedBaseAddress), UsablePageCount(other.UsablePageCount),
+		SlotIndex(other.SlotIndex), Generation(other.Generation), Valid(other.Valid)
+	{
+		other.ReservedBaseAddress = 0;
+		other.UsablePageCount = 0;
+		other.SlotIndex = 0;
+		other.Generation = 0;
+		other.Valid = FALSE;
+	}
+
+	UINT64 KernelVirtualRange::GetReservedBaseAddress() const
+	{
+		return Valid ? ReservedBaseAddress : 0;
+	}
+
+	UINT64 KernelVirtualRange::GetUsableBaseAddress() const
+	{
+		return Valid ? ReservedBaseAddress + VirtualMemoryPageSize : 0;
+	}
+
+	UINT64 KernelVirtualRange::GetUpperGuardAddress() const
+	{
+		return Valid ? ReservedBaseAddress + (UsablePageCount + 1) * VirtualMemoryPageSize : 0;
+	}
+
+	UINTN KernelVirtualRange::GetUsablePageCount() const
+	{
+		return Valid ? UsablePageCount : 0;
+	}
+
+	BOOLEAN KernelVirtualRange::IsValid() const
+	{
+		return Valid;
+	}
+
+	BOOLEAN VirtualMemoryManager::IsValidKernelVirtualRange(const KernelVirtualRange& range)
+	{
+		(void)range;
+		return FALSE;
+	}
+
 	UINT64* VirtualMemoryManager::GetUserPageTable(const AddressSpace& addressSpace, UINT64 virtualAddress,
 		BOOLEAN create, VirtualMemoryStatus* status)
 	{
@@ -658,6 +700,45 @@ namespace Kernel::Memory
 			return VirtualMemoryStatus::AddressNotMapped;
 		*physicalAddress = (level3Entry & PhysicalAddressMask) | (virtualAddress & PageOffsetMask);
 		return VirtualMemoryStatus::Success;
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::TranslateKernelAddress(UINT64 virtualAddress,
+		UINT64* physicalAddress)
+	{
+		(void)virtualAddress;
+		(void)physicalAddress;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::ReserveKernelVirtualRange(UINTN usablePageCount,
+		KernelVirtualRange& range)
+	{
+		(void)usablePageCount;
+		(void)range;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::MapKernelPage(KernelVirtualRange& range, UINTN pageIndex,
+		UINT64 physicalAddress, PagePermissions permissions)
+	{
+		(void)range;
+		(void)pageIndex;
+		(void)physicalAddress;
+		(void)permissions;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::UnmapKernelPage(KernelVirtualRange& range, UINTN pageIndex)
+	{
+		(void)range;
+		(void)pageIndex;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::ReleaseKernelVirtualRange(KernelVirtualRange& range)
+	{
+		(void)range;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
 	}
 
 	VirtualMemoryStatus VirtualMemoryManager::SwitchAddressSpace(const AddressSpace& addressSpace)

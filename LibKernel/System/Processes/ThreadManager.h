@@ -53,6 +53,31 @@ namespace Kernel::System::Processes
 		KernelThreadState State = KernelThreadState::Unused;
 	};
 
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+	struct KernelThreadStackBoundsForTesting
+	{
+		UINT64 StackLowerGuardAddress = 0;
+		UINT64 StackUsableBaseAddress = 0;
+		UINT64 StackTopAddress = 0;
+		UINT64 StackUpperGuardAddress = 0;
+		UINT64 ResumeStackLowerGuardAddress = 0;
+		UINT64 ResumeStackUsableBaseAddress = 0;
+		UINT64 ResumeStackTopAddress = 0;
+		UINT64 ResumeStackUpperGuardAddress = 0;
+		UINTN StackExecutionContextReferences = 0;
+		UINTN ResumeStackExecutionContextReferences = 0;
+	};
+
+	struct KernelSchedulerStackBoundsForTesting
+	{
+		UINT64 StackLowerGuardAddress = 0;
+		UINT64 StackUsableBaseAddress = 0;
+		UINT64 StackTopAddress = 0;
+		UINT64 StackUpperGuardAddress = 0;
+		UINT64 ObservedStackAddress = 0;
+	};
+#endif
+
 	class KernelEvent
 	{
 		friend class ThreadManager;
@@ -108,6 +133,12 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus FailNextContextInitializationForTesting();
 		static ThreadManagerStatus RunWithSpinLockForTesting(KernelThreadEntry callback, VOID_PTR argument);
 		static BOOLEAN VerifyPreemptionAccountingForTesting();
+#if defined(KERNEL_ARCH_X64)
+		static ThreadManagerStatus GetStackBoundsForTesting(KernelThreadId threadId,
+			KernelThreadStackBoundsForTesting* bounds);
+		static ThreadManagerStatus GetSchedulerStackBoundsForTesting(
+			KernelSchedulerStackBoundsForTesting* bounds);
+#endif
 #endif
 
 	private:

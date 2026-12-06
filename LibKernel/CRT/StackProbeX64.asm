@@ -1,4 +1,12 @@
+OPTION CASEMAP:NONE
+
 public __chkstk
+public PreemptionAtomicLoad32
+public PreemptionAtomicCompareExchange32
+public PreemptionAtomicExchange32
+public PreemptionAtomicStore32
+public PreemptionCpuRelax
+public PreemptionReadGsQwordZero
 .code
 
 __chkstk proc
@@ -22,4 +30,37 @@ probe_final:
 probe_done:
     ret
 __chkstk endp
+
+PreemptionAtomicLoad32 PROC
+    mov eax, dword ptr [rcx]
+    ret
+PreemptionAtomicLoad32 ENDP
+
+PreemptionAtomicCompareExchange32 PROC
+    mov eax, r8d
+    lock cmpxchg dword ptr [rcx], edx
+    ret
+PreemptionAtomicCompareExchange32 ENDP
+
+PreemptionAtomicExchange32 PROC
+    xchg dword ptr [rcx], edx
+    mov eax, edx
+    ret
+PreemptionAtomicExchange32 ENDP
+
+PreemptionAtomicStore32 PROC
+    xchg dword ptr [rcx], edx
+    ret
+PreemptionAtomicStore32 ENDP
+
+PreemptionCpuRelax PROC
+    pause
+    ret
+PreemptionCpuRelax ENDP
+
+PreemptionReadGsQwordZero PROC
+    mov rax, qword ptr gs:[0]
+    ret
+PreemptionReadGsQwordZero ENDP
+
 end

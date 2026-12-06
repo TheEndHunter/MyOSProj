@@ -2,8 +2,15 @@
 
 #include <TypeDefs.h>
 
-#if defined(_MSC_VER)
-#include <intrin.h>
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+extern "C" UINT32 PreemptionAtomicLoad32(const volatile long* value);
+extern "C" long PreemptionAtomicCompareExchange32(volatile long* value, long replacement, long expected);
+extern "C" long PreemptionAtomicExchange32(volatile long* value, long replacement);
+extern "C" void PreemptionAtomicStore32(volatile long* value, long replacement);
+extern "C" void PreemptionCpuRelax();
+#if defined(_M_X64)
+extern "C" UINT64 PreemptionReadGsQwordZero();
+#endif
 #endif
 
 namespace Kernel::System::Synchronization::Preemption
@@ -24,17 +31,34 @@ namespace Kernel::System::Synchronization::Preemption
 		volatile long AccountingValid = 1;
 	};
 
+	struct CpuLocalAnchor
+	{
+		UINT64 Self = 0;
+		PerCpuState State{};
+	};
+
 	inline PerCpuState BootstrapCpuState{};
+	inline CpuLocalAnchor BootstrapCpuLocalAnchor{};
+
+	inline CpuLocalAnchor* CurrentCpuLocalAnchor()
+	{
+#if defined(KERNEL_ARCH_X64) && defined(_MSC_VER) && defined(_M_X64)
+		const UINT64 anchorAddress = PreemptionReadGsQwordZero();
+		if (anchorAddress != 0)
+			return reinterpret_cast<CpuLocalAnchor*>(static_cast<UINTN>(anchorAddress));
+#endif
+		return &BootstrapCpuLocalAnchor;
+	}
 
 	inline PerCpuState& CurrentCpuState()
 	{
-		return BootstrapCpuState;
+		return CurrentCpuLocalAnchor()->State;
 	}
 
 	inline UINT32 Load(const volatile long* value)
 	{
-#if defined(_MSC_VER)
-		return static_cast<UINT32>(_InterlockedCompareExchange(const_cast<volatile long*>(value), 0, 0));
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+		return PreemptionAtomicLoad32(value);
 #else
 		return static_cast<UINT32>(__atomic_load_n(value, __ATOMIC_ACQUIRE));
 #endif
@@ -42,8 +66,8 @@ namespace Kernel::System::Synchronization::Preemption
 
 	inline long CompareExchange(volatile long* value, long replacement, long expected)
 	{
-#if defined(_MSC_VER)
-		return _InterlockedCompareExchange(value, replacement, expected);
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+		return PreemptionAtomicCompareExchange32(value, replacement, expected);
 #else
 		__atomic_compare_exchange_n(value, &expected, replacement, FALSE, __ATOMIC_ACQ_REL,
 			__ATOMIC_ACQUIRE);
@@ -53,10 +77,30 @@ namespace Kernel::System::Synchronization::Preemption
 
 	inline void Store(volatile long* value, long replacement)
 	{
-#if defined(_MSC_VER)
-		_InterlockedExchange(value, replacement);
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+		PreemptionAtomicStore32(value, replacement);
 #else
 		__atomic_store_n(value, replacement, __ATOMIC_RELEASE);
+#endif
+	}
+
+	inline long Exchange(volatile long* value, long replacement)
+	{
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+		return PreemptionAtomicExchange32(value, replacement);
+#else
+		return __atomic_exchange_n(value, replacement, __ATOMIC_ACQ_REL);
+#endif
+	}
+
+	inline void CpuRelax()
+	{
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+		PreemptionCpuRelax();
+#elif defined(__i386__) || defined(__x86_64__)
+		__builtin_ia32_pause();
+#elif defined(__aarch64__)
+		__asm__ __volatile__("yield" ::: "memory");
 #endif
 	}
 

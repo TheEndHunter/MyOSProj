@@ -37,6 +37,7 @@ namespace Kernel::System::Interrupts
 		// xAPIC MMIO and AHCI DMA currently rely on firmware-preserved identity mappings.
 		static InterruptArchitectureStatus Initialize();
 		static InterruptArchitectureStatus GetPciMsiMessage(UINT8 vector, UINT64* messageAddress, UINT32* messageData);
+		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static VOID EnableInterrupts();
 		static VOID AcknowledgeInterrupt();
 		static BOOLEAN IsInitialized();
