@@ -78,7 +78,7 @@ namespace Boot::Graphics::Font::PCSF
 		GlyphData = new UINT8[glyphBytes]();
 		if (Glyphs == nullptr || GlyphData == nullptr)
         {
-			Release();
+			ReleaseResources();
 			return;
         }
 
@@ -90,7 +90,7 @@ namespace Boot::Graphics::Font::PCSF
 		UINTN bytesRead = glyphBytes;
 		if (handle->Read(&bytesRead, GlyphData) != Efi::Status::Success || bytesRead != glyphBytes)
 		{
-			Release();
+			ReleaseResources();
 			return;
 		}
 
@@ -109,14 +109,14 @@ namespace Boot::Graphics::Font::PCSF
 			UINT64 filePosition = 0;
 			if (handle->GetPosition(&filePosition) != Efi::Status::Success || filePosition > handle->Size)
 			{
-				Release();
+				ReleaseResources();
 				return;
 			}
 
 			const UINT64 remainingBytes = handle->Size - filePosition;
 			if ((remainingBytes % sizeof(UINT16)) != 0 || remainingBytes / sizeof(UINT16) < CharCount)
 			{
-				Release();
+				ReleaseResources();
 				return;
 			}
 
@@ -125,14 +125,14 @@ namespace Boot::Graphics::Font::PCSF
 			UnicodeTable = new UnicodeSequence[CharCount]();
 			if (UnicodeData == nullptr || UnicodeTable == nullptr)
 			{
-				Release();
+				ReleaseResources();
 				return;
 			}
 
 			bytesRead = (UINTN)remainingBytes;
 			if (handle->Read(&bytesRead, UnicodeData) != Efi::Status::Success || bytesRead != remainingBytes)
 			{
-				Release();
+				ReleaseResources();
 				return;
 			}
 
@@ -147,7 +147,7 @@ namespace Boot::Graphics::Font::PCSF
 
 				if (wordIndex == unicodeWordCount || wordIndex - sequenceStart > 0xFFFF)
 				{
-					Release();
+					ReleaseResources();
 					return;
 				}
 
@@ -165,7 +165,7 @@ namespace Boot::Graphics::Font::PCSF
 		_isValid = TRUE;
 	}
 
-	void PCSF1::Release()
+	void PCSF1::ReleaseResources()
 	{
 		delete[] UnicodeTable;
 		UnicodeTable = nullptr;

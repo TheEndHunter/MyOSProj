@@ -1,0 +1,2568 @@
+{
+  "baseline": "91232f6cdc160c54bfc637d217c10fdc7fe4d409",
+  "tasks": [
+    {
+      "id": "B01",
+      "title": "Restore reproducible build matrix",
+      "file": "Tasks/B01-restore-reproducible-build-matrix.md",
+      "prerequisites": [],
+      "wave": 1,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#B01",
+        "Design Driver Interface/Tasks/T01-reproduce-build-and-test-baseline.md"
+      ]
+    },
+    {
+      "id": "B02",
+      "title": "Automate kernel regression captures",
+      "file": "Tasks/B02-automate-kernel-regression-captures.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFIED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#B02",
+        "OS Event Model Design/T00-restore-reproducible-build-and-runtime-evidence.md"
+      ]
+    },
+    {
+      "id": "B03",
+      "title": "Fix ARM64 EFI build and boot baseline",
+      "file": "Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#B03"
+      ]
+    },
+    {
+      "id": "B04",
+      "title": "Audit boot handoff and optional resources",
+      "file": "Tasks/B04-audit-boot-handoff-and-optional-resources.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#B04"
+      ]
+    },
+    {
+      "id": "B05",
+      "title": "Freestanding CRT and dependency audit",
+      "file": "Tasks/B05-freestanding-crt-and-dependency-audit.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#B05"
+      ]
+    },
+    {
+      "id": "L01",
+      "title": "Common executable image contract",
+      "file": "Tasks/L01-common-executable-image-contract.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L01"
+      ]
+    },
+    {
+      "id": "M01",
+      "title": "Virtual address range reservation",
+      "file": "Tasks/M01-virtual-address-range-reservation.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M01"
+      ]
+    },
+    {
+      "id": "O01",
+      "title": "Common kernel status and compact ABI definitions",
+      "file": "Tasks/O01-common-kernel-status-and-compact-abi-definitions.md",
+      "prerequisites": [
+        "B01"
+      ],
+      "wave": 2,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#O01"
+      ]
+    },
+    {
+      "id": "B06",
+      "title": "Abstract virtual machine runner backend",
+      "file": "Tasks/B06-abstract-virtual-machine-runner-backend.md",
+      "prerequisites": [
+        "B02"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
+      ]
+    },
+    {
+      "id": "F01",
+      "title": "Deterministic disk image and AHCI read validation",
+      "file": "Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md",
+      "prerequisites": [
+        "B02"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F01"
+      ]
+    },
+    {
+      "id": "I01",
+      "title": "Exception and interrupt source catalogue",
+      "file": "Tasks/I01-exception-and-interrupt-source-catalogue.md",
+      "prerequisites": [
+        "B02"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#I01",
+        "OS Event Model Design/T01-portable-event-identifiers-and-abi-contracts.md"
+      ]
+    },
+    {
+      "id": "L02",
+      "title": "PE32 and PE32+ image validation",
+      "file": "Tasks/L02-pe32-and-pe32-image-validation.md",
+      "prerequisites": [
+        "L01"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L02",
+        "Design Driver Interface/Tasks/T16-common-executable-image-plan-and-pe-reader.md"
+      ]
+    },
+    {
+      "id": "L03",
+      "title": "ELF32 and ELF64 image validation",
+      "file": "Tasks/L03-elf32-and-elf64-image-validation.md",
+      "prerequisites": [
+        "L01"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L03",
+        "Design Driver Interface/Tasks/T17-elf-executable-plan-and-manifest-discovery.md"
+      ]
+    },
+    {
+      "id": "L08",
+      "title": "MyOS ABI metadata and toolchain probes",
+      "file": "Tasks/L08-myos-abi-metadata-and-toolchain-probes.md",
+      "prerequisites": [
+        "L01"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L08"
+      ]
+    },
+    {
+      "id": "M02",
+      "title": "Commit, decommit and protection changes",
+      "file": "Tasks/M02-commit-decommit-and-protection-changes.md",
+      "prerequisites": [
+        "M01"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M02"
+      ]
+    },
+    {
+      "id": "M03",
+      "title": "Guarded kernel stacks",
+      "file": "Tasks/M03-guarded-kernel-stacks.md",
+      "prerequisites": [
+        "M01"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M03",
+        "OS Event Model Design/T03-guarded-kernel-stacks-and-safe-stack-ownership.md"
+      ]
+    },
+    {
+      "id": "S01",
+      "title": "Persistent kernel idle and worker execution",
+      "file": "Tasks/S01-persistent-kernel-idle-and-worker-execution.md",
+      "prerequisites": [
+        "B02"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S01"
+      ]
+    },
+    {
+      "id": "B07",
+      "title": "Add VirtualBox x64 runner backend",
+      "file": "Tasks/B07-add-virtualbox-x64-runner-backend.md",
+      "prerequisites": [
+        "B06"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
+      ]
+    },
+    {
+      "id": "B08",
+      "title": "Produce reusable deterministic VM disk images",
+      "file": "Tasks/B08-produce-reusable-deterministic-vm-disk-images.md",
+      "prerequisites": [
+        "B04",
+        "F01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "ARCHITECTURE_ROADMAP.md \u00a74\u20135, \u00a721\u201323",
+        "Project conversation: VirtualBox QEMU Support"
+      ]
+    },
+    {
+      "id": "D01",
+      "title": "Driver ABI and privilege domain specification",
+      "file": "Tasks/D01-driver-abi-and-privilege-domain-specification.md",
+      "prerequisites": [
+        "L08"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D01",
+        "Design Driver Interface/Tasks/T02-freeze-shared-driver-abi.md"
+      ]
+    },
+    {
+      "id": "F02",
+      "title": "Partition parser and block-cache adversarial tests",
+      "file": "Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md",
+      "prerequisites": [
+        "F01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F02"
+      ]
+    },
+    {
+      "id": "I03",
+      "title": "NMI and fatal exception diagnostics",
+      "file": "Tasks/I03-nmi-and-fatal-exception-diagnostics.md",
+      "prerequisites": [
+        "I01",
+        "B02"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#I03"
+      ]
+    },
+    {
+      "id": "I05",
+      "title": "ARM64 exception entry and GIC",
+      "file": "Tasks/I05-arm64-exception-entry-and-gic.md",
+      "prerequisites": [
+        "B03",
+        "I01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#I05",
+        "Design Driver Interface/Tasks/T29-arm64-build-boot-and-interrupt-backend.md",
+        "OS Event Model Design/T18-arm64-vector-entry-gic-and-timer.md"
+      ]
+    },
+    {
+      "id": "I06",
+      "title": "Execution-context tracking and dispatch rules",
+      "file": "Tasks/I06-execution-context-tracking-and-dispatch-rules.md",
+      "prerequisites": [
+        "I01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T02-execution-context-tracking-and-dispatch-rules.md"
+      ]
+    },
+    {
+      "id": "L04",
+      "title": "Common image mapper and relocations",
+      "file": "Tasks/L04-common-image-mapper-and-relocations.md",
+      "prerequisites": [
+        "L02",
+        "L03",
+        "M02"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L04"
+      ]
+    },
+    {
+      "id": "M05",
+      "title": "Refcounted physical backing for shared mappings",
+      "file": "Tasks/M05-refcounted-physical-backing-for-shared-mappings.md",
+      "prerequisites": [
+        "M02"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M05"
+      ]
+    },
+    {
+      "id": "M07",
+      "title": "Remove identity-map lifetime assumptions",
+      "file": "Tasks/M07-remove-identity-map-lifetime-assumptions.md",
+      "prerequisites": [
+        "M02"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M07"
+      ]
+    },
+    {
+      "id": "M08",
+      "title": "Migrate BSP RSP0 and IST stacks",
+      "file": "Tasks/M08-migrate-bsp-rsp0-and-ist-stacks.md",
+      "prerequisites": [
+        "M03"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
+        "KERNEL_EXECUTION_ROADMAP.md"
+      ]
+    },
+    {
+      "id": "M09",
+      "title": "Move scheduler dispatcher onto a guarded stack",
+      "file": "Tasks/M09-move-scheduler-dispatcher-onto-a-guarded-stack.md",
+      "prerequisites": [
+        "M03",
+        "S01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
+        "KERNEL_EXECUTION_ROADMAP.md"
+      ]
+    },
+    {
+      "id": "P07",
+      "title": "Legacy x86 scope and RISC-V64 bootstrap plan",
+      "file": "Tasks/P07-legacy-x86-scope-and-risc-v64-bootstrap-plan.md",
+      "prerequisites": [
+        "B01",
+        "I01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P07",
+        "Design Driver Interface/Tasks/T30-x86-and-risc-v-architecture-gaps.md"
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "Timed wait hardening and common time conversions",
+      "file": "Tasks/S02-timed-wait-hardening-and-common-time-conversions.md",
+      "prerequisites": [
+        "S01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S02"
+      ]
+    },
+    {
+      "id": "S04",
+      "title": "Kernel work queues",
+      "file": "Tasks/S04-kernel-work-queues.md",
+      "prerequisites": [
+        "S01"
+      ],
+      "wave": 4,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S04"
+      ]
+    },
+    {
+      "id": "D07",
+      "title": "Parse and validate driver manifests",
+      "file": "Tasks/D07-parse-and-validate-driver-manifests.md",
+      "prerequisites": [
+        "D01"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T03-parse-and-validate-driver-manifests.md",
+        "OS Event Model Design/T20-core-module-manifest-trust-and-registration-policy.md"
+      ]
+    },
+    {
+      "id": "D08",
+      "title": "Logical rings and principal identity",
+      "file": "Tasks/D08-logical-rings-and-principal-identity.md",
+      "prerequisites": [
+        "D01",
+        "O01"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T04-logical-rings-and-principal-identity.md"
+      ]
+    },
+    {
+      "id": "F03",
+      "title": "FAT12/16/32 read validation",
+      "file": "Tasks/F03-fat12-16-32-read-validation.md",
+      "prerequisites": [
+        "F02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F03"
+      ]
+    },
+    {
+      "id": "F04",
+      "title": "exFAT read validation and hardening",
+      "file": "Tasks/F04-exfat-read-validation-and-hardening.md",
+      "prerequisites": [
+        "F02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F04"
+      ]
+    },
+    {
+      "id": "F05",
+      "title": "Ext2 and clean Ext3 validation",
+      "file": "Tasks/F05-ext2-and-clean-ext3-validation.md",
+      "prerequisites": [
+        "F02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F05"
+      ]
+    },
+    {
+      "id": "F11",
+      "title": "DMA timeout recovery and device quiescence",
+      "file": "Tasks/F11-dma-timeout-recovery-and-device-quiescence.md",
+      "prerequisites": [
+        "F01",
+        "S04"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F11"
+      ]
+    },
+    {
+      "id": "I07",
+      "title": "Split exception dispatch from interrupt dispatch on x64",
+      "file": "Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md",
+      "prerequisites": [
+        "I01",
+        "I06"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T04-split-exception-dispatch-from-interrupt-dispatch-on-x64.md"
+      ]
+    },
+    {
+      "id": "L06",
+      "title": "PE imports/exports and ELF dynamic linking",
+      "file": "Tasks/L06-pe-imports-exports-and-elf-dynamic-linking.md",
+      "prerequisites": [
+        "L04"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L06"
+      ]
+    },
+    {
+      "id": "M06",
+      "title": "Executable publication and instruction cache sync",
+      "file": "Tasks/M06-executable-publication-and-instruction-cache-sync.md",
+      "prerequisites": [
+        "M05"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M06"
+      ]
+    },
+    {
+      "id": "S03",
+      "title": "Bounded deadline manager",
+      "file": "Tasks/S03-bounded-deadline-manager.md",
+      "prerequisites": [
+        "S02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S03"
+      ]
+    },
+    {
+      "id": "S05",
+      "title": "User thread and scheduler context model",
+      "file": "Tasks/S05-user-thread-and-scheduler-context-model.md",
+      "prerequisites": [
+        "M03",
+        "S02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S05"
+      ]
+    },
+    {
+      "id": "S07",
+      "title": "ARM64 scheduler runtime validation",
+      "file": "Tasks/S07-arm64-scheduler-runtime-validation.md",
+      "prerequisites": [
+        "S02",
+        "I05"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S07",
+        "OS Event Model Design/T17-arm64-boot-and-cooperative-runtime-validation.md"
+      ]
+    },
+    {
+      "id": "S09",
+      "title": "Independent wall clock service",
+      "file": "Tasks/S09-independent-wall-clock-service.md",
+      "prerequisites": [
+        "S02"
+      ],
+      "wave": 5,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W13"
+      ]
+    },
+    {
+      "id": "D10",
+      "title": "Reserve kernel core resources",
+      "file": "Tasks/D10-reserve-kernel-core-resources.md",
+      "prerequisites": [
+        "D08",
+        "I07"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T06-reserve-kernel-core-resources.md"
+      ]
+    },
+    {
+      "id": "F06",
+      "title": "Ext4 extent and feature coverage",
+      "file": "Tasks/F06-ext4-extent-and-feature-coverage.md",
+      "prerequisites": [
+        "F05"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F06"
+      ]
+    },
+    {
+      "id": "F09",
+      "title": "VFS mount, handle and path lifetime",
+      "file": "Tasks/F09-vfs-mount-handle-and-path-lifetime.md",
+      "prerequisites": [
+        "F03",
+        "F04",
+        "F05"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F09"
+      ]
+    },
+    {
+      "id": "I02",
+      "title": "Source-aware IRQ acknowledgment",
+      "file": "Tasks/I02-source-aware-irq-acknowledgment.md",
+      "prerequisites": [
+        "I01",
+        "I06",
+        "I07"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#I02",
+        "OS Event Model Design/T06-interrupt-controller-and-source-aware-eoi-contract.md"
+      ]
+    },
+    {
+      "id": "M04",
+      "title": "Safe user memory copy primitives",
+      "file": "Tasks/M04-safe-user-memory-copy-primitives.md",
+      "prerequisites": [
+        "M02",
+        "M03",
+        "I07"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#M04",
+        "Design Driver Interface/Tasks/T11-guarded-kernel-stacks-and-trusted-user-memory-copy.md",
+        "OS Event Model Design/T05-fault-recovery-and-user-access-copy-primitives.md"
+      ]
+    },
+    {
+      "id": "S06",
+      "title": "Process exit and fault cleanup state machine",
+      "file": "Tasks/S06-process-exit-and-fault-cleanup-state-machine.md",
+      "prerequisites": [
+        "S04",
+        "S05"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S06",
+        "OS Event Model Design/T10-runnable-process-lifecycle-and-image-binding.md"
+      ]
+    },
+    {
+      "id": "S08",
+      "title": "Scheduler scale and waitable thread joins",
+      "file": "Tasks/S08-scheduler-scale-and-waitable-thread-joins.md",
+      "prerequisites": [
+        "S05"
+      ],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#S08"
+      ]
+    },
+    {
+      "id": "F07",
+      "title": "Ext4 indexed directories and metadata checksums",
+      "file": "Tasks/F07-ext4-indexed-directories-and-metadata-checksums.md",
+      "prerequisites": [
+        "F06"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F07"
+      ]
+    },
+    {
+      "id": "F13",
+      "title": "Writable filesystem and storage policy",
+      "file": "Tasks/F13-writable-filesystem-and-storage-policy.md",
+      "prerequisites": [
+        "F09",
+        "F11"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F13"
+      ]
+    },
+    {
+      "id": "O02",
+      "title": "Kernel object and handle manager",
+      "file": "Tasks/O02-kernel-object-and-handle-manager.md",
+      "prerequisites": [
+        "O01",
+        "S06"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#O02"
+      ]
+    },
+    {
+      "id": "P01",
+      "title": "x64 CPU discovery and per-CPU state",
+      "file": "Tasks/P01-x64-cpu-discovery-and-per-cpu-state.md",
+      "prerequisites": [
+        "I02",
+        "S05"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P01"
+      ]
+    },
+    {
+      "id": "U01",
+      "title": "Prepare x64 trusted user entry frames",
+      "file": "Tasks/U01-prepare-x64-trusted-user-entry-frames.md",
+      "prerequisites": [
+        "M03",
+        "S05",
+        "M08",
+        "I07",
+        "M04"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U01",
+        "Design Driver Interface/Tasks/T12-native-user-thread-execution-x64.md",
+        "OS Event Model Design/T09-x64-user-mode-context-and-privilege-transitions.md"
+      ]
+    },
+    {
+      "id": "X07",
+      "title": "x86 legacy trap and native compatibility groundwork",
+      "file": "Tasks/X07-x86-legacy-trap-and-native-compatibility-groundwork.md",
+      "prerequisites": [
+        "I07",
+        "I02",
+        "P07"
+      ],
+      "wave": 7,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T35-x86-legacy-trap-and-native-compatibility-groundwork.md"
+      ]
+    },
+    {
+      "id": "F08",
+      "title": "Ext journal recovery design and read-only replay",
+      "file": "Tasks/F08-ext-journal-recovery-design-and-read-only-replay.md",
+      "prerequisites": [
+        "F07"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F08"
+      ]
+    },
+    {
+      "id": "F14",
+      "title": "First FAT32 write transaction and flush path",
+      "file": "Tasks/F14-first-fat32-write-transaction-and-flush-path.md",
+      "prerequisites": [
+        "F13",
+        "F03",
+        "F11"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W06",
+        "ARCHITECTURE_ROADMAP.md \u00a710"
+      ]
+    },
+    {
+      "id": "O03",
+      "title": "Wrap native threads, events and processes as typed objects",
+      "file": "Tasks/O03-wrap-native-threads-events-and-processes-as-typed-objects.md",
+      "prerequisites": [
+        "O02",
+        "S08"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#O03"
+      ]
+    },
+    {
+      "id": "O04",
+      "title": "Asynchronous operation objects and completion queues",
+      "file": "Tasks/O04-asynchronous-operation-objects-and-completion-queues.md",
+      "prerequisites": [
+        "O02",
+        "S03",
+        "S04"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#O04"
+      ]
+    },
+    {
+      "id": "O05",
+      "title": "Capability enforcement for resource objects",
+      "file": "Tasks/O05-capability-enforcement-for-resource-objects.md",
+      "prerequisites": [
+        "O02"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#O05"
+      ]
+    },
+    {
+      "id": "P02",
+      "title": "x64 AP startup and per-CPU interrupt resources",
+      "file": "Tasks/P02-x64-ap-startup-and-per-cpu-interrupt-resources.md",
+      "prerequisites": [
+        "P01",
+        "M03",
+        "M08",
+        "I06"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P02",
+        "OS Event Model Design/T13-per-cpu-state-and-application-processor-bootstrap.md"
+      ]
+    },
+    {
+      "id": "T01",
+      "title": "System type registry",
+      "file": "Tasks/T01-system-type-registry.md",
+      "prerequisites": [
+        "O01",
+        "O02"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T01"
+      ]
+    },
+    {
+      "id": "U02",
+      "title": "Recoverable user exceptions",
+      "file": "Tasks/U02-recoverable-user-exceptions.md",
+      "prerequisites": [
+        "U01",
+        "S06"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U02",
+        "OS Event Model Design/T11-recoverable-user-exceptions-and-debugger-runtime-delivery.md"
+      ]
+    },
+    {
+      "id": "C01",
+      "title": "IPC endpoint and bounded message queues",
+      "file": "Tasks/C01-ipc-endpoint-and-bounded-message-queues.md",
+      "prerequisites": [
+        "O02",
+        "O04",
+        "O05"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#C01"
+      ]
+    },
+    {
+      "id": "D09",
+      "title": "Unify capability and ring policy",
+      "file": "Tasks/D09-unify-capability-and-ring-policy.md",
+      "prerequisites": [
+        "D08",
+        "O05"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T05-unify-capability-and-ring-policy.md"
+      ]
+    },
+    {
+      "id": "H01",
+      "title": "Opaque shared memory object descriptor",
+      "file": "Tasks/H01-opaque-shared-memory-object-descriptor.md",
+      "prerequisites": [
+        "M05",
+        "O02",
+        "O05"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H01"
+      ]
+    },
+    {
+      "id": "P08",
+      "title": "IPI transport and core cross-CPU operations",
+      "file": "Tasks/P08-ipi-transport-and-core-cross-cpu-operations.md",
+      "prerequisites": [
+        "P02",
+        "I02"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T14-ipi-transport-and-core-cross-cpu-operations.md"
+      ]
+    },
+    {
+      "id": "T02",
+      "title": "Versioned typed value and interface contract",
+      "file": "Tasks/T02-versioned-typed-value-and-interface-contract.md",
+      "prerequisites": [
+        "T01"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T02"
+      ]
+    },
+    {
+      "id": "U03",
+      "title": "First isolated x64 user program",
+      "file": "Tasks/U03-first-isolated-x64-user-program.md",
+      "prerequisites": [
+        "U01",
+        "U02",
+        "M04"
+      ],
+      "wave": 9,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U03"
+      ]
+    },
+    {
+      "id": "D11",
+      "title": "Signed image trust policy",
+      "file": "Tasks/D11-signed-image-trust-policy.md",
+      "prerequisites": [
+        "D07",
+        "D09",
+        "L02",
+        "L03"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T07-signed-image-trust-policy.md"
+      ]
+    },
+    {
+      "id": "D12",
+      "title": "Driver registry and execution references",
+      "file": "Tasks/D12-driver-registry-and-execution-references.md",
+      "prerequisites": [
+        "D07",
+        "D09",
+        "D10",
+        "O02"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T08-driver-registry-and-execution-references.md"
+      ]
+    },
+    {
+      "id": "H02",
+      "title": "Unique process participant and reverse index",
+      "file": "Tasks/H02-unique-process-participant-and-reverse-index.md",
+      "prerequisites": [
+        "H01"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H02"
+      ]
+    },
+    {
+      "id": "L05",
+      "title": "Native executable process launch",
+      "file": "Tasks/L05-native-executable-process-launch.md",
+      "prerequisites": [
+        "L04",
+        "U03",
+        "S06"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L05",
+        "Design Driver Interface/Tasks/T20-map-native-r2-executable-and-launch-host.md"
+      ]
+    },
+    {
+      "id": "O06",
+      "title": "Capability delegation and revocation audit",
+      "file": "Tasks/O06-capability-delegation-and-revocation-audit.md",
+      "prerequisites": [
+        "D09",
+        "O05"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "My OS Security Roadmap.md",
+        "prompt_04.md",
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W08"
+      ]
+    },
+    {
+      "id": "P04",
+      "title": "SMP TLB shootdown and address-space quiescence",
+      "file": "Tasks/P04-smp-tlb-shootdown-and-address-space-quiescence.md",
+      "prerequisites": [
+        "P02",
+        "M02",
+        "P08"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P04",
+        "OS Event Model Design/T15-smp-page-table-lifetime-and-tlb-shootdown.md"
+      ]
+    },
+    {
+      "id": "T03",
+      "title": "Blittability and bounded conversion plans",
+      "file": "Tasks/T03-blittability-and-bounded-conversion-plans.md",
+      "prerequisites": [
+        "T02",
+        "M04"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T03"
+      ]
+    },
+    {
+      "id": "T06",
+      "title": "Managed system object factory protocol",
+      "file": "Tasks/T06-managed-system-object-factory-protocol.md",
+      "prerequisites": [
+        "T02",
+        "O03",
+        "O04"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T06",
+        "Design Driver Interface/Tasks/T34-managed-runtime-provider-interface.md"
+      ]
+    },
+    {
+      "id": "U07",
+      "title": "ARM64 user mode and syscall entry",
+      "file": "Tasks/U07-arm64-user-mode-and-syscall-entry.md",
+      "prerequisites": [
+        "B03",
+        "I05",
+        "S07",
+        "U03",
+        "I06"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U07",
+        "Design Driver Interface/Tasks/T31-non-x64-native-syscall-and-user-entry.md",
+        "OS Event Model Design/T19-arm64-async-scheduling-and-el0-native-syscalls.md"
+      ]
+    },
+    {
+      "id": "U08",
+      "title": "Trusted syscall context and ABI decoder",
+      "file": "Tasks/U08-trusted-syscall-context-and-abi-decoder.md",
+      "prerequisites": [
+        "U03",
+        "M04",
+        "I06"
+      ],
+      "wave": 10,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T13-syscall-context-and-abi-decoder.md"
+      ]
+    },
+    {
+      "id": "D13",
+      "title": "Dependency graph and interface broker",
+      "file": "Tasks/D13-dependency-graph-and-interface-broker.md",
+      "prerequisites": [
+        "D12"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T10-dependency-graph-and-interface-broker.md"
+      ]
+    },
+    {
+      "id": "D14",
+      "title": "Device registry and resource assignment",
+      "file": "Tasks/D14-device-registry-and-resource-assignment.md",
+      "prerequisites": [
+        "D09",
+        "D12",
+        "F01"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T19-device-registry-and-resource-assignment.md"
+      ]
+    },
+    {
+      "id": "H03",
+      "title": "Map, borrow and revoke shared memory",
+      "file": "Tasks/H03-map-borrow-and-revoke-shared-memory.md",
+      "prerequisites": [
+        "H02",
+        "M05",
+        "O05"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H03"
+      ]
+    },
+    {
+      "id": "H08",
+      "title": "Conservative cross-runtime strong ownership cycle checks",
+      "file": "Tasks/H08-conservative-cross-runtime-strong-ownership-cycle-checks.md",
+      "prerequisites": [
+        "H02",
+        "O05"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H08"
+      ]
+    },
+    {
+      "id": "L07",
+      "title": "TLS, CRT and unwind contract",
+      "file": "Tasks/L07-tls-crt-and-unwind-contract.md",
+      "prerequisites": [
+        "L05",
+        "L06"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L07"
+      ]
+    },
+    {
+      "id": "P03",
+      "title": "SMP scheduler and lock audit",
+      "file": "Tasks/P03-smp-scheduler-and-lock-audit.md",
+      "prerequisites": [
+        "P02",
+        "S08",
+        "P04",
+        "P08",
+        "M09"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P03",
+        "OS Event Model Design/T16-smp-scheduler-and-per-cpu-timers.md"
+      ]
+    },
+    {
+      "id": "T05",
+      "title": "Reusable transition stub generation and cache",
+      "file": "Tasks/T05-reusable-transition-stub-generation-and-cache.md",
+      "prerequisites": [
+        "T03",
+        "M06"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T05"
+      ]
+    },
+    {
+      "id": "U04",
+      "title": "Secure native x64 syscall entry",
+      "file": "Tasks/U04-secure-native-x64-syscall-entry.md",
+      "prerequisites": [
+        "U03",
+        "M04",
+        "U08"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U04",
+        "Design Driver Interface/Tasks/T14-trusted-x64-syscall-entry-and-return.md",
+        "OS Event Model Design/T12-native-x64-syscall-entry-and-trusted-abi-dispatch.md"
+      ]
+    },
+    {
+      "id": "C03",
+      "title": "Transition provenance and callback/deadlock control",
+      "file": "Tasks/C03-transition-provenance-and-callback-deadlock-control.md",
+      "prerequisites": [
+        "C01",
+        "H08"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#C03"
+      ]
+    },
+    {
+      "id": "D02",
+      "title": "Static module registry and service table",
+      "file": "Tasks/D02-static-module-registry-and-service-table.md",
+      "prerequisites": [
+        "D01",
+        "O02",
+        "D12",
+        "D13"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D02",
+        "Design Driver Interface/Tasks/T09-static-driver-lifecycle-manager.md"
+      ]
+    },
+    {
+      "id": "H04",
+      "title": "Owner exit and explicit release recovery",
+      "file": "Tasks/H04-owner-exit-and-explicit-release-recovery.md",
+      "prerequisites": [
+        "H03",
+        "S06"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H04"
+      ]
+    },
+    {
+      "id": "H07",
+      "title": "Exclusive buffer ownership transfer",
+      "file": "Tasks/H07-exclusive-buffer-ownership-transfer.md",
+      "prerequisites": [
+        "H03",
+        "O04"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H07"
+      ]
+    },
+    {
+      "id": "I08",
+      "title": "Resource-owned IRQ registration and PCI routing",
+      "file": "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md",
+      "prerequisites": [
+        "I02",
+        "D10",
+        "D14"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T07-resource-owned-irq-registration-and-pci-routing.md"
+      ]
+    },
+    {
+      "id": "P05",
+      "title": "SMP time and preemption validation",
+      "file": "Tasks/P05-smp-time-and-preemption-validation.md",
+      "prerequisites": [
+        "P03",
+        "P04"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P05",
+        "Design Driver Interface/Tasks/T32-multiprocessor-foundation-and-scheduler-safety.md"
+      ]
+    },
+    {
+      "id": "P06",
+      "title": "ARM64 SMP and TLB backend",
+      "file": "Tasks/P06-arm64-smp-and-tlb-backend.md",
+      "prerequisites": [
+        "B03",
+        "I05",
+        "S07",
+        "P03",
+        "P04"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P06"
+      ]
+    },
+    {
+      "id": "U05",
+      "title": "Kernel syscall service registration and ABI table",
+      "file": "Tasks/U05-kernel-syscall-service-registration-and-abi-table.md",
+      "prerequisites": [
+        "U04",
+        "D10"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U05",
+        "Design Driver Interface/Tasks/T15-syscall-service-registry-and-safe-dispatch.md"
+      ]
+    },
+    {
+      "id": "Z05",
+      "title": "Full native x86 execution",
+      "file": "Tasks/Z05-full-native-x86-execution.md",
+      "prerequisites": [
+        "X07",
+        "U04",
+        "L05"
+      ],
+      "wave": 12,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F05.md"
+      ]
+    },
+    {
+      "id": "C02",
+      "title": "IPC copy, borrow, share and move attachments",
+      "file": "Tasks/C02-ipc-copy-borrow-share-and-move-attachments.md",
+      "prerequisites": [
+        "C01",
+        "H07"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#C02"
+      ]
+    },
+    {
+      "id": "D03",
+      "title": "Trusted dynamic module loading",
+      "file": "Tasks/D03-trusted-dynamic-module-loading.md",
+      "prerequisites": [
+        "D02",
+        "L04",
+        "F09",
+        "D11",
+        "D13"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D03",
+        "Design Driver Interface/Tasks/T18-verified-image-mapping-and-native-module-loader.md",
+        "OS Event Model Design/T24-validated-executable-module-loading-and-signatures.md"
+      ]
+    },
+    {
+      "id": "D16",
+      "title": "Migrate built-in storage and device drivers",
+      "file": "Tasks/D16-migrate-built-in-storage-and-device-drivers.md",
+      "prerequisites": [
+        "D02",
+        "D14",
+        "F09"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T24-migrate-built-in-storage-and-device-drivers.md"
+      ]
+    },
+    {
+      "id": "F10",
+      "title": "Capability-gated VFS syscalls",
+      "file": "Tasks/F10-capability-gated-vfs-syscalls.md",
+      "prerequisites": [
+        "F09",
+        "O02",
+        "O05",
+        "U05"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F10",
+        "OS Event Model Design/T33-filesystem-and-storage-service-adapter.md"
+      ]
+    },
+    {
+      "id": "F12",
+      "title": "DMA scatter/gather and IOMMU groundwork",
+      "file": "Tasks/F12-dma-scatter-gather-and-iommu-groundwork.md",
+      "prerequisites": [
+        "F11",
+        "P04",
+        "D14",
+        "I08"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#F12",
+        "Design Driver Interface/Tasks/T27-dma-resource-isolation-and-safe-mediation.md",
+        "OS Event Model Design/T27-device-irq-extensions-and-dma-isolation.md"
+      ]
+    },
+    {
+      "id": "H05",
+      "title": "Bounded kernel custodianship",
+      "file": "Tasks/H05-bounded-kernel-custodianship.md",
+      "prerequisites": [
+        "H04",
+        "O04",
+        "S03",
+        "S04"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H05"
+      ]
+    },
+    {
+      "id": "I04",
+      "title": "Interrupt module lifetime and deferred dispatch",
+      "file": "Tasks/I04-interrupt-module-lifetime-and-deferred-dispatch.md",
+      "prerequisites": [
+        "I01",
+        "I08",
+        "S04"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#I04",
+        "Design Driver Interface/Tasks/T26-interrupt-ownership-deferred-work-and-fault-routing.md",
+        "OS Event Model Design/T08-deferred-work-and-asynchronous-interrupt-completion.md"
+      ]
+    },
+    {
+      "id": "U06",
+      "title": "Process/thread/memory/event native syscalls",
+      "file": "Tasks/U06-process-thread-memory-event-native-syscalls.md",
+      "prerequisites": [
+        "U05",
+        "O03",
+        "O05",
+        "O06"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U06",
+        "OS Event Model Design/T28-core-native-services-system-time-process-and-thread.md"
+      ]
+    },
+    {
+      "id": "X03",
+      "title": "32-bit compatibility feasibility and gating",
+      "file": "Tasks/X03-32-bit-compatibility-feasibility-and-gating.md",
+      "prerequisites": [
+        "U05",
+        "L05",
+        "D01",
+        "U08"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X03",
+        "Design Driver Interface/Tasks/T28-compatibility-host-abi-and-32-bit-r2.md",
+        "OS Event Model Design/T34-compatibility-abi-providers-and-32-bit-r2-marshalling.md"
+      ]
+    },
+    {
+      "id": "X05",
+      "title": "RISC-V64 architecture implementation planning gate",
+      "file": "Tasks/X05-risc-v64-architecture-implementation-planning-gate.md",
+      "prerequisites": [
+        "P07",
+        "U07",
+        "P06"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X05"
+      ]
+    },
+    {
+      "id": "Z02",
+      "title": "ARM64 multicore execution",
+      "file": "Tasks/Z02-arm64-multicore-execution.md",
+      "prerequisites": [
+        "P06",
+        "U07"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F02.md"
+      ]
+    },
+    {
+      "id": "C04",
+      "title": "Runtime notification and subscription delivery",
+      "file": "Tasks/C04-runtime-notification-and-subscription-delivery.md",
+      "prerequisites": [
+        "C01",
+        "O04",
+        "I04"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#C04",
+        "Design Driver Interface/Tasks/T23-kernel-event-registry-and-deferred-delivery.md",
+        "OS Event Model Design/T23-kernel-lifecycle-notifications-and-subscriptions.md"
+      ]
+    },
+    {
+      "id": "D04",
+      "title": "Driver lifecycle quiescence and update",
+      "file": "Tasks/D04-driver-lifecycle-quiescence-and-update.md",
+      "prerequisites": [
+        "D02",
+        "S04",
+        "D03"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D04",
+        "Design Driver Interface/Tasks/T25-suspend-configure-update-and-recovery.md",
+        "OS Event Model Design/T25-module-lifecycle-quiescence-and-replacement.md"
+      ]
+    },
+    {
+      "id": "D06",
+      "title": "Loadable exception, interrupt and syscall policy modules",
+      "file": "Tasks/D06-loadable-exception-interrupt-and-syscall-policy-modules.md",
+      "prerequisites": [
+        "D02",
+        "I04",
+        "U05",
+        "D10",
+        "D12"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D06",
+        "OS Event Model Design/T21-module-owned-handler-and-service-registries.md"
+      ]
+    },
+    {
+      "id": "D17",
+      "title": "Driver packaging and boot module discovery",
+      "file": "Tasks/D17-driver-packaging-and-boot-module-discovery.md",
+      "prerequisites": [
+        "D03",
+        "B04"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T33-driver-packaging-and-boot-module-discovery.md"
+      ]
+    },
+    {
+      "id": "H06",
+      "title": "Secure reclamation and quarantine",
+      "file": "Tasks/H06-secure-reclamation-and-quarantine.md",
+      "prerequisites": [
+        "H05",
+        "F11"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#H06"
+      ]
+    },
+    {
+      "id": "O09",
+      "title": "Threat model and gate stronger privileged-driver isolation",
+      "file": "Tasks/O09-threat-model-and-gate-stronger-privileged-driver-isolation.md",
+      "prerequisites": [
+        "D10",
+        "F12",
+        "D16"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W12",
+        "prompt_00.md",
+        "My OS Security Roadmap.md"
+      ]
+    },
+    {
+      "id": "T04",
+      "title": "Typed IPC and native typed service calls",
+      "file": "Tasks/T04-typed-ipc-and-native-typed-service-calls.md",
+      "prerequisites": [
+        "T03",
+        "C02",
+        "C03",
+        "U06"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T04",
+        "OS Event Model Design/T31-typed-memory-backed-objects-and-managed-runtime-bridge.md"
+      ]
+    },
+    {
+      "id": "U09",
+      "title": "Native memory, handles and shared-memory services",
+      "file": "Tasks/U09-native-memory-handles-and-shared-memory-services.md",
+      "prerequisites": [
+        "U05",
+        "O05",
+        "H03",
+        "U06"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T29-native-memory-handles-and-shared-memory-services.md"
+      ]
+    },
+    {
+      "id": "X08",
+      "title": "RISC-V64 architecture enablement plan and first backend",
+      "file": "Tasks/X08-risc-v64-architecture-enablement-plan-and-first-backend.md",
+      "prerequisites": [
+        "X05",
+        "I02"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T36-risc-v64-architecture-enablement-plan-and-first-backend.md"
+      ]
+    },
+    {
+      "id": "Z01",
+      "title": "Demand paging and copy-on-write",
+      "file": "Tasks/Z01-demand-paging-and-copy-on-write.md",
+      "prerequisites": [
+        "M04",
+        "L05",
+        "U02",
+        "P04",
+        "F10"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F01.md"
+      ]
+    },
+    {
+      "id": "Z04",
+      "title": "Architecture controller variants and CPU hotplug",
+      "file": "Tasks/Z04-architecture-controller-variants-and-cpu-hotplug.md",
+      "prerequisites": [
+        "P05",
+        "I05",
+        "F12"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F04.md"
+      ]
+    },
+    {
+      "id": "D05",
+      "title": "R2 isolated driver and subsystem hosting",
+      "file": "Tasks/D05-r2-isolated-driver-and-subsystem-hosting.md",
+      "prerequisites": [
+        "D03",
+        "D04",
+        "U06",
+        "C02",
+        "L05",
+        "D13"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#D05",
+        "Design Driver Interface/Tasks/T21-r2-authenticated-ipc-and-lifecycle-proxy.md",
+        "OS Event Model Design/T22-r2-ipc-and-mediated-event-delivery.md"
+      ]
+    },
+    {
+      "id": "D15",
+      "title": "Authorised syscall filters and redirection",
+      "file": "Tasks/D15-authorised-syscall-filters-and-redirection.md",
+      "prerequisites": [
+        "U05",
+        "D09",
+        "D06",
+        "C03"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Design Driver Interface/Tasks/T22-authorised-syscall-filters-and-redirection.md"
+      ]
+    },
+    {
+      "id": "D18",
+      "title": "On-demand service activation",
+      "file": "Tasks/D18-on-demand-service-activation.md",
+      "prerequisites": [
+        "D03",
+        "D04",
+        "D06",
+        "U05"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T26-on-demand-service-activation.md"
+      ]
+    },
+    {
+      "id": "R01",
+      "title": "Runtime registry and trusted process attributes",
+      "file": "Tasks/R01-runtime-registry-and-trusted-process-attributes.md",
+      "prerequisites": [
+        "O05",
+        "C04",
+        "T01"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R01"
+      ]
+    },
+    {
+      "id": "T07",
+      "title": "Opaque exported object proxies",
+      "file": "Tasks/T07-opaque-exported-object-proxies.md",
+      "prerequisites": [
+        "T04",
+        "H08"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T07"
+      ]
+    },
+    {
+      "id": "T08",
+      "title": "Binding/IDL generator",
+      "file": "Tasks/T08-binding-idl-generator.md",
+      "prerequisites": [
+        "T02",
+        "T04"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#T08"
+      ]
+    },
+    {
+      "id": "U10",
+      "title": "Synchronization, timers and IPC syscall services",
+      "file": "Tasks/U10-synchronization-timers-and-ipc-syscall-services.md",
+      "prerequisites": [
+        "U05",
+        "C02",
+        "U09",
+        "O04"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T30-synchronization-timers-and-ipc-syscall-services.md"
+      ]
+    },
+    {
+      "id": "U11",
+      "title": "Native security, device and module administration services",
+      "file": "Tasks/U11-native-security-device-and-module-administration-services.md",
+      "prerequisites": [
+        "U05",
+        "D09",
+        "D04",
+        "D14",
+        "O05"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T32-native-security-device-and-module-administration-services.md"
+      ]
+    },
+    {
+      "id": "X01",
+      "title": "Windows compatibility subsystem groundwork",
+      "file": "Tasks/X01-windows-compatibility-subsystem-groundwork.md",
+      "prerequisites": [
+        "U05",
+        "L05",
+        "T04"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X01"
+      ]
+    },
+    {
+      "id": "X02",
+      "title": "Linux compatibility subsystem groundwork",
+      "file": "Tasks/X02-linux-compatibility-subsystem-groundwork.md",
+      "prerequisites": [
+        "U05",
+        "L05",
+        "T04"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X02"
+      ]
+    },
+    {
+      "id": "Z06",
+      "title": "RISC-V64 execution and SMP",
+      "file": "Tasks/Z06-risc-v64-execution-and-smp.md",
+      "prerequisites": [
+        "X08",
+        "P05",
+        "U04"
+      ],
+      "wave": 15,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F06.md"
+      ]
+    },
+    {
+      "id": "D19",
+      "title": "Subsystem service families and provider contracts",
+      "file": "Tasks/D19-subsystem-service-families-and-provider-contracts.md",
+      "prerequisites": [
+        "D06",
+        "D05",
+        "D18",
+        "U09"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-subsystem-service-families-and-provider-contracts.md"
+      ]
+    },
+    {
+      "id": "G01",
+      "title": "Integration gates and roadmap reconciliation",
+      "file": "Tasks/G01-integration-gates-and-roadmap-reconciliation.md",
+      "prerequisites": [
+        "B02",
+        "P05",
+        "U06",
+        "U07",
+        "U09",
+        "U10",
+        "U11",
+        "F10",
+        "D16",
+        "D17",
+        "D18",
+        "D15",
+        "O06",
+        "M09",
+        "B08"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T38-integration-gates-and-roadmap-reconciliation.md",
+        "Design Driver Interface/Tasks/T35-integration-security-and-lifecycle-test-gate.md"
+      ]
+    },
+    {
+      "id": "O07",
+      "title": "Trusted permission broker request protocol",
+      "file": "Tasks/O07-trusted-permission-broker-request-protocol.md",
+      "prerequisites": [
+        "O06",
+        "D05"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "My OS Security Roadmap.md",
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W09",
+        "prompt_08.md"
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "Managed heap region registry",
+      "file": "Tasks/R02-managed-heap-region-registry.md",
+      "prerequisites": [
+        "R01",
+        "M02"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R02"
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "Managed shared-memory lifecycle adapter contract",
+      "file": "Tasks/R05-managed-shared-memory-lifecycle-adapter-contract.md",
+      "prerequisites": [
+        "R01",
+        "H02",
+        "H05",
+        "C04"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R05"
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "Minimal .NET port feasibility and native host",
+      "file": "Tasks/R09-minimal-net-port-feasibility-and-native-host.md",
+      "prerequisites": [
+        "R01",
+        "T06",
+        "T08",
+        "U06",
+        "C04",
+        "M06",
+        "L07",
+        "F10"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R09"
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "Minimal JVM port feasibility and native host",
+      "file": "Tasks/R11-minimal-jvm-port-feasibility-and-native-host.md",
+      "prerequisites": [
+        "R01",
+        "T06",
+        "T08",
+        "U06",
+        "C04",
+        "M06",
+        "L07",
+        "F10"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R11"
+      ]
+    },
+    {
+      "id": "X04",
+      "title": "Future WebAssembly adapter feasibility",
+      "file": "Tasks/X04-future-webassembly-adapter-feasibility.md",
+      "prerequisites": [
+        "T04",
+        "R01",
+        "M06"
+      ],
+      "wave": 16,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X04"
+      ]
+    },
+    {
+      "id": "O08",
+      "title": "Persistent permission policy storage",
+      "file": "Tasks/O08-persistent-permission-policy-storage.md",
+      "prerequisites": [
+        "O07",
+        "F13"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "My OS Security Roadmap.md",
+        "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W09"
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "Heap telemetry and memory budgets",
+      "file": "Tasks/R03-heap-telemetry-and-memory-budgets.md",
+      "prerequisites": [
+        "R02",
+        "C04"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R03"
+      ]
+    },
+    {
+      "id": "R10",
+      "title": ".NET runtime integration and managed API bindings",
+      "file": "Tasks/R10-net-runtime-integration-and-managed-api-bindings.md",
+      "prerequisites": [
+        "R09",
+        "R02",
+        "R05"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R10"
+      ]
+    },
+    {
+      "id": "R12",
+      "title": "JVM runtime integration and managed API bindings",
+      "file": "Tasks/R12-jvm-runtime-integration-and-managed-api-bindings.md",
+      "prerequisites": [
+        "R11",
+        "R02",
+        "R05"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R12"
+      ]
+    },
+    {
+      "id": "VAUD",
+      "title": "Audio provider contract and first test provider",
+      "file": "Tasks/VAUD-audio-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-AUD.md"
+      ]
+    },
+    {
+      "id": "VCFG",
+      "title": "Configuration provider contract and first test provider",
+      "file": "Tasks/VCFG-configuration-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-CFG.md"
+      ]
+    },
+    {
+      "id": "VCRYPTO",
+      "title": "Cryptography provider contract and first test provider",
+      "file": "Tasks/VCRYPTO-cryptography-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-CRYPTO.md"
+      ]
+    },
+    {
+      "id": "VDBG",
+      "title": "Debug and diagnostics provider contract and first test provider",
+      "file": "Tasks/VDBG-debug-and-diagnostics-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-DBG.md"
+      ]
+    },
+    {
+      "id": "VGFX",
+      "title": "Graphics and display provider contract and first test provider",
+      "file": "Tasks/VGFX-graphics-and-display-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-GFX.md"
+      ]
+    },
+    {
+      "id": "VINP",
+      "title": "Input provider contract and first test provider",
+      "file": "Tasks/VINP-input-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-INP.md"
+      ]
+    },
+    {
+      "id": "VNET",
+      "title": "Networking provider contract and first test provider",
+      "file": "Tasks/VNET-networking-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-NET.md"
+      ]
+    },
+    {
+      "id": "VPWR",
+      "title": "Power and firmware provider contract and first test provider",
+      "file": "Tasks/VPWR-power-and-firmware-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-PWR.md"
+      ]
+    },
+    {
+      "id": "VRES",
+      "title": "Resource management provider contract and first test provider",
+      "file": "Tasks/VRES-resource-management-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-RES.md"
+      ]
+    },
+    {
+      "id": "VVM",
+      "title": "Virtualization provider contract and first test provider",
+      "file": "Tasks/VVM-virtualization-provider-contract-and-first-test-provider.md",
+      "prerequisites": [
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "OS Event Model Design/T37-VM.md"
+      ]
+    },
+    {
+      "id": "Z03",
+      "title": "Advanced native service completion",
+      "file": "Tasks/Z03-advanced-native-service-completion.md",
+      "prerequisites": [
+        "U06",
+        "U09",
+        "U10",
+        "U11",
+        "D19"
+      ],
+      "wave": 17,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F03.md"
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "Memory pressure protocol",
+      "file": "Tasks/R04-memory-pressure-protocol.md",
+      "prerequisites": [
+        "R03",
+        "S04",
+        "C04"
+      ],
+      "wave": 18,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R04"
+      ]
+    },
+    {
+      "id": "R13",
+      "title": "Cross-runtime interoperability end-to-end",
+      "file": "Tasks/R13-cross-runtime-interoperability-end-to-end.md",
+      "prerequisites": [
+        "R10",
+        "R12",
+        "T07",
+        "T05",
+        "H06"
+      ],
+      "wave": 18,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R13"
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "System GC coordinator worker",
+      "file": "Tasks/R06-system-gc-coordinator-worker.md",
+      "prerequisites": [
+        "R04",
+        "S03",
+        "S04"
+      ],
+      "wave": 19,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R06"
+      ]
+    },
+    {
+      "id": "R14",
+      "title": "Managed R2 driver pilot",
+      "file": "Tasks/R14-managed-r2-driver-pilot.md",
+      "prerequisites": [
+        "D05",
+        "R13"
+      ],
+      "wave": 19,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R14"
+      ]
+    },
+    {
+      "id": "X06",
+      "title": "Optional restricted managed privileged runtime research",
+      "file": "Tasks/X06-optional-restricted-managed-privileged-runtime-research.md",
+      "prerequisites": [
+        "R13",
+        "D05"
+      ],
+      "wave": 19,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#X06"
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "GC-aware scheduler service classes",
+      "file": "Tasks/R07-gc-aware-scheduler-service-classes.md",
+      "prerequisites": [
+        "R06",
+        "P05"
+      ],
+      "wave": 20,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R07"
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "Adaptive collection policy and benchmarks",
+      "file": "Tasks/R08-adaptive-collection-policy-and-benchmarks.md",
+      "prerequisites": [
+        "R06",
+        "R07"
+      ],
+      "wave": 21,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#R08"
+      ]
+    }
+  ]
+}

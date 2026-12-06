@@ -31,8 +31,11 @@ namespace QemuRunner
 
             // VGA / display
             "cirrus",
-            "std",
             "qxl",
+            "ramfb",
+            "virtio-gpu-pci",
+            "virtio-gpu-gl-pci",
+            "std",
             "vmware",
             "virtio-vga",
 

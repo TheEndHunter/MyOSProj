@@ -3,6 +3,7 @@
 #include <System\MemoryManagement\AllocatorStatus.h>
 
 #include <SystemTable.h>
+#include <Protocols/MemoryAttributeProtocol.h>
 
 
 namespace Boot::System::MemoryManagement
@@ -77,6 +78,7 @@ namespace Boot::System::MemoryManagement
 		_lastStatus = AllocatorStatus::Success;
 		return buffer;
 	}
+
 	VOID_PTR EfiAllocator::AllocateZeroed(UINTN length)
 	{
 		if (EfiAllocator::_efiSystemTable == nullptr)
@@ -162,6 +164,49 @@ namespace Boot::System::MemoryManagement
 		_lastStatus = AllocatorStatus::Success;
 		return buffer;
 	}
+
+	AllocatorStatus EfiAllocator::ProtectExecutableReadOnlyPages(VOID_PTR baseAddress, UINTN pageCount)
+	{
+		constexpr UINTN pageSize = 4096;
+		if (baseAddress == nullptr || pageCount == 0 || pageCount > static_cast<UINTN>(-1) / pageSize ||
+			(reinterpret_cast<UINTN>(baseAddress) & (pageSize - 1)) != 0)
+		{
+			return AllocatorStatus::InvalidParameters;
+		}
+		if (_efiSystemTable == nullptr || _efiSystemTable->BootServices == nullptr)
+		{
+			return AllocatorStatus::NotInitialized;
+		}
+
+		VOID_PTR protocolInterface = nullptr;
+		Efi::Status status = _efiSystemTable->BootServices->LocateProtocol(
+			&Efi::MemoryAttributeProtocolGuid, nullptr, &protocolInterface);
+		Efi::MemoryAttributeProtocol* protocol = static_cast<Efi::MemoryAttributeProtocol*>(protocolInterface);
+		if (status != Efi::Status::Success || protocol == nullptr ||
+			protocol->SetMemoryAttributes == nullptr || protocol->ClearMemoryAttributes == nullptr)
+		{
+			return status == Efi::Status::Success ? AllocatorStatus::Unknown : FromEfiStatus(status);
+		}
+
+		const UINT64 length = static_cast<UINT64>(pageCount) * pageSize;
+		const UINT64 readOnly = static_cast<UINT64>(Efi::MemoryAttributes::RO);
+		const UINT64 executeProtect = static_cast<UINT64>(Efi::MemoryAttributes::XP);
+		status = protocol->SetMemoryAttributes(protocol, baseAddress, length, readOnly);
+		if (status != Efi::Status::Success)
+		{
+			return FromEfiStatus(status);
+		}
+
+		status = protocol->ClearMemoryAttributes(protocol, baseAddress, length, executeProtect);
+		if (status != Efi::Status::Success)
+		{
+			const Efi::Status rollbackStatus = protocol->ClearMemoryAttributes(protocol, baseAddress, length, readOnly);
+			return rollbackStatus == Efi::Status::Success ? FromEfiStatus(status) : AllocatorStatus::Unknown;
+		}
+
+		return AllocatorStatus::Success;
+	}
+
 	VOID EfiAllocator::Free(VOID_PTR ptr)
 	{
 		if (EfiAllocator::_efiSystemTable == nullptr)

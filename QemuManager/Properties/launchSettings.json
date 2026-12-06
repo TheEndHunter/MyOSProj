@@ -1,16 +1,18 @@
 {
-  "profiles": {
-    "Qemu": {
-      "commandName": "Project",
-      "commandLineArgs": "$(Platform) $(Configuration) $(SolutionDir)bin\\$(Platform)\\$(Configuration)\\",
-      "workingDirectory": "$(SolutionDir)\\Tools\\$(Platform)\\QemuRunner\\",
-      "nativeDebugging": true,
-      "remoteDebugEnabled": false,
-      "remoteDebugMachine": ""
-    },
-    "WSL": {
-      "commandName": "WSL2",
-      "distributionName": ""
+    "profiles": {
+        "Qemu": {
+            "commandName": "Executable",
+            "executablePath": "$(SolutionDir)Tools\\$(HostPlatform)\\$(Configuration)\\QemuRunner\\QemuRunner.exe",
+            "commandLineArgs": "$(TargetArch) $(Configuration) $(SolutionDir)bin\\$(TargetArch)\\$(Configuration)\\",
+            "workingDirectory": "$(SolutionDir)Tools\\$(HostPlatform)\\$(Configuration)\\QemuRunner\\",
+            "nativeDebugging": true,
+            "remoteDebugEnabled": false,
+            "remoteDebugMachine": ""
+        },
+        "WSL": {
+            "commandName": "WSL2",
+            "distributionName": ""
+        }
     }
-  }
 }
+

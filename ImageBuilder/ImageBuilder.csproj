@@ -9,17 +9,33 @@
 		<Nullable>enable</Nullable>
 		<InvariantGlobalization>true</InvariantGlobalization>
 
-		<Platforms>x86;x64;ARM64</Platforms>
+		<Platforms>x64;ARM64</Platforms>
 		<Configurations>Debug;Release</Configurations>
 
-		<OutDir>$(SolutionDir)Tools\$(Platform)\ImageBuilder\</OutDir>
+		<!-- 1. Capture the target architecture selected in Visual Studio before overriding Platform -->
+		<TargetArch>$(Platform)</TargetArch>
+		<TargetArch Condition="'$(TargetArch)' == '' or '$(TargetArch)' == 'AnyCPU'">x64</TargetArch>
 
-		<DefineConstants>$(DefineConstants);$(Configuration)</DefineConstants>
-		<DefineConstants>$(DefineConstants);$(Platform)</DefineConstants>
+		<!-- 2. Detect the host machine's physical OS architecture -->
+		<HostPlatform Condition="$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) == 'X64'">x64</HostPlatform>
+		<HostPlatform Condition="$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) == 'Arm64'">ARM64</HostPlatform>
+		<HostPlatform Condition="'$(HostPlatform)' == ''">x64</HostPlatform>
+
+		<!-- 3. Force ImageBuilder to always build for the host architecture -->
+		<Platform>$(HostPlatform)</Platform>
+		<PlatformTarget>$(HostPlatform)</PlatformTarget>
+		<RuntimeIdentifier>win-$(HostPlatform.ToLowerInvariant())</RuntimeIdentifier>
+		<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+		<SelfContained>false</SelfContained>
+
+		<!-- Outputs to Tools\x64\... on an x64 host and Tools\ARM64\... on an ARM64 host -->
+		<OutDir>$(SolutionDir)Tools\$(HostPlatform)\$(Configuration)\ImageBuilder\</OutDir>
+
+		<DefineConstants>$(DefineConstants);$(Configuration);$(HostPlatform)</DefineConstants>
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <Folder Include="Properties\" />
+		<Folder Include="Properties\" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -33,8 +49,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <None Update="Settings.json">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </None>
+		<None Update="Settings.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
 	</ItemGroup>
+
 </Project>

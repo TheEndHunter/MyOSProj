@@ -3057,8 +3057,11 @@ namespace kernel
 			Kernel::Memory::VirtualMemoryManager::Initialize(bootInformation);
 		if (virtualMemoryStatus != Kernel::Memory::VirtualMemoryStatus::Success)
 		{
-			constexpr CHAR8 virtualMemoryFailure[] = u8"\r\nVirtual memory initialization failed.\r\n";
+			constexpr CHAR8 virtualMemoryFailure[] = u8"\r\nVirtual memory initialization failed (status ";
 			console.Write(virtualMemoryFailure, sizeof(virtualMemoryFailure) - 1);
+			WriteDecimal(console, static_cast<UINTN>(virtualMemoryStatus));
+			constexpr CHAR8 virtualMemoryFailureSuffix[] = u8").\r\n";
+			console.Write(virtualMemoryFailureSuffix, sizeof(virtualMemoryFailureSuffix) - 1);
 #if defined(KERNEL_ARCH_X64)
 			return;
 #else

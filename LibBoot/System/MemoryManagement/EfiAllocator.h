@@ -15,6 +15,7 @@ namespace Boot::System::MemoryManagement
 		 static VOID_PTR AllocateZeroed(UINTN length);
 		 static VOID_PTR AllocatePage(UINTN pageCount);
 		 static VOID_PTR AllocatePageZeroed(UINTN pageCount);
+		 static AllocatorStatus ProtectExecutableReadOnlyPages(VOID_PTR baseAddress, UINTN pageCount);
 		 static VOID Free(VOID_PTR ptr);
 		 static VOID FreePage(VOID_PTR ptr, UINTN pageCount);
 		 static AllocatorStatus _lastStatus;

@@ -69,11 +69,12 @@
         {
             "Architecture": "ARM64",
             "Configuration": "release",
-            "Name": "qemu-system-aarch64",
+            "Name": "qemu-system-aarch64w",
             "Machine": "virt",
             "Cpu": "cortex-a710",
             "Accel": "Tcg",
             "Display": "Gtk",
+            "Devices": ["ramfb"],
             "Memory": "4096M",
             "SerialTarget": "Stdio"
         },
@@ -129,10 +130,10 @@
             "Cpu": "cortex-a15",
             "Accel": "Tcg",
             "Display": "Gtk",
+            "Devices": [ "virtio-gpu-pci" ],
             "Memory": "4096M",
             "Gdb": "tcp::4242",
             "HaltOnStart": true,
-            "DebugConsoleFile": "ovmf-debug.log",
             "EnableLLDB": false,
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
@@ -147,15 +148,15 @@
         {
             "Architecture": "ARM64",
             "Configuration": "debug",
-            "Name": "qemu-system-aarch64",
+            "Name": "qemu-system-aarch64w",
             "Machine": "virt",
             "Cpu": "cortex-a710",
             "Accel": "Tcg",
             "Display": "Gtk",
+            "Devices": [ "ramfb" ],
             "Memory": "4096M",
             "Gdb": "tcp::4242",
             "HaltOnStart": true,
-            "DebugConsoleFile": "ovmf-debug.log",
             "EnableLLDB": false,
             "LLDBConfig": {
                 "Remote": "127.0.0.1",

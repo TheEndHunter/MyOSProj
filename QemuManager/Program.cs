@@ -59,12 +59,16 @@ namespace QemuRunner
             }
             Settings config;
             string Dir = Path.GetFullPath(Directory.GetCurrentDirectory());
-            string SettingsPath = Path.Combine(Dir, "Settings.json");
+            string SettingsPath = Path.Combine(AppContext.BaseDirectory, "Settings.json");
+            if (!File.Exists(SettingsPath))
+            {
+                SettingsPath = Path.Combine(Dir, "Settings.json");
+            }
 
             if (File.Exists(SettingsPath))
             {
                 ConfigurationBuilder builder = new();
-                builder.SetBasePath(Dir);
+                builder.SetBasePath(Path.GetDirectoryName(SettingsPath) ?? Dir);
                 builder.AddJsonFile(SettingsPath, false);
 
                 IConfigurationRoot root = builder.Build();
@@ -487,7 +491,7 @@ namespace QemuRunner
                     Thread.Yield();
                 }
             }
-            return 0;
+            return qemu.ExitCode;
         }
 
         private static bool QemuExitCalled = false;

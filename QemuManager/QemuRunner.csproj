@@ -1,71 +1,77 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-	<PreviewFeatures>enable</PreviewFeatures>
-	<LangVersion>Preview</LangVersion>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <InvariantGlobalization>true</InvariantGlobalization>
-	  
-	  <Platforms>x86;x64;ARM64</Platforms>
-	  <Configurations>Debug;Release</Configurations>
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net11.0</TargetFramework>
+		<PreviewFeatures>enable</PreviewFeatures>
+		<LangVersion>Preview</LangVersion>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<InvariantGlobalization>true</InvariantGlobalization>
 
-	  <OutDir>$(SolutionDir)Tools\$(Platform)\QemuRunner\</OutDir>
-	  
-	  <DefineConstants>$(DefineConstants);$(Configuration)</DefineConstants>
-	  <DefineConstants>$(DefineConstants);$(Platform)</DefineConstants>
-	  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-	  <QemuGdbElfPath>A:\Dev\Projects\MyOSProj\bin\x64\Debug\EFI\efi\boot\BOOTX64.efi</QemuGdbElfPath>
-	  <QemuGdbTarget>127.0.0.1:4242</QemuGdbTarget>
-	  <QemuGdbPath>gdb-multiarch</QemuGdbPath>
-	  <QemuDebugEngineMode>GDB</QemuDebugEngineMode>
-  </PropertyGroup>
+		<Platforms>x64;ARM64</Platforms>
+		<Configurations>Debug;Release</Configurations>
 
-  <ItemGroup>
-    <Compile Remove="DocImporter\**" />
-    <EmbeddedResource Remove="DocImporter\**" />
-    <None Remove="DocImporter\**" />
-  </ItemGroup>
+		<!-- 1. Capture the target architecture selected in Visual Studio before overriding Platform -->
+		<TargetArch>$(Platform)</TargetArch>
+		<TargetArch Condition="'$(TargetArch)' == '' or '$(TargetArch)' == 'AnyCPU'">x64</TargetArch>
+		<TargetEfiName Condition="'$(TargetArch)' == 'ARM64'">BOOTAA64.efi</TargetEfiName>
+		<TargetEfiName Condition="'$(TargetArch)' != 'ARM64'">BOOTX64.efi</TargetEfiName>
 
-  <ItemGroup>
-    <None Update="Settings.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="Settings.schema.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
+		<!-- 2. Detect the host machine's physical OS architecture -->
+		<HostPlatform Condition="$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) == 'X64'">x64</HostPlatform>
+		<HostPlatform Condition="$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) == 'Arm64'">ARM64</HostPlatform>
+		<HostPlatform Condition="'$(HostPlatform)' == ''">x64</HostPlatform>
 
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Ini" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.0-rc.2.26504.105" />
-    <PackageReference Include="Octokit" Version="14.0.0" />
-  </ItemGroup>
+		<!-- 3. Force QemuRunner to always build for the host architecture -->
+		<Platform>$(HostPlatform)</Platform>
+		<PlatformTarget>$(HostPlatform)</PlatformTarget>
+		<RuntimeIdentifier>win-$(HostPlatform.ToLowerInvariant())</RuntimeIdentifier>
+		<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+		<SelfContained>false</SelfContained>
 
-  <ItemGroup>
-    <Folder Include="Properties\" />
-  </ItemGroup>
+		<!-- Outputs to Tools\x64\... on an x64 host and Tools\ARM64\... on an ARM64 host -->
+		<OutDir>$(SolutionDir)Tools\$(HostPlatform)\$(Configuration)\QemuRunner\</OutDir>
 
-  <ItemGroup>
-    <AdditionalFiles Remove="C:\Users\spros\AppData\Roaming\SonarLint for Visual Studio\SolutionSettings\MyOSProj\csharp\SonarLint.xml" />
-  </ItemGroup>
+		<DefineConstants>$(DefineConstants);$(Configuration);$(HostPlatform)</DefineConstants>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<QemuGdbElfPath>$(SolutionDir)bin\$(TargetArch)\$(Configuration)\EFI\efi\boot\$(TargetEfiName)</QemuGdbElfPath>
+		<QemuGdbTarget>127.0.0.1:4242</QemuGdbTarget>
+		<QemuGdbPath>gdb-multiarch</QemuGdbPath>
+		<QemuDebugEngineMode>GDB</QemuDebugEngineMode>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <AdditionalFiles Remove="C:\Users\spros\AppData\Roaming\SonarLint for Visual Studio\SolutionSettings\MyOSProj\csharp\SonarLint.xml" />
-  </ItemGroup>
+	<ItemGroup>
+		<Compile Remove="DocImporter\**" />
+		<EmbeddedResource Remove="DocImporter\**" />
+		<None Remove="DocImporter\**" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <AdditionalFiles Remove="C:\Users\spros\AppData\Roaming\SonarLint for Visual Studio\SolutionSettings\MyOSProj\csharp\SonarLint.xml" />
-  </ItemGroup>
+	<ItemGroup>
+		<None Update="Settings.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+		<None Update="Settings.schema.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
 
-  <ItemGroup>
-    <AdditionalFiles Remove="C:\Users\spros\AppData\Roaming\SonarLint for Visual Studio\SolutionSettings\MyOSProj\csharp\SonarLint.xml" />
-  </ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.Ini" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.0-rc.2.26504.105" />
+		<PackageReference Include="Octokit" Version="14.0.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Folder Include="Properties\" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<AdditionalFiles Remove="C:\Users\spros\AppData\Roaming\SonarLint for Visual Studio\SolutionSettings\MyOSProj\csharp\SonarLint.xml" />
+	</ItemGroup>
 
 </Project>

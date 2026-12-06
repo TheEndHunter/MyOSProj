@@ -124,8 +124,10 @@ namespace
 			return Kernel::IO::BlockIoStatus::IoError;
 
 		*entryArrayByteCount = static_cast<UINT64>(header->num_partition_entries) * header->size_partition_entry;
-		*entryArraySectorCount = *entryArrayByteCount / device.BlockSize +
-			((*entryArrayByteCount % device.BlockSize) != 0 ? 1 : 0);
+		const UINT64 wholeEntryArraySectors = *entryArrayByteCount / device.BlockSize;
+		const UINT64 wholeEntryArrayBytes = wholeEntryArraySectors * device.BlockSize;
+		*entryArraySectorCount = wholeEntryArraySectors +
+			((*entryArrayByteCount != wholeEntryArrayBytes) ? 1 : 0);
 		if (*entryArraySectorCount == 0 || header->partition_entry_lba <= header->my_lba ||
 			header->partition_entry_lba >= header->first_usable_lba ||
 			*entryArraySectorCount > device.BlockCount - header->partition_entry_lba)

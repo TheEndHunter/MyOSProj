@@ -72,6 +72,7 @@ namespace Boot::System::MemoryManagement
 		VOID_PTR p = _allocFunc(length);
 		return p;
 	}
+
 	VOID_PTR Allocator::AllocateZeroed(UINTN length)
 	{
 		if (!_initialized)

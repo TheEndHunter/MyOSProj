@@ -1,8 +1,10 @@
 {
-  "profiles": {
-    "Build Image": {
-      "commandName": "Project",
-      "commandLineArgs": "x64\r\nDebug\r\n..\\..\\bin\\x64\\Debug\r\n..\\\r\nVirtualOS.vhdx"
+    "profiles": {
+        "Build Image": {
+            "commandName": "Executable",
+            "executablePath": "$(SolutionDir)Tools\\$(HostPlatform)\\$(Configuration)\\ImageBuilder\\ImageBuilder.exe",
+            "commandLineArgs": "$(TargetArch)\r\n$(Configuration)\r\n$(SolutionDir)bin\\$(TargetArch)\\$(Configuration)\r\n$(SolutionDir)\r\nVirtualOS.vhdx",
+            "workingDirectory": "$(SolutionDir)Tools\\$(HostPlatform)\\$(Configuration)\\ImageBuilder\\"
+        }
     }
-  }
 }

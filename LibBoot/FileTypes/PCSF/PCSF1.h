@@ -75,7 +75,7 @@ namespace Boot::Graphics::Font::PCSF
 		UnicodeSequence* UnicodeTable;
 		UINT16* UnicodeData;
 		BOOLEAN _isValid;
-		void Release();
+		void ReleaseResources();
 	};
 
 	const static PCSF1 Empty_PCSF1 = PCSF1();

@@ -1,5 +1,6 @@
 #include "PE32.h"
 #include <LibCommon/BinaryReader.h>
+#include <System/MemoryManagement/EfiAllocator.h>
 
 namespace Boot::FileTypes::PE
 {
@@ -127,6 +128,74 @@ namespace Boot::FileTypes::PE
 
 		return TRUE;
 	}
+
+#if defined(ARM64) || defined(_M_ARM64)
+	static BOOLEAN ProtectArm64ExecutableSections(UINT8* image, UINTN imageSize,
+		const PE32SectionHeader* sections, UINT16 sectionCount, UINTN entryPointOffset)
+	{
+		BOOLEAN entryPointIsExecutable = FALSE;
+		BOOLEAN foundExecutableSection = FALSE;
+		for (UINT16 i = 0; i < sectionCount; ++i)
+		{
+			const PE32SectionHeader& section = sections[i];
+			if ((section.Characteristics & PE32SectionFlags::MemExecute) == 0)
+			{
+				continue;
+			}
+
+			const UINTN sectionSize = section.Misc.VirtualSize > section.SizeOfRawData
+				? section.Misc.VirtualSize
+				: section.SizeOfRawData;
+			if ((section.Characteristics & PE32SectionFlags::MemWrite) != 0 ||
+				(section.VirtualAddress & (PageSize - 1)) != 0 || section.VirtualAddress > imageSize ||
+				sectionSize > imageSize - section.VirtualAddress || sectionSize > static_cast<UINTN>(-1) - (PageSize - 1))
+			{
+				return FALSE;
+			}
+
+			const UINTN protectedSize = AlignUp(sectionSize, PageSize);
+			if (protectedSize > imageSize - section.VirtualAddress)
+			{
+				return FALSE;
+			}
+
+			const UINTN sectionEnd = section.VirtualAddress + sectionSize;
+			if (entryPointOffset >= section.VirtualAddress && entryPointOffset < sectionEnd)
+			{
+				entryPointIsExecutable = TRUE;
+			}
+			foundExecutableSection = TRUE;
+		}
+
+		if (!foundExecutableSection || !entryPointIsExecutable)
+		{
+			return FALSE;
+		}
+
+		for (UINT16 i = 0; i < sectionCount; ++i)
+		{
+			const PE32SectionHeader& section = sections[i];
+			if ((section.Characteristics & PE32SectionFlags::MemExecute) == 0)
+			{
+				continue;
+			}
+
+			const UINTN sectionSize = section.Misc.VirtualSize > section.SizeOfRawData
+				? section.Misc.VirtualSize
+				: section.SizeOfRawData;
+			const UINTN protectedSize = AlignUp(sectionSize, PageSize);
+			const Boot::System::MemoryManagement::AllocatorStatus status =
+				Boot::System::MemoryManagement::EfiAllocator::ProtectExecutableReadOnlyPages(
+					&image[section.VirtualAddress], protectedSize / PageSize);
+			if (status != Boot::System::MemoryManagement::AllocatorStatus::Success)
+			{
+				return FALSE;
+			}
+		}
+
+		return TRUE;
+	}
+#endif
 
 	PE32::PE32(FileSystem::FileHandle* handle)
 	{
@@ -376,6 +445,14 @@ namespace Boot::FileTypes::PE
 		{
 			return;
 		}
+
+#if defined(ARM64) || defined(_M_ARM64)
+		if (!ProtectArm64ExecutableSections(DataBuffer, SizeOfDataBuffer, SectionHeaders,
+			PE32hdr.NumberOfSections, OptHdrCommon.AddressOfEntryPoint))
+		{
+			return;
+		}
+#endif
 
 		_EntryPointOffset = OptHdrCommon.AddressOfEntryPoint;
 		_EntryPoint = &DataBuffer[OptHdrCommon.AddressOfEntryPoint];
