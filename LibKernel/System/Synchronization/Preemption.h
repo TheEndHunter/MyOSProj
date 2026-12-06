@@ -16,10 +16,20 @@ namespace Kernel::System::Synchronization::Preemption
 		BOOLEAN AccountingValid = TRUE;
 	};
 
-	inline volatile long DisableDepth = 0;
-	inline volatile long InterruptNesting = 0;
-	inline volatile long ReschedulePending = 0;
-	inline volatile long AccountingValid = 1;
+	struct PerCpuState
+	{
+		volatile long DisableDepth = 0;
+		volatile long InterruptNesting = 0;
+		volatile long ReschedulePending = 0;
+		volatile long AccountingValid = 1;
+	};
+
+	inline PerCpuState BootstrapCpuState{};
+
+	inline PerCpuState& CurrentCpuState()
+	{
+		return BootstrapCpuState;
+	}
 
 	inline UINT32 Load(const volatile long* value)
 	{
@@ -52,73 +62,78 @@ namespace Kernel::System::Synchronization::Preemption
 
 	inline void Disable()
 	{
-		UINT32 depth = Load(&DisableDepth);
+		PerCpuState& cpu = CurrentCpuState();
+		UINT32 depth = Load(&cpu.DisableDepth);
 		while (depth != 0x7FFFFFFFU)
 		{
-			if (static_cast<UINT32>(CompareExchange(&DisableDepth,
+			if (static_cast<UINT32>(CompareExchange(&cpu.DisableDepth,
 				static_cast<long>(depth + 1), static_cast<long>(depth))) == depth)
 				return;
-			depth = Load(&DisableDepth);
+			depth = Load(&cpu.DisableDepth);
 		}
-		Store(&AccountingValid, 0);
+		Store(&cpu.AccountingValid, 0);
 	}
 
 	inline void Enable()
 	{
-		UINT32 depth = Load(&DisableDepth);
+		PerCpuState& cpu = CurrentCpuState();
+		UINT32 depth = Load(&cpu.DisableDepth);
 		while (depth != 0)
 		{
-			if (static_cast<UINT32>(CompareExchange(&DisableDepth,
+			if (static_cast<UINT32>(CompareExchange(&cpu.DisableDepth,
 				static_cast<long>(depth - 1), static_cast<long>(depth))) == depth)
 				return;
-			depth = Load(&DisableDepth);
+			depth = Load(&cpu.DisableDepth);
 		}
-		Store(&AccountingValid, 0);
+		Store(&cpu.AccountingValid, 0);
 	}
 
 	inline void RequestReschedule()
 	{
-		Store(&ReschedulePending, 1);
+		Store(&CurrentCpuState().ReschedulePending, 1);
 	}
 
 	inline void ClearRescheduleRequest()
 	{
-		Store(&ReschedulePending, 0);
+		Store(&CurrentCpuState().ReschedulePending, 0);
 	}
 
 	inline void EnterInterrupt()
 	{
-		UINT32 nesting = Load(&InterruptNesting);
+		PerCpuState& cpu = CurrentCpuState();
+		UINT32 nesting = Load(&cpu.InterruptNesting);
 		while (nesting != 0x7FFFFFFFU)
 		{
-			if (static_cast<UINT32>(CompareExchange(&InterruptNesting,
+			if (static_cast<UINT32>(CompareExchange(&cpu.InterruptNesting,
 				static_cast<long>(nesting + 1), static_cast<long>(nesting))) == nesting)
 				return;
-			nesting = Load(&InterruptNesting);
+			nesting = Load(&cpu.InterruptNesting);
 		}
-		Store(&AccountingValid, 0);
+		Store(&cpu.AccountingValid, 0);
 	}
 
 	inline void ExitInterrupt()
 	{
-		UINT32 nesting = Load(&InterruptNesting);
+		PerCpuState& cpu = CurrentCpuState();
+		UINT32 nesting = Load(&cpu.InterruptNesting);
 		while (nesting != 0)
 		{
-			if (static_cast<UINT32>(CompareExchange(&InterruptNesting,
+			if (static_cast<UINT32>(CompareExchange(&cpu.InterruptNesting,
 				static_cast<long>(nesting - 1), static_cast<long>(nesting))) == nesting)
 				return;
-			nesting = Load(&InterruptNesting);
+			nesting = Load(&cpu.InterruptNesting);
 		}
-		Store(&AccountingValid, 0);
+		Store(&cpu.AccountingValid, 0);
 	}
 
 	inline State GetState()
 	{
+		PerCpuState& cpu = CurrentCpuState();
 		return {
-			Load(&DisableDepth),
-			Load(&InterruptNesting),
-			Load(&ReschedulePending) != 0,
-			Load(&AccountingValid) != 0
+			Load(&cpu.DisableDepth),
+			Load(&cpu.InterruptNesting),
+			Load(&cpu.ReschedulePending) != 0,
+			Load(&cpu.AccountingValid) != 0
 		};
 	}
 

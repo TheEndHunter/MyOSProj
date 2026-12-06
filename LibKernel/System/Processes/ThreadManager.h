@@ -41,7 +41,10 @@ namespace Kernel::System::Processes
 		NoRunnableThreads,
 		Deadlock,
 		PreemptionDisabled,
-		InterruptContext
+		InterruptContext,
+		ClockUnavailable,
+		TimerUnavailable,
+		TimedOut
 	};
 
 	struct KernelThreadInformation
@@ -82,8 +85,16 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus Wake(KernelThreadId threadId);
 		// Manual-reset event operations; keep events alive until all blocked waiters resume.
 		static ThreadManagerStatus WaitForEvent(KernelEvent& event);
+		static ThreadManagerStatus WaitForEventFor(KernelEvent& event, UINT64 durationMilliseconds);
+		static ThreadManagerStatus SleepForMilliseconds(UINT64 durationMilliseconds);
 		// Allocation-free and safe from maskable IRQ handlers; not NMI/FIQ-safe.
 		static ThreadManagerStatus SignalEvent(KernelEvent& event);
+		// Called from the local timer interrupt; only timed waits are examined.
+		static void NotifyTimerInterrupt();
+#if defined(KERNEL_ARCH_X64)
+		// Invoked after local-timer EOI; may switch only from a safe, top-level interrupt boundary.
+		static void ScheduleFromInterrupt(VOID_PTR interruptFrame, VOID_PTR extendedState);
+#endif
 		static ThreadManagerStatus ResetEvent(KernelEvent& event);
 		// Blocks the current thread until its target completes; only one joiner is allowed.
 		static ThreadManagerStatus Join(KernelThreadId threadId);
@@ -95,10 +106,14 @@ namespace Kernel::System::Processes
 #if defined(_DEBUG)
 		static ThreadManagerStatus FailNextStackAllocationForTesting();
 		static ThreadManagerStatus FailNextContextInitializationForTesting();
+		static ThreadManagerStatus RunWithSpinLockForTesting(KernelThreadEntry callback, VOID_PTR argument);
+		static BOOLEAN VerifyPreemptionAccountingForTesting();
 #endif
 
 	private:
 		static ThreadManagerStatus CreateKernelThreadInternal(ProcessId processId,
 			KernelThreadEntry entry, VOID_PTR argument, KernelThreadId* threadId);
+		static ThreadManagerStatus BlockCurrentUntil(KernelEvent* event, UINT64 deadlineTicks,
+			BOOLEAN hasDeadline);
 	};
 }

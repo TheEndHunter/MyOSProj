@@ -4,6 +4,8 @@
 
 namespace Kernel::System::Interrupts
 {
+	inline constexpr UINTN LocalTimerInterruptVector = 0x30;
+
 	enum class InterruptArchitectureStatus : UINT8
 	{
 		Success,

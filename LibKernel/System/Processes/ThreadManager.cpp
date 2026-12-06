@@ -3,11 +3,19 @@
 #include <System/Memory/PageAllocator.h>
 #include <System/Synchronization/IrqSpinLock.h>
 #include <System/Synchronization/Preemption.h>
+#include <System/Time/KernelClock.h>
+#include <System/Interrupts/InterruptArchitecture.h>
+#if defined(KERNEL_ARCH_X64)
+#include <System/Interrupts/TrapFrameX64.h>
+extern "C" void CDECL ResumeInterruptedContextX64(
+	Kernel::System::Interrupts::TrapFrameX64* frame, VOID_PTR extendedState);
+#endif
 
 namespace
 {
 	using Kernel::System::Architecture::CpuArchitecture;
 	using Kernel::System::Architecture::CpuArchitectureStatus;
+	using Kernel::System::Architecture::CpuInterruptState;
 	using Kernel::Memory::PageAllocator;
 	using Kernel::System::Processes::KernelEvent;
 	using Kernel::System::Processes::ProcessId;
@@ -19,8 +27,25 @@ namespace
 	using Kernel::System::Processes::ThreadManagerStatus;
 	namespace Preemption = Kernel::System::Synchronization::Preemption;
 
+	class InterruptStateRestore
+	{
+		CpuInterruptState SavedState{};
+
+	public:
+		explicit InterruptStateRestore(CpuInterruptState state) : SavedState(state) {}
+		~InterruptStateRestore() { CpuArchitecture::RestoreInterrupts(SavedState); }
+		InterruptStateRestore(const InterruptStateRestore&) = delete;
+		InterruptStateRestore& operator=(const InterruptStateRestore&) = delete;
+	};
+
 	constexpr UINTN MaximumKernelThreads = Kernel::System::Processes::ThreadManager::MaximumThreadCount;
 	constexpr UINTN KernelThreadStackPages = 4;
+#if defined(KERNEL_ARCH_X64)
+	constexpr UINTN KernelThreadResumeStackPages = 1;
+	constexpr UINTN KernelThreadAllocationPages = KernelThreadStackPages + KernelThreadResumeStackPages;
+#else
+	constexpr UINTN KernelThreadAllocationPages = KernelThreadStackPages;
+#endif
 
 	struct KernelThread
 	{
@@ -32,11 +57,19 @@ namespace
 		KernelThreadEntry Entry = nullptr;
 		VOID_PTR Argument = nullptr;
 		VOID_PTR Stack = nullptr;
+#if defined(KERNEL_ARCH_X64)
+		VOID_PTR ResumeStack = nullptr;
+		Kernel::System::Interrupts::TrapFrameX64* AsyncFrame = nullptr;
+		VOID_PTR AsyncExtendedState = nullptr;
+#endif
 		KernelThreadId Id = 0;
 		ProcessId OwningProcessId = 0;
 		KernelThreadId JoinerId = 0;
 		KernelThreadId WaitingForId = 0;
 		KernelEvent* WaitingForEvent = nullptr;
+		UINT64 WakeDeadlineTicks = 0;
+		ThreadManagerStatus WakeStatus = ThreadManagerStatus::Success;
+		BOOLEAN HasWakeDeadline = FALSE;
 		KernelThreadState State = KernelThreadState::Unused;
 		ThreadManagerStatus FaultStatus = ThreadManagerStatus::ContextFailure;
 	};
@@ -55,6 +88,7 @@ namespace
 
 #if defined(KERNEL_ARCH_X64)
 	Kernel::System::Architecture::CpuContextX64 SchedulerContext{};
+	alignas(64) Kernel::System::Architecture::CpuContextX64 AsyncInterruptContext{};
 #elif defined(KERNEL_ARCH_ARM64)
 	Kernel::System::Architecture::CpuContextARM64 SchedulerContext{};
 #endif
@@ -66,6 +100,37 @@ namespace
 				return &Threads[index];
 		return nullptr;
 	}
+
+#if defined(KERNEL_ARCH_X64)
+namespace
+{
+	void ResumeAsyncThreadEntry(VOID_PTR argument)
+	{
+		auto* thread = static_cast<KernelThread*>(argument);
+		if (thread == nullptr || thread->AsyncFrame == nullptr || thread->AsyncExtendedState == nullptr)
+		{
+			for (;;)
+				CpuArchitecture::Halt();
+		}
+		Kernel::System::Interrupts::TrapFrameX64* frame = thread->AsyncFrame;
+		VOID_PTR extendedState = thread->AsyncExtendedState;
+		thread->AsyncFrame = nullptr;
+		thread->AsyncExtendedState = nullptr;
+		ResumeInterruptedContextX64(frame, extendedState);
+		for (;;)
+			CpuArchitecture::Halt();
+	}
+
+	CpuArchitectureStatus InitializeAsyncResumeContext(KernelThread& thread)
+	{
+		if (thread.ResumeStack == nullptr || thread.AsyncFrame == nullptr ||
+			thread.AsyncExtendedState == nullptr)
+			return CpuArchitectureStatus::InvalidParameters;
+		return CpuArchitecture::InitializeContext(&thread.Context, thread.ResumeStack, 4096,
+			&ResumeAsyncThreadEntry, &thread, &SchedulerContext);
+	}
+}
+#endif
 
 	void WakeJoiner(KernelThread& target)
 	{
@@ -121,6 +186,48 @@ namespace
 		return thread.FaultStatus;
 	}
 
+	ThreadManagerStatus ComputeWakeDeadline(UINT64 durationMilliseconds, UINT64* deadlineTicks)
+	{
+		if (deadlineTicks == nullptr)
+			return ThreadManagerStatus::InvalidParameters;
+		*deadlineTicks = 0;
+		if (durationMilliseconds == 0)
+			return ThreadManagerStatus::Success;
+
+		Kernel::System::Time::MonotonicClockReading reading{};
+		if (Kernel::System::Time::KernelClock::ReadMonotonicClock(&reading) !=
+			Kernel::System::Time::MonotonicClockStatus::Success || reading.FrequencyHz == 0)
+			return ThreadManagerStatus::ClockUnavailable;
+		UINT64 timerTicks = 0;
+		if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&timerTicks) !=
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+			return ThreadManagerStatus::TimerUnavailable;
+
+		constexpr UINT64 maximum = ~static_cast<UINT64>(0);
+		const UINT64 wholeSeconds = durationMilliseconds / 1000;
+		const UINT64 remainingMilliseconds = durationMilliseconds % 1000;
+		if (wholeSeconds != 0 && reading.FrequencyHz > maximum / wholeSeconds)
+			return ThreadManagerStatus::InvalidParameters;
+		UINT64 durationTicks = wholeSeconds * reading.FrequencyHz;
+		if (remainingMilliseconds != 0)
+		{
+			if (reading.FrequencyHz > maximum / remainingMilliseconds)
+				return ThreadManagerStatus::InvalidParameters;
+			const UINT64 fractionalProduct = remainingMilliseconds * reading.FrequencyHz;
+			const UINT64 fractionalTicks = fractionalProduct / 1000 +
+				(fractionalProduct % 1000 != 0 ? 1 : 0);
+			if (durationTicks > maximum - fractionalTicks)
+				return ThreadManagerStatus::InvalidParameters;
+			durationTicks += fractionalTicks;
+		}
+		if (durationTicks == 0)
+			durationTicks = 1;
+		if (reading.Ticks > maximum - durationTicks)
+			return ThreadManagerStatus::InvalidParameters;
+		*deadlineTicks = reading.Ticks + durationTicks;
+		return ThreadManagerStatus::Success;
+	}
+
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	void KernelThreadEntryTrampoline(VOID_PTR argument);
 
@@ -140,6 +247,7 @@ namespace
 		thread->State = KernelThreadState::ExitRequested;
 	}
 #endif
+
 }
 
 namespace Kernel::System::Processes
@@ -235,7 +343,7 @@ namespace Kernel::System::Processes
 		}
 
 		thread->Stack = injectStackAllocationFailure
-			? nullptr : PageAllocator::AllocatePagesZeroed(KernelThreadStackPages);
+			? nullptr : PageAllocator::AllocatePagesZeroed(KernelThreadAllocationPages);
 		if (thread->Stack == nullptr)
 		{
 			const Kernel::Memory::Status allocatorStatus = PageAllocator::GetLastStatus();
@@ -257,12 +365,14 @@ namespace Kernel::System::Processes
 				: allocatorStatus == Kernel::Memory::Status::NotInitialized
 				? ThreadManagerStatus::NotInitialized : ThreadManagerStatus::OutOfMemory;
 		}
-
+#if defined(KERNEL_ARCH_X64)
+		thread->ResumeStack = reinterpret_cast<UINT8*>(thread->Stack) + KernelThreadStackPages * 4096;
+#endif
 		const CpuArchitectureStatus contextStatus = injectContextInitializationFailure
 			? CpuArchitectureStatus::InvalidParameters : InitializeThreadContext(*thread);
 		if (contextStatus != CpuArchitectureStatus::Success)
 		{
-			if (PageAllocator::FreePages(thread->Stack, KernelThreadStackPages) != Kernel::Memory::Status::Success)
+			if (PageAllocator::FreePages(thread->Stack, KernelThreadAllocationPages) != Kernel::Memory::Status::Success)
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 				if (lock.Acquired())
@@ -308,6 +418,12 @@ namespace Kernel::System::Processes
 		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
 		if (schedulingStatus != ThreadManagerStatus::Success)
 			return schedulingStatus;
+		CpuInterruptState callerInterruptState{};
+		if (CpuArchitecture::SaveAndDisableInterrupts(&callerInterruptState) != CpuArchitectureStatus::Success)
+			return ThreadManagerStatus::UnsupportedArchitecture;
+		InterruptStateRestore restoreCallerInterrupts(callerInterruptState);
+		if (CpuArchitecture::RestoreInterrupts(callerInterruptState) != CpuArchitectureStatus::Success)
+			return ThreadManagerStatus::UnsupportedArchitecture;
 		{
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 			if (!lock.Acquired())
@@ -410,25 +526,53 @@ namespace Kernel::System::Processes
 				continue;
 			}
 
+#if defined(KERNEL_ARCH_X64)
+			if (nextThread->AsyncFrame != nullptr &&
+				InitializeAsyncResumeContext(*nextThread) != CpuArchitectureStatus::Success)
+			{
+				{
+					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+					if (!lock.Acquired())
+					{
+						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
+						return ThreadManagerStatus::UnsupportedArchitecture;
+					}
+					CurrentThread = nullptr;
+					nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
+					nextThread->State = KernelThreadState::Faulted;
+					WakeJoiner(*nextThread);
+					IsSchedulerRunning = FALSE;
+				}
+				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
+				return ThreadManagerStatus::ContextFailure;
+			}
+#else
 			if (CpuArchitecture::RestoreInterrupts(schedulerInterruptState) !=
 				CpuArchitectureStatus::Success)
 				return ThreadManagerStatus::UnsupportedArchitecture;
+#endif
 			Preemption::ClearRescheduleRequest();
 
 			if (ProcessManager::SwitchThreadAddressSpace(nextThread->OwningProcessId) !=
 				ProcessStatus::Success)
 			{
 				const ProcessStatus restoreStatus = ProcessManager::SwitchThreadAddressSpace(0);
-				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-				if (!lock.Acquired())
-					return ThreadManagerStatus::UnsupportedArchitecture;
-				CurrentThread = nullptr;
-				nextThread->FaultStatus = restoreStatus == ProcessStatus::Success
-					? ThreadManagerStatus::AddressSpaceFailure
-					: ThreadManagerStatus::KernelAddressSpaceFailure;
-				nextThread->State = KernelThreadState::Faulted;
-				WakeJoiner(*nextThread);
-				IsSchedulerRunning = FALSE;
+				{
+					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+					if (!lock.Acquired())
+					{
+						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
+						return ThreadManagerStatus::UnsupportedArchitecture;
+					}
+					CurrentThread = nullptr;
+					nextThread->FaultStatus = restoreStatus == ProcessStatus::Success
+						? ThreadManagerStatus::AddressSpaceFailure
+						: ThreadManagerStatus::KernelAddressSpaceFailure;
+					nextThread->State = KernelThreadState::Faulted;
+					WakeJoiner(*nextThread);
+					IsSchedulerRunning = FALSE;
+				}
+				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 				return restoreStatus == ProcessStatus::Success
 					? ThreadManagerStatus::AddressSpaceFailure
 					: ThreadManagerStatus::KernelAddressSpaceFailure;
@@ -439,26 +583,38 @@ namespace Kernel::System::Processes
 			const ProcessStatus kernelAddressSpaceStatus = ProcessManager::SwitchThreadAddressSpace(0);
 			if (kernelAddressSpaceStatus != ProcessStatus::Success)
 			{
-				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-				if (!lock.Acquired())
-					return ThreadManagerStatus::UnsupportedArchitecture;
-				CurrentThread = nullptr;
-				nextThread->FaultStatus = ThreadManagerStatus::KernelAddressSpaceFailure;
-				nextThread->State = KernelThreadState::Faulted;
-				WakeJoiner(*nextThread);
-				IsSchedulerRunning = FALSE;
+				{
+					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+					if (!lock.Acquired())
+					{
+						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
+						return ThreadManagerStatus::UnsupportedArchitecture;
+					}
+					CurrentThread = nullptr;
+					nextThread->FaultStatus = ThreadManagerStatus::KernelAddressSpaceFailure;
+					nextThread->State = KernelThreadState::Faulted;
+					WakeJoiner(*nextThread);
+					IsSchedulerRunning = FALSE;
+				}
+				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 				return ThreadManagerStatus::KernelAddressSpaceFailure;
 			}
 			if (contextStatus != CpuArchitectureStatus::Success)
 			{
-				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-				if (!lock.Acquired())
-					return ThreadManagerStatus::UnsupportedArchitecture;
-				if (CurrentThread == nextThread)
-					CurrentThread = nullptr;
-				if (nextThread->State == KernelThreadState::Running)
-					nextThread->State = KernelThreadState::Ready;
-				IsSchedulerRunning = FALSE;
+				{
+					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+					if (!lock.Acquired())
+					{
+						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
+						return ThreadManagerStatus::UnsupportedArchitecture;
+					}
+					if (CurrentThread == nextThread)
+						CurrentThread = nullptr;
+					if (nextThread->State == KernelThreadState::Running)
+						nextThread->State = KernelThreadState::Ready;
+					IsSchedulerRunning = FALSE;
+				}
+				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 				return ThreadManagerStatus::ContextFailure;
 			}
 
@@ -468,7 +624,13 @@ namespace Kernel::System::Processes
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 				if (!lock.Acquired())
 					return ThreadManagerStatus::UnsupportedArchitecture;
-				if (CurrentThread != nextThread ||
+#if defined(KERNEL_ARCH_X64)
+				const BOOLEAN asynchronouslyPreempted = CurrentThread == nullptr &&
+					nextThread->State == KernelThreadState::Ready && nextThread->AsyncFrame != nullptr;
+#else
+				const BOOLEAN asynchronouslyPreempted = FALSE;
+#endif
+				if ((!asynchronouslyPreempted && CurrentThread != nextThread) ||
 					(nextThread->State != KernelThreadState::Ready &&
 						nextThread->State != KernelThreadState::Blocked &&
 						nextThread->State != KernelThreadState::ExitRequested))
@@ -483,6 +645,16 @@ namespace Kernel::System::Processes
 				CurrentThread = nullptr;
 				if (nextThread->State == KernelThreadState::ExitRequested)
 				{
+#if defined(KERNEL_ARCH_X64)
+					if (nextThread->AsyncFrame != nullptr || nextThread->AsyncExtendedState != nullptr)
+					{
+						nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
+						nextThread->State = KernelThreadState::Faulted;
+						WakeJoiner(*nextThread);
+						IsSchedulerRunning = FALSE;
+						return ThreadManagerStatus::ContextFailure;
+					}
+#endif
 					if (nextThread->WaitingForId != 0)
 					{
 						KernelThread* target = FindThread(nextThread->WaitingForId);
@@ -507,7 +679,7 @@ namespace Kernel::System::Processes
 			if (stackToFree != nullptr)
 			{
 				const Kernel::Memory::Status freeStatus =
-					PageAllocator::FreePages(stackToFree, KernelThreadStackPages);
+					PageAllocator::FreePages(stackToFree, KernelThreadAllocationPages);
 				if (freeStatus != Kernel::Memory::Status::Success)
 				{
 					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -528,6 +700,9 @@ namespace Kernel::System::Processes
 				if (processStatus != ProcessStatus::Success)
 				{
 					nextThread->Stack = nullptr;
+#if defined(KERNEL_ARCH_X64)
+					nextThread->ResumeStack = nullptr;
+#endif
 					nextThread->FaultStatus = ThreadManagerStatus::ProcessFailure;
 					nextThread->State = KernelThreadState::Faulted;
 					WakeJoiner(*nextThread);
@@ -535,6 +710,9 @@ namespace Kernel::System::Processes
 					return ThreadManagerStatus::ProcessFailure;
 				}
 				nextThread->Stack = nullptr;
+#if defined(KERNEL_ARCH_X64)
+				nextThread->ResumeStack = nullptr;
+#endif
 				nextThread->OwningProcessId = 0;
 				nextThread->State = KernelThreadState::Terminated;
 				WakeJoiner(*nextThread);
@@ -605,6 +783,9 @@ namespace Kernel::System::Processes
 				CurrentThread->State != KernelThreadState::Running)
 				return ThreadManagerStatus::InvalidState;
 			blockedThread = CurrentThread;
+			blockedThread->WakeDeadlineTicks = 0;
+			blockedThread->WakeStatus = ThreadManagerStatus::Success;
+			blockedThread->HasWakeDeadline = FALSE;
 			blockedThread->State = KernelThreadState::Blocked;
 		}
 
@@ -647,6 +828,9 @@ namespace Kernel::System::Processes
 		if (thread->State != KernelThreadState::Blocked || thread->WaitingForId != 0 ||
 			thread->WaitingForEvent != nullptr)
 			return ThreadManagerStatus::InvalidState;
+		thread->WakeDeadlineTicks = 0;
+		thread->WakeStatus = ThreadManagerStatus::Success;
+		thread->HasWakeDeadline = FALSE;
 		thread->State = KernelThreadState::Ready;
 		return ThreadManagerStatus::Success;
 #endif
@@ -703,6 +887,182 @@ namespace Kernel::System::Processes
 #endif
 	}
 
+	ThreadManagerStatus ThreadManager::BlockCurrentUntil(KernelEvent* event,
+		UINT64 deadlineTicks, BOOLEAN hasDeadline)
+	{
+#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)event;
+		(void)deadlineTicks;
+		(void)hasDeadline;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+#else
+		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
+		if (schedulingStatus != ThreadManagerStatus::Success)
+			return schedulingStatus;
+		KernelThread* waitingThread = nullptr;
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			if (!IsSchedulerRunning || CurrentThread == nullptr ||
+				CurrentThread->State != KernelThreadState::Running ||
+				CurrentThread->WaitingForId != 0 || CurrentThread->WaitingForEvent != nullptr ||
+				CurrentThread->HasWakeDeadline)
+				return ThreadManagerStatus::InvalidState;
+			if (event != nullptr && event->Signaled)
+				return ThreadManagerStatus::Success;
+			waitingThread = CurrentThread;
+			waitingThread->WaitingForEvent = event;
+			waitingThread->WakeDeadlineTicks = deadlineTicks;
+			waitingThread->WakeStatus = ThreadManagerStatus::Success;
+			waitingThread->HasWakeDeadline = hasDeadline;
+			waitingThread->State = KernelThreadState::Blocked;
+		}
+
+		const CpuArchitectureStatus contextStatus =
+			CpuArchitecture::SwitchContext(&waitingThread->Context, &SchedulerContext);
+		if (contextStatus != CpuArchitectureStatus::Success)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (waitingThread->WaitingForEvent == event)
+				waitingThread->WaitingForEvent = nullptr;
+			waitingThread->HasWakeDeadline = FALSE;
+			waitingThread->WakeDeadlineTicks = 0;
+			if (waitingThread->State == KernelThreadState::Blocked ||
+				waitingThread->State == KernelThreadState::Ready)
+				waitingThread->State = KernelThreadState::Running;
+			return ThreadManagerStatus::ContextFailure;
+		}
+
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+		if (!lock.Acquired())
+			return ThreadManagerStatus::UnsupportedArchitecture;
+		if (CurrentThread != waitingThread || waitingThread->State != KernelThreadState::Running)
+			return ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus wakeStatus = waitingThread->WakeStatus;
+		waitingThread->WaitingForEvent = nullptr;
+		waitingThread->HasWakeDeadline = FALSE;
+		waitingThread->WakeDeadlineTicks = 0;
+		waitingThread->WakeStatus = ThreadManagerStatus::Success;
+		return wakeStatus;
+#endif
+	}
+
+	ThreadManagerStatus ThreadManager::WaitForEventFor(KernelEvent& event,
+		UINT64 durationMilliseconds)
+	{
+		if (durationMilliseconds == 0)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::TimedOut;
+		}
+		UINT64 deadlineTicks = 0;
+		const ThreadManagerStatus deadlineStatus = ComputeWakeDeadline(durationMilliseconds,
+			&deadlineTicks);
+		return deadlineStatus == ThreadManagerStatus::Success
+			? BlockCurrentUntil(&event, deadlineTicks, TRUE) : deadlineStatus;
+	}
+
+	ThreadManagerStatus ThreadManager::SleepForMilliseconds(UINT64 durationMilliseconds)
+	{
+		if (durationMilliseconds == 0)
+			return ThreadManagerStatus::Success;
+		UINT64 deadlineTicks = 0;
+		const ThreadManagerStatus deadlineStatus = ComputeWakeDeadline(durationMilliseconds,
+			&deadlineTicks);
+		return deadlineStatus == ThreadManagerStatus::Success
+			? BlockCurrentUntil(nullptr, deadlineTicks, TRUE) : deadlineStatus;
+	}
+
+	void ThreadManager::NotifyTimerInterrupt()
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (!IsInitialized)
+			return;
+		UINT64 currentTicks = 0;
+		const BOOLEAN clockAvailable =
+			Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) ==
+			Kernel::System::Time::MonotonicClockStatus::Success;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+		if (!lock.Acquired())
+			return;
+		for (UINTN index = 0; index < MaximumKernelThreads; ++index)
+		{
+			KernelThread& thread = Threads[index];
+			if (thread.State != KernelThreadState::Blocked || !thread.HasWakeDeadline ||
+				(clockAvailable && currentTicks < thread.WakeDeadlineTicks))
+				continue;
+			const BOOLEAN eventWait = thread.WaitingForEvent != nullptr;
+			thread.WaitingForEvent = nullptr;
+			thread.WakeDeadlineTicks = 0;
+			thread.HasWakeDeadline = FALSE;
+			thread.WakeStatus = clockAvailable
+				? (eventWait ? ThreadManagerStatus::TimedOut : ThreadManagerStatus::Success)
+				: ThreadManagerStatus::ClockUnavailable;
+			thread.State = KernelThreadState::Ready;
+			Preemption::RequestReschedule();
+		}
+#endif
+	}
+
+#if defined(KERNEL_ARCH_X64)
+	void ThreadManager::ScheduleFromInterrupt(VOID_PTR interruptFrame, VOID_PTR extendedState)
+	{
+		const Preemption::State preemptionState = Preemption::GetState();
+		if (interruptFrame == nullptr || extendedState == nullptr ||
+			(reinterpret_cast<UINTN>(extendedState) & 63) != 0 ||
+			!preemptionState.AccountingValid || preemptionState.DisableDepth != 0 ||
+			preemptionState.InterruptNesting != 0 || !preemptionState.ReschedulePending)
+			return;
+
+		auto* frame = static_cast<Kernel::System::Interrupts::TrapFrameX64*>(interruptFrame);
+		if (frame->Vector != Kernel::System::Interrupts::LocalTimerInterruptVector ||
+			(frame->CodeSegment & 3) != 0)
+			return;
+
+		KernelThread* preemptedThread = nullptr;
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired() || !IsInitialized || !IsSchedulerRunning ||
+				CurrentThread == nullptr || CurrentThread->State != KernelThreadState::Running ||
+				CurrentThread->Stack == nullptr || CurrentThread->ResumeStack == nullptr ||
+				CurrentThread->AsyncFrame != nullptr || CurrentThread->AsyncExtendedState != nullptr)
+				return;
+
+			preemptedThread = CurrentThread;
+			preemptedThread->AsyncFrame = frame;
+			preemptedThread->AsyncExtendedState = extendedState;
+			preemptedThread->State = KernelThreadState::Ready;
+			CurrentThread = nullptr;
+			Preemption::ClearRescheduleRequest();
+		}
+
+		const CpuArchitectureStatus switchStatus =
+			CpuArchitecture::SwitchContext(&AsyncInterruptContext, &SchedulerContext);
+		if (switchStatus == CpuArchitectureStatus::Success)
+			return;
+
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return;
+			preemptedThread->AsyncFrame = nullptr;
+			preemptedThread->AsyncExtendedState = nullptr;
+			preemptedThread->State = KernelThreadState::Running;
+			CurrentThread = preemptedThread;
+			Preemption::RequestReschedule();
+		}
+	}
+#endif
+
 	ThreadManagerStatus ThreadManager::SignalEvent(KernelEvent& event)
 	{
 #if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
@@ -721,6 +1081,9 @@ namespace Kernel::System::Processes
 			if (thread.State == KernelThreadState::Blocked && thread.WaitingForEvent == &event)
 			{
 				thread.WaitingForEvent = nullptr;
+				thread.WakeDeadlineTicks = 0;
+				thread.HasWakeDeadline = FALSE;
+				thread.WakeStatus = ThreadManagerStatus::Success;
 				thread.State = KernelThreadState::Ready;
 				Preemption::RequestReschedule();
 			}
@@ -793,6 +1156,9 @@ namespace Kernel::System::Processes
 			}
 			targetThread->JoinerId = joiningThread->Id;
 			joiningThread->WaitingForId = targetThread->Id;
+			joiningThread->WakeDeadlineTicks = 0;
+			joiningThread->WakeStatus = ThreadManagerStatus::Success;
+			joiningThread->HasWakeDeadline = FALSE;
 			joiningThread->State = KernelThreadState::Blocked;
 		}
 
@@ -912,7 +1278,7 @@ namespace Kernel::System::Processes
 		if (stack != nullptr)
 		{
 			const Kernel::Memory::Status freeStatus =
-				PageAllocator::FreePages(stack, KernelThreadStackPages);
+				PageAllocator::FreePages(stack, KernelThreadAllocationPages);
 			if (freeStatus != Kernel::Memory::Status::Success)
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -930,6 +1296,10 @@ namespace Kernel::System::Processes
 			return ThreadManagerStatus::UnsupportedArchitecture;
 		if (stack != nullptr)
 			thread->Stack = nullptr;
+#if defined(KERNEL_ARCH_X64)
+		if (stack != nullptr)
+			thread->ResumeStack = nullptr;
+#endif
 		if (processStatus != ProcessStatus::Success)
 		{
 			thread->FaultStatus = ThreadManagerStatus::ProcessFailure;
@@ -967,6 +1337,47 @@ namespace Kernel::System::Processes
 			return ThreadManagerStatus::InvalidState;
 		FailNextContextInitialization = TRUE;
 		return ThreadManagerStatus::Success;
+	}
+
+	ThreadManagerStatus ThreadManager::RunWithSpinLockForTesting(KernelThreadEntry callback, VOID_PTR argument)
+	{
+		if (callback == nullptr)
+			return ThreadManagerStatus::InvalidParameters;
+		if (!IsInitialized)
+			return ThreadManagerStatus::NotInitialized;
+
+		static Kernel::System::Synchronization::SpinLock diagnosticLock;
+		diagnosticLock.Acquire();
+		callback(argument);
+		diagnosticLock.Release();
+		return ThreadManagerStatus::Success;
+	}
+
+	BOOLEAN ThreadManager::VerifyPreemptionAccountingForTesting()
+	{
+		const Preemption::State before = Preemption::GetState();
+		if (!before.AccountingValid)
+			return FALSE;
+
+		Preemption::Disable();
+		Preemption::Disable();
+		const Preemption::State nestedDisabled = Preemption::GetState();
+		Preemption::Enable();
+		const Preemption::State partiallyEnabled = Preemption::GetState();
+		Preemption::Enable();
+		const Preemption::State fullyEnabled = Preemption::GetState();
+		Preemption::EnterInterrupt();
+		Preemption::EnterInterrupt();
+		const Preemption::State nestedInterrupt = Preemption::GetState();
+		Preemption::ExitInterrupt();
+		Preemption::ExitInterrupt();
+		const Preemption::State interruptsExited = Preemption::GetState();
+
+		return nestedDisabled.AccountingValid && nestedDisabled.DisableDepth == before.DisableDepth + 2 &&
+			partiallyEnabled.DisableDepth == before.DisableDepth + 1 &&
+			fullyEnabled.DisableDepth == before.DisableDepth &&
+			nestedInterrupt.InterruptNesting == before.InterruptNesting + 2 &&
+			interruptsExited.InterruptNesting == before.InterruptNesting;
 	}
 #endif
 }

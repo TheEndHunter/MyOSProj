@@ -19,7 +19,8 @@ namespace Kernel::System::Processes
 		HandlerAlreadyRegistered,
 		HandlerRegistrationFailed,
 		UnsupportedArchitecture,
-		ServiceFailed
+		ServiceFailed,
+		EntryDisabled
 	};
 
 	struct SyscallContext
@@ -45,6 +46,7 @@ namespace Kernel::System::Processes
 		static SyscallStatus Initialize();
 		// Handlers run with maskable interrupts disabled and must validate user pointers through kernel memory services.
 		// Only trusted kernel components may install ABI dispatchers; handler context must outlive the dispatcher.
+		// Registration remains disabled until architecture entry captures and validates a complete context.
 		static SyscallStatus InstallAbiHandler(SyscallAbi abi, SyscallAbiHandler handler,
 			VOID_PTR handlerContext);
 	};

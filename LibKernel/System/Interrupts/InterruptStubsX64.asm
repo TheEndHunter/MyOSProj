@@ -1,6 +1,7 @@
 OPTION CASEMAP:NONE
 
 EXTERN KernelInterruptDispatch:PROC
+PUBLIC ResumeInterruptedContextX64
 PUBLIC InterruptDefaultTrapStub
 PUBLIC InterruptSpuriousStub
 PUBLIC LoadInterruptDescriptorTable
@@ -103,6 +104,7 @@ InterruptStateSaved:
 
     mov rcx, qword ptr [r12 + 120] ; Vector number pushed by stub
     mov rdx, r12                   ; Interrupt frame pointer
+    lea r8, [rsp + 64]             ; Saved x87/SSE/AVX state
     call KernelInterruptDispatch
 
     test dword ptr [InterruptXStateSaveFeatures], 1
@@ -133,6 +135,38 @@ InterruptStateRestored:
     add rsp, 16            ; Clean up normalized vector and error-code slots
     iretq
 InterruptCommonStub ENDP
+
+ResumeInterruptedContextX64 PROC
+    mov r10, rcx
+    mov r11, rdx
+    test dword ptr [InterruptXStateSaveFeatures], 1
+    jz ResumeInterruptedFxState
+    mov eax, dword ptr [InterruptXStateSaveMask]
+    xor edx, edx
+    xrstor64 [r11]
+    jmp ResumeInterruptedStateRestored
+ResumeInterruptedFxState:
+    fxrstor64 [r11]
+ResumeInterruptedStateRestored:
+    mov rsp, r10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
+    pop rax
+    add rsp, 16
+    iretq
+ResumeInterruptedContextX64 ENDP
 
 LoadInterruptDescriptorTable PROC
     lidt fword ptr [rcx]
@@ -718,7 +752,8 @@ PUBLIC RunThreadExtendedStatePattern
 RunThreadExtendedStatePattern PROC
     push r12
     push r13
-    sub rsp, 40
+    sub rsp, 632
+    fxsave64 [rsp + 64]
     mov r12, rcx
     mov r13d, edx
     cmp r13d, 1
@@ -749,9 +784,15 @@ ThreadStateSetUpper:
     punpcklqdq xmm1, xmm2
     vinsertf128 ymm0, ymm0, xmm1, 1
 ThreadStateCallYield:
+    fninit
+    fld1
     xor ecx, ecx
     call r12
     mov r10d, eax
+    fstp qword ptr [rsp + 576]
+    mov rax, 03FF0000000000000h
+    cmp qword ptr [rsp + 576], rax
+    jne ThreadStateVerificationFailed
     cmp r13d, 1
     jne ThreadStateVerifyPatternTwo
     mov rax, 1122334455667788h
@@ -795,10 +836,125 @@ ThreadStateVerificationPassed:
 ThreadStateVerificationFailed:
     xor eax, eax
 ThreadStatePatternDone:
-    add rsp, 40
+    fxrstor64 [rsp + 64]
+    add rsp, 632
     pop r13
     pop r12
     ret
 RunThreadExtendedStatePattern ENDP
+
+PUBLIC RunAsyncRegisterDiagnostic
+RunAsyncRegisterDiagnostic PROC
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 72
+    mov qword ptr [rsp + 32], rcx
+    mov qword ptr [rsp + 40], rdx
+    mov qword ptr [rsp + 48], rsp
+    mov r15, rcx
+    mov r14, rdx
+
+    mov rbx, 01122334455667788h
+    mov rbp, 02233445566778899h
+    mov rsi, 033445566778899AAh
+    mov rdi, 0445566778899AABBh
+    mov r12, 1234567890ABCDEFh
+    mov r13, 066778899AABBCCDDh
+    mov r8, 0778899AABBCCDDEEh
+    mov r9, 08899AABBCCDDEEFFh
+    mov r10, 099AABBCCDDEEFF00h
+    mov r11, 0AABBCCDDEEFF0011h
+    mov rax, 0BBCCDDEEFF001122h
+    mov rdx, 0CCDDEEFF00112233h
+    mov ecx, 30000000
+AsyncRegisterLoop:
+    inc qword ptr [r15 + r14 * 8]
+    loop AsyncRegisterLoop
+
+    mov qword ptr [rsp + 56], rax
+    mov rax, 01122334455667788h
+    cmp rbx, rax
+    jne AsyncRegisterFailed
+    mov rax, 02233445566778899h
+    cmp rbp, rax
+    jne AsyncRegisterFailed
+    mov rax, 033445566778899AAh
+    cmp rsi, rax
+    jne AsyncRegisterFailed
+    mov rax, 0445566778899AABBh
+    cmp rdi, rax
+    jne AsyncRegisterFailed
+    mov rax, 1234567890ABCDEFh
+    cmp r12, rax
+    jne AsyncRegisterFailed
+    mov rax, 066778899AABBCCDDh
+    cmp r13, rax
+    jne AsyncRegisterFailed
+    mov rax, 0778899AABBCCDDEEh
+    cmp r8, rax
+    jne AsyncRegisterFailed
+    mov rax, 08899AABBCCDDEEFFh
+    cmp r9, rax
+    jne AsyncRegisterFailed
+    mov rax, 099AABBCCDDEEFF00h
+    cmp r10, rax
+    jne AsyncRegisterFailed
+    mov rax, 0AABBCCDDEEFF0011h
+    cmp r11, rax
+    jne AsyncRegisterFailed
+    mov rax, 0BBCCDDEEFF001122h
+    cmp qword ptr [rsp + 56], rax
+    jne AsyncRegisterFailed
+    mov rax, 0CCDDEEFF00112233h
+    cmp rdx, rax
+    jne AsyncRegisterFailed
+    cmp rcx, 0
+    jne AsyncRegisterFailed
+    cmp r15, qword ptr [rsp + 32]
+    jne AsyncRegisterFailed
+    cmp r14, qword ptr [rsp + 40]
+    jne AsyncRegisterFailed
+    cmp rsp, qword ptr [rsp + 48]
+    jne AsyncRegisterFailed
+    mov qword ptr [r15 + 64 + r14 * 8], 1
+    mov eax, 1
+    jmp AsyncRegisterStoreResult
+AsyncRegisterFailed:
+    xor eax, eax
+AsyncRegisterStoreResult:
+    mov qword ptr [r15 + 16 + r14 * 8], rax
+    mov rax, r14
+    xor rax, 1
+    mov rdx, qword ptr [r15 + rax * 8]
+    mov qword ptr [r15 + 48 + r14 * 8], rdx
+
+    mov ecx, 30000000
+    stc
+    std
+AsyncFlagsLoop:
+    pause
+    loop AsyncFlagsLoop
+    pushfq
+    pop rax
+    mov qword ptr [r15 + 32 + r14 * 8], rax
+    cld
+
+    add rsp, 72
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    ret
+RunAsyncRegisterDiagnostic ENDP
 
 END

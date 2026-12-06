@@ -2,6 +2,7 @@
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/KernelPanic.h>
 #include <System/Processes/SyscallDispatcher.h>
+#include <System/Processes/ThreadManager.h>
 #include <System/Synchronization/IrqSpinLock.h>
 #include <System/Synchronization/Preemption.h>
 
@@ -39,6 +40,10 @@ namespace Kernel::System::Interrupts
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount || handler == nullptr) return InterruptStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64)
+		if (vector == Kernel::System::Processes::SyscallInterruptVector)
+			return InterruptStatus::ReservedVector;
+#endif
 
 		HandlerLockGuard lock(HandlerLock);
 		if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
@@ -52,6 +57,10 @@ namespace Kernel::System::Interrupts
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount) return InterruptStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64)
+		if (vector == Kernel::System::Processes::SyscallInterruptVector)
+			return InterruptStatus::ReservedVector;
+#endif
 		{
 			HandlerLockGuard lock(HandlerLock);
 			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
@@ -115,7 +124,11 @@ namespace Kernel::System::Interrupts
 
 extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDispatch(
 	UINTN vector,
-	VOID_PTR interruptFrame)
+	VOID_PTR interruptFrame
+#if defined(KERNEL_ARCH_X64)
+	, VOID_PTR extendedState
+#endif
+	)
 {
 	if (vector < 32)
 	{
@@ -132,5 +145,10 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 #endif
 		)
 		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
+#if defined(KERNEL_ARCH_X64)
+	if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
+		Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(interruptFrame,
+			extendedState);
+#endif
 	return status;
 }

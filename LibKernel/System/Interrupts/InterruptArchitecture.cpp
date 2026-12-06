@@ -1,5 +1,7 @@
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
+#include <System/Processes/ThreadManager.h>
+#include <System/Synchronization/Preemption.h>
 
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 extern "C" void CDECL LoadInterruptDescriptorTable(const void* idtr);
@@ -86,7 +88,8 @@ namespace
 	BOOLEAN X2Apic = FALSE;
 	UINT8 ExtendedStateFeatures = 0;
 #if defined(KERNEL_ARCH_X64)
-	constexpr UINTN LocalTimerVector = 0x30;
+	constexpr UINTN LocalTimerVector =
+		Kernel::System::Interrupts::LocalTimerInterruptVector;
 	volatile UINT64 LocalTimerTicks = 0;
 	BOOLEAN LocalTimerRunning = FALSE;
 	Kernel::System::Interrupts::LocalTimerCallback TimerCallback = nullptr;
@@ -95,6 +98,8 @@ namespace
 	void LocalTimerInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
 	{
 		LocalTimerTicks = LocalTimerTicks + 1;
+		Kernel::System::Processes::ThreadManager::NotifyTimerInterrupt();
+		Kernel::System::Synchronization::Preemption::RequestReschedule();
 		if (TimerCallback != nullptr)
 			TimerCallback(LocalTimerCallbackContext);
 	}
@@ -152,7 +157,6 @@ namespace Kernel::System::Interrupts
 			const UINT8 istIndex = vector == 8 ? 1 : vector == 2 ? 2 : vector == 18 ? 3 : vector == 14 ? 4 : 0;
 			SetGate(vector, InterruptStubTable[vector], codeSegment, istIndex);
 		}
-		SetGate(0x80, InterruptStubTable[0x80], codeSegment, 0, 3);
 #else
 		const UINTN defaultStub = reinterpret_cast<UINTN>(&InterruptDefaultTrapStub);
 		for (UINTN vector = 0; vector < InterruptDispatcher::VectorCount; ++vector)
