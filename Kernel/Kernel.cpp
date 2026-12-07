@@ -49,6 +49,9 @@ extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
 	return static_cast<UINT32>(Kernel::System::Processes::ThreadManager::Yield());
 }
 #endif
+#if defined(KERNEL_ARCH_ARM64)
+extern "C" UINT64 VmmArm64ReadTcr();
+#endif
 
 namespace
 {
@@ -2960,6 +2963,148 @@ namespace
 		return g_timerDiagnosticsPassed;
 	}
 #endif
+
+#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
+	void WriteArm64VmmDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, BOOLEAN passed)
+	{
+		const CHAR8* text = u8"[KTEST] ";
+		while (*text != 0)
+			console.Write(text++, 1);
+		while (*name != 0)
+			console.Write(name++, 1);
+		text = passed ? u8": PASS\r\n" : u8": FAIL\r\n";
+		while (*text != 0)
+			console.Write(text++, 1);
+	}
+
+	void RunArm64VirtualMemoryDiagnostics(Kernel::System::Console& console)
+	{
+		using namespace Kernel::Memory;
+		AddressSpace firstAddressSpace;
+		AddressSpace secondAddressSpace;
+		const BOOLEAN firstCreated = VirtualMemoryManager::CreateAddressSpace(firstAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN secondCreated = VirtualMemoryManager::CreateAddressSpace(secondAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		UserPage firstPage;
+		UserPage secondPage;
+		const BOOLEAN firstPageAllocated = firstCreated &&
+			PageAllocator::AllocateUserPage(firstPage) == Status::Success;
+		const BOOLEAN secondPageAllocated = secondCreated &&
+			PageAllocator::AllocateUserPage(secondPage) == Status::Success;
+		const UINT64 firstPhysicalAddress = firstPageAllocated ? firstPage.GetPhysicalAddress() : 0;
+		const UINT64 secondPhysicalAddress = secondPageAllocated ? secondPage.GetPhysicalAddress() : 0;
+		if (firstPageAllocated)
+			*static_cast<volatile UINT8*>(firstPage.GetAddress()) = 0x5A;
+		if (secondPageAllocated)
+			*static_cast<volatile UINT8*>(secondPage.GetAddress()) = 0xA5;
+		const UINT64 firstBase = firstCreated ? firstAddressSpace.GetUserAddressBase() : 0;
+		const UINT64 secondBase = secondCreated ? secondAddressSpace.GetUserAddressBase() : 0;
+		const BOOLEAN firstMapped = firstPageAllocated && VirtualMemoryManager::MapUserPage(
+			firstAddressSpace, firstBase, static_cast<UserPage&&>(firstPage), PagePermissions::None) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN secondMapped = secondPageAllocated && VirtualMemoryManager::MapUserPage(
+			secondAddressSpace, secondBase, static_cast<UserPage&&>(secondPage), PagePermissions::None) ==
+			VirtualMemoryStatus::Success;
+		UINT64 translatedFirst = 0;
+		UINT64 translatedSecond = 0;
+		const BOOLEAN translationsIsolated = firstMapped && secondMapped && firstBase == secondBase &&
+			VirtualMemoryManager::TranslateUserAddress(firstAddressSpace, firstBase, &translatedFirst) ==
+				VirtualMemoryStatus::Success && translatedFirst == firstPhysicalAddress &&
+			VirtualMemoryManager::TranslateUserAddress(secondAddressSpace, secondBase, &translatedSecond) ==
+				VirtualMemoryStatus::Success && translatedSecond == secondPhysicalAddress &&
+			translatedFirst != translatedSecond;
+		const BOOLEAN firstSwitched = firstMapped && VirtualMemoryManager::SwitchAddressSpace(firstAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN firstValueVisible = firstSwitched &&
+			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(firstBase)) == 0x5A;
+		const BOOLEAN secondSwitched = secondMapped && VirtualMemoryManager::SwitchAddressSpace(secondAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN secondValueVisible = secondSwitched &&
+			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(secondBase)) == 0xA5;
+		const BOOLEAN returnedToKernel = VirtualMemoryManager::SwitchToKernelAddressSpace() ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN firstUnmapped = firstMapped && returnedToKernel &&
+			VirtualMemoryManager::UnmapUserPage(firstAddressSpace, firstBase) == VirtualMemoryStatus::Success;
+		const BOOLEAN secondUnmapped = secondMapped && returnedToKernel &&
+			VirtualMemoryManager::UnmapUserPage(secondAddressSpace, secondBase) == VirtualMemoryStatus::Success;
+		if (firstPage.IsValid())
+			firstPage.Release();
+		if (secondPage.IsValid())
+			secondPage.Release();
+		const BOOLEAN firstDestroyed = firstCreated && returnedToKernel &&
+			VirtualMemoryManager::DestroyAddressSpace(firstAddressSpace) == VirtualMemoryStatus::Success;
+		const BOOLEAN secondDestroyed = secondCreated && returnedToKernel &&
+			VirtualMemoryManager::DestroyAddressSpace(secondAddressSpace) == VirtualMemoryStatus::Success;
+		WriteArm64VmmDiagnosticResult(console, u8"40-bit user ranges isolate same-VA mappings",
+			firstCreated && secondCreated && translationsIsolated && firstValueVisible && secondValueVisible &&
+			firstUnmapped && secondUnmapped && firstDestroyed && secondDestroyed);
+
+		KernelVirtualRange kernelRange;
+		const BOOLEAN rangeReserved = VirtualMemoryManager::ReserveKernelVirtualRange(1, kernelRange) ==
+			VirtualMemoryStatus::Success && kernelRange.IsValid();
+		VOID_PTR kernelPage = rangeReserved ? PageAllocator::AllocatePagesZeroed(1) : nullptr;
+		const UINT64 kernelPhysicalAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(kernelPage));
+		const BOOLEAN kernelMapped = kernelPage != nullptr && VirtualMemoryManager::MapKernelPage(
+			kernelRange, 0, kernelPhysicalAddress, PagePermissions::Writable) == VirtualMemoryStatus::Success;
+		if (kernelMapped)
+			*static_cast<volatile UINT8*>(kernelPage) = 0x5A;
+		UINT64 translatedKernelAddress = 0;
+		const BOOLEAN kernelTranslation = kernelMapped && VirtualMemoryManager::TranslateKernelAddress(
+			kernelRange.GetUsableBaseAddress(), &translatedKernelAddress) == VirtualMemoryStatus::Success &&
+			translatedKernelAddress == kernelPhysicalAddress;
+		const BOOLEAN lowerGuardUnmapped = rangeReserved && VirtualMemoryManager::TranslateKernelAddress(
+			kernelRange.GetReservedBaseAddress(), &translatedKernelAddress) == VirtualMemoryStatus::AddressNotMapped;
+		const BOOLEAN upperGuardUnmapped = rangeReserved && VirtualMemoryManager::TranslateKernelAddress(
+			kernelRange.GetUpperGuardAddress(), &translatedKernelAddress) == VirtualMemoryStatus::AddressNotMapped;
+		AddressSpace sharedAddressSpace;
+		const BOOLEAN sharedCreated = kernelMapped && VirtualMemoryManager::CreateAddressSpace(sharedAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN sharedSwitched = sharedCreated && VirtualMemoryManager::SwitchAddressSpace(sharedAddressSpace) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN sharedRead = sharedSwitched &&
+			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(kernelRange.GetUsableBaseAddress())) == 0x5A;
+		if (sharedRead)
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(kernelRange.GetUsableBaseAddress())) = 0xA5;
+		const BOOLEAN sharedRootRestored = VirtualMemoryManager::SwitchToKernelAddressSpace() ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN sharedWrite = sharedRootRestored && kernelMapped &&
+			*static_cast<volatile const UINT8*>(kernelPage) == 0xA5;
+		const BOOLEAN sharedDestroyed = sharedCreated && sharedRootRestored &&
+			VirtualMemoryManager::DestroyAddressSpace(sharedAddressSpace) == VirtualMemoryStatus::Success;
+		const BOOLEAN kernelUnmapped = kernelMapped && VirtualMemoryManager::UnmapKernelPage(kernelRange, 0) ==
+			VirtualMemoryStatus::Success;
+		const BOOLEAN rangeReleased = rangeReserved && (!kernelMapped || kernelUnmapped) &&
+			VirtualMemoryManager::ReleaseKernelVirtualRange(kernelRange) == VirtualMemoryStatus::Success;
+		const BOOLEAN kernelPageFreed = kernelPage != nullptr && (!kernelMapped || kernelUnmapped) &&
+			PageAllocator::FreePages(kernelPage, 1) == Status::Success;
+		WriteArm64VmmDiagnosticResult(console, u8"shared kernel mapping, translation, and guard pages",
+			rangeReserved && kernelMapped && kernelTranslation && lowerGuardUnmapped && upperGuardUnmapped &&
+			sharedRead && sharedWrite && sharedDestroyed && kernelUnmapped && rangeReleased && kernelPageFreed);
+
+		KernelStack stack;
+		const BOOLEAN stackAllocated = stack.Allocate(2 * VirtualMemoryPageSize + 1, 64) ==
+			KernelStackStatus::Success && stack.IsAllocated();
+		const UINT64 stackBase = stack.GetUsableBaseAddress();
+		UINT64 translatedStackAddress = 0;
+		const BOOLEAN stackMapping = stackAllocated && VirtualMemoryManager::TranslateKernelAddress(
+			stackBase, &translatedStackAddress) == VirtualMemoryStatus::Success;
+		const BOOLEAN stackGuards = stackAllocated && VirtualMemoryManager::TranslateKernelAddress(
+			stack.GetLowerGuardAddress(), &translatedStackAddress) == VirtualMemoryStatus::AddressNotMapped &&
+			VirtualMemoryManager::TranslateKernelAddress(stack.GetUpperGuardAddress(), &translatedStackAddress) ==
+				VirtualMemoryStatus::AddressNotMapped;
+		if (stackAllocated)
+		{
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(stackBase)) = 0x5A;
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(stack.GetTopAddress() - 1)) = 0xA5;
+		}
+		const BOOLEAN stackReleased = stackAllocated && stack.Release() == KernelStackStatus::Success;
+		const BOOLEAN stackUnmapped = stackReleased && VirtualMemoryManager::TranslateKernelAddress(
+			stackBase, &translatedStackAddress) == VirtualMemoryStatus::AddressNotMapped;
+		WriteArm64VmmDiagnosticResult(console, u8"guarded ARM64 kernel-stack allocation and release",
+			stackMapping && stackGuards && stackReleased && stackUnmapped && !stack.HasResources());
+	}
+#endif
 }
 
 namespace kernel
@@ -3062,6 +3207,27 @@ namespace kernel
 			WriteDecimal(console, static_cast<UINTN>(virtualMemoryStatus));
 			constexpr CHAR8 virtualMemoryFailureSuffix[] = u8").\r\n";
 			console.Write(virtualMemoryFailureSuffix, sizeof(virtualMemoryFailureSuffix) - 1);
+#if defined(KERNEL_ARCH_ARM64)
+			if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::UnsupportedPagingMode)
+			{
+				const UINT64 tcr = VmmArm64ReadTcr();
+				console.Write(u8"ARM64 TCR_EL1: T0SZ=");
+				WriteDecimal(console, tcr & 0x3Fu);
+				console.Write(u8" TG0=");
+				WriteDecimal(console, (tcr >> 14) & 0x3u);
+				console.Write(u8" IPS=");
+				WriteDecimal(console, (tcr >> 32) & 0x7u);
+				console.Write(u8" EPD0=");
+				WriteDecimal(console, (tcr >> 7) & 0x1u);
+				console.Write(u8" TBI0=");
+				WriteDecimal(console, (tcr >> 37) & 0x1u);
+				console.Write(u8" DS=");
+				WriteDecimal(console, (tcr >> 59) & 0x1u);
+				console.Write(u8"\r\n");
+			}
+			else if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::UnsupportedPageTableStructure)
+				console.Write(u8"ARM64 firmware page tables use an unsupported descriptor shape.\r\n");
+#endif
 #if defined(KERNEL_ARCH_X64)
 			return;
 #else
@@ -3069,6 +3235,15 @@ namespace kernel
 			console.Write(retainedFirmwareMappings, sizeof(retainedFirmwareMappings) - 1);
 #endif
 		}
+#if defined(KERNEL_ARCH_ARM64)
+		else
+		{
+			console.Write(u8"ARM64 virtual memory initialized.\r\n");
+#if defined(_DEBUG)
+			RunArm64VirtualMemoryDiagnostics(console);
+#endif
+		}
+#endif
 #if defined(KERNEL_ARCH_X64)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{

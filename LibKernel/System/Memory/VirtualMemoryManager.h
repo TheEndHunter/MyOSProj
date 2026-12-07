@@ -26,7 +26,8 @@ namespace Kernel::Memory
 		AddressSpaceActive,
 		KernelRangeUnavailable,
 		KernelRangeStillMapped,
-		AllocatorFailure
+		AllocatorFailure,
+		UnsupportedPageTableStructure
 	};
 
 	enum class PagePermissions : UINT8
@@ -130,7 +131,9 @@ namespace Kernel::Memory
 		UINT64 PageTableRoot = 0;
 		UINT64 UserAddressBase = 0;
 		UINT64 UserAddressSize = 0;
-		UINT8 UserPml4Index = 0;
+		UINT16 UserPml4Index = 0;
+		UINT16 UserLevel1Index = 0;
+		BOOLEAN UserUsesPrivateLevel1 = FALSE;
 		BOOLEAN IsValid = FALSE;
 	};
 

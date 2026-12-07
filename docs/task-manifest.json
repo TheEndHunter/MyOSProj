@@ -7,7 +7,7 @@
       "file": "Tasks/B01-restore-reproducible-build-matrix.md",
       "prerequisites": [],
       "wave": 1,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B01",
@@ -37,7 +37,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "BLOCKED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B03"

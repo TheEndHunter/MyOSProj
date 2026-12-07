@@ -4,7 +4,7 @@
 
 **Prerequisites:** B01
 
-**Wave:** 2 | **Status:** VERIFIED (2026-12-06)
+**Wave:** 2 | **Status:** VERIFIED (revalidated 2026-12-07)
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -37,3 +37,25 @@ Implement only the behavior specified below. Inspect these source areas first: K
 ## Provenance (historical, not required agent reading)
 - Managed Runtime Interfaces/ALL-TASKS.md#B02
 - OS Event Model Design/T00-restore-reproducible-build-and-runtime-evidence.md
+
+## Revalidation evidence (2026-12-07)
+
+- Base/pinned baseline: `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. Checkout HEAD: `16e6ca826bc65af2e5f2561337be34c38e1afe99`. B01 prerequisite is VERIFIED. Existing harness and prior records were present, so no implementation rewrite was needed.
+- Harness self-test: **PASS**, exit 0. It verified synthetic KTEST FAIL, missing suite marker, timeout rejection, feature-SKIP classification and expected-fatal mode.
+
+  ```powershell
+  & '.\Tests\run-kernel-regression.ps1' -SelfTest
+  ```
+
+- Fresh baseline capture command: **PASS**, exit 0, QEMU 11.1.0, TCG/q35, OVMF, 4096 MiB, 90-second timeout. Each CPU model completed with an overall suite marker and zero KTEST failures.
+
+  ```powershell
+  & '.\Tests\run-kernel-regression.ps1' -QemuPath 'C:\Program Files\qemu\qemu-system-x86_64.exe' -ImageDirectory '.\bin\x64\Debug' -OvmfDirectory '.\Tools\x64\QemuRunner\OVMF_BIN\Latest\x64\debug' -TimeoutSeconds 90
+  ```
+
+  | CPU model | Result | PASS | SKIP | FAIL | Capture directory |
+  |---|---|---:|---:|---:|---|
+  | `max` | PASS | 85 | 1 unsupported (invariant TSC) | 0 | `%LOCALAPPDATA%\MyOSProj\KernelRegression\20261207-174728-457-max-3c43b1b8` |
+  | `qemu64` | PASS | 82 | 4 unsupported (XSAVE/AVX/TSC) | 0 | `%LOCALAPPDATA%\MyOSProj\KernelRegression\20261207-174744-019-qemu64-d7fa151e` |
+
+- Both captures contain independent EFI/LIBS/SYS disk directories, a per-run OVMF variable store, `serial.log`, `command.txt`, and `result.json`; both stdout/stderr files were empty. Artifacts remain outside the repository. No ARM64/x86 QEMU run or real expected-fatal fixture was performed. No kernel behavior or public ABI changed.

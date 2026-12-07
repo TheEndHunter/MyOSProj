@@ -350,27 +350,22 @@ namespace
 namespace Kernel::Memory
 {
 #if defined(KERNEL_ARCH_X64)
-	static VirtualMemoryStatus ReleaseClonedPageTableTree(UINT64 tablePhysicalAddress, UINTN level, UINT64 clonedRootPhysicalAddress);
-	static VirtualMemoryStatus ClonePageTableTree(UINT64 sourcePhysicalAddress, UINTN level, UINT64 sourceRootPhysicalAddress, UINT64 clonedRootPhysicalAddress, UINT64* clonedPhysicalAddress);
-#endif
-
-#if defined(KERNEL_ARCH_X64)
 	static KernelStackStatus MapKernelStackStatus(VirtualMemoryStatus status)
 	{
 		switch (status)
 		{
-		case VirtualMemoryStatus::UnsupportedArchitecture:
-			return KernelStackStatus::UnsupportedArchitecture;
-		case VirtualMemoryStatus::NotInitialized:
-			return KernelStackStatus::NotInitialized;
-		case VirtualMemoryStatus::OutOfMemory:
-			return KernelStackStatus::OutOfMemory;
-		case VirtualMemoryStatus::InvalidParameters:
-			return KernelStackStatus::InvalidParameters;
-		default:
-			return KernelStackStatus::MappingFailure;
+		case VirtualMemoryStatus::UnsupportedArchitecture: return KernelStackStatus::UnsupportedArchitecture;
+		case VirtualMemoryStatus::NotInitialized: return KernelStackStatus::NotInitialized;
+		case VirtualMemoryStatus::OutOfMemory: return KernelStackStatus::OutOfMemory;
+		case VirtualMemoryStatus::InvalidParameters: return KernelStackStatus::InvalidParameters;
+		default: return KernelStackStatus::MappingFailure;
 		}
 	}
+#endif
+
+#if defined(KERNEL_ARCH_X64)
+	static VirtualMemoryStatus ReleaseClonedPageTableTree(UINT64 tablePhysicalAddress, UINTN level, UINT64 clonedRootPhysicalAddress);
+	static VirtualMemoryStatus ClonePageTableTree(UINT64 sourcePhysicalAddress, UINTN level, UINT64 sourceRootPhysicalAddress, UINT64 clonedRootPhysicalAddress, UINT64* clonedPhysicalAddress);
 #endif
 
 	UINT64 AddressSpace::GetUserAddressBase() const
@@ -482,7 +477,6 @@ namespace Kernel::Memory
 			}
 			++MappedPageCount;
 		}
-
 		return KernelStackStatus::Success;
 #endif
 	}
@@ -492,7 +486,6 @@ namespace Kernel::Memory
 		if (ExecutionContextReferenceCount != 0)
 			return KernelStackStatus::ExecutionContextActive;
 		BOOLEAN pageTableCleanupFailed = FALSE;
-
 		while (MappedPageCount != 0)
 		{
 			const UINTN pageIndex = MappedPageCount - 1;
@@ -508,7 +501,6 @@ namespace Kernel::Memory
 			}
 			--MappedPageCount;
 		}
-
 		while (PageCount != 0)
 		{
 			const UINTN pageIndex = PageCount - 1;
@@ -518,18 +510,15 @@ namespace Kernel::Memory
 			PhysicalPages[pageIndex] = 0;
 			--PageCount;
 		}
-
 		if (VirtualRange.IsValid() &&
 			VirtualMemoryManager::ReleaseKernelVirtualRange(VirtualRange) != VirtualMemoryStatus::Success)
 			return KernelStackStatus::MappingFailure;
-
 		if (PhysicalPages != nullptr)
 		{
 			if (KernelHeapAllocator::Free(PhysicalPages) != Status::Success)
 				return KernelStackStatus::AllocatorFailure;
 			PhysicalPages = nullptr;
 		}
-
 		RequestedSize = 0;
 		Alignment = 0;
 		return pageTableCleanupFailed ? KernelStackStatus::MappingFailure : KernelStackStatus::Success;
@@ -537,9 +526,7 @@ namespace Kernel::Memory
 
 	KernelStackStatus KernelStack::RetainForExecutionContext()
 	{
-		if (!IsAllocated())
-			return KernelStackStatus::InvalidParameters;
-		if (ExecutionContextReferenceCount == static_cast<UINTN>(-1))
+		if (!IsAllocated() || ExecutionContextReferenceCount == static_cast<UINTN>(-1))
 			return KernelStackStatus::InvalidParameters;
 		++ExecutionContextReferenceCount;
 		return KernelStackStatus::Success;
@@ -553,55 +540,22 @@ namespace Kernel::Memory
 		return KernelStackStatus::Success;
 	}
 
-	UINT64 KernelStack::GetLowerGuardAddress() const
-	{
-		return VirtualRange.GetReservedBaseAddress();
-	}
-
-	UINT64 KernelStack::GetUsableBaseAddress() const
-	{
-		return VirtualRange.GetUsableBaseAddress();
-	}
-
+	UINT64 KernelStack::GetLowerGuardAddress() const { return VirtualRange.GetReservedBaseAddress(); }
+	UINT64 KernelStack::GetUsableBaseAddress() const { return VirtualRange.GetUsableBaseAddress(); }
 	UINT64 KernelStack::GetTopAddress() const
 	{
-		return VirtualRange.IsValid()
-			? VirtualRange.GetUsableBaseAddress() + static_cast<UINT64>(VirtualRange.GetUsablePageCount()) *
-				VirtualMemoryPageSize
-			: 0;
+		return VirtualRange.IsValid() ? VirtualRange.GetUsableBaseAddress() +
+			static_cast<UINT64>(VirtualRange.GetUsablePageCount()) * VirtualMemoryPageSize : 0;
 	}
-
-	UINT64 KernelStack::GetUpperGuardAddress() const
-	{
-		return VirtualRange.GetUpperGuardAddress();
-	}
-
-	UINTN KernelStack::GetRequestedSize() const
-	{
-		return RequestedSize;
-	}
-
-	UINTN KernelStack::GetMappedSize() const
-	{
-		return PageCount * VirtualMemoryPageSize;
-	}
-
-	UINTN KernelStack::GetAlignment() const
-	{
-		return Alignment;
-	}
-
-	UINTN KernelStack::GetExecutionContextReferenceCount() const
-	{
-		return ExecutionContextReferenceCount;
-	}
-
+	UINT64 KernelStack::GetUpperGuardAddress() const { return VirtualRange.GetUpperGuardAddress(); }
+	UINTN KernelStack::GetRequestedSize() const { return RequestedSize; }
+	UINTN KernelStack::GetMappedSize() const { return PageCount * VirtualMemoryPageSize; }
+	UINTN KernelStack::GetAlignment() const { return Alignment; }
+	UINTN KernelStack::GetExecutionContextReferenceCount() const { return ExecutionContextReferenceCount; }
 	BOOLEAN KernelStack::IsAllocated() const
 	{
-		return VirtualRange.IsValid() && PhysicalPages != nullptr && PageCount != 0 &&
-			MappedPageCount == PageCount;
+		return VirtualRange.IsValid() && PhysicalPages != nullptr && PageCount != 0 && MappedPageCount == PageCount;
 	}
-
 	BOOLEAN KernelStack::HasResources() const
 	{
 		return VirtualRange.IsValid() || PhysicalPages != nullptr || PageCount != 0 || MappedPageCount != 0;

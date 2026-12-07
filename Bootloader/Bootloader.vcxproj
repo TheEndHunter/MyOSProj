@@ -142,13 +142,12 @@
       <ResourceOutputFileName />
     </ManifestResourceCompile>
   </ItemDefinitionGroup>
-
-<ItemDefinitionGroup Condition="'$(Platform)'=='ARM64'">
-	<PostBuildEvent>
-		<Command>powershell -NoProfile -ExecutionPolicy Bypass -Command "$p='$(TargetPath)'; $b=[System.IO.File]::ReadAllBytes($p); $pe=[BitConverter]::ToInt32($b,0x3C); $b[$pe+0x5C]=10; $b[$pe+0x5D]=0; $csumOff=$pe+0x58; [Array]::Clear($b,$csumOff,4); $sum=0L; for($i=0;$i -lt $b.Length;$i+=2){ $w=[uint16]$b[$i]; if($i+1 -lt $b.Length){ $w=$w -bor ([uint16]$b[$i+1] -shl 8) }; $sum+=$w; $sum=($sum -band 0xFFFF)+($sum -shr 16) }; $sum=(($sum -band 0xFFFF)+($sum -shr 16)) + $b.Length; [BitConverter]::GetBytes([uint32]$sum).CopyTo($b,$csumOff); [System.IO.File]::WriteAllBytes($p,$b)"</Command>
-		<Message>Patching PE Subsystem to EFI_APPLICATION (10) and updating PE checksum...</Message>
-	</PostBuildEvent>
-</ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)'=='ARM64'">
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -Command "$p='$(TargetPath)'; $b=[System.IO.File]::ReadAllBytes($p); $pe=[BitConverter]::ToInt32($b,0x3C); $b[$pe+0x5C]=10; $b[$pe+0x5D]=0; $csumOff=$pe+0x58; [Array]::Clear($b,$csumOff,4); $sum=0L; for($i=0;$i -lt $b.Length;$i+=2){ $w=[uint16]$b[$i]; if($i+1 -lt $b.Length){ $w=$w -bor ([uint16]$b[$i+1] -shl 8) }; $sum+=$w; $sum=($sum -band 0xFFFF)+($sum -shr 16) }; $sum=(($sum -band 0xFFFF)+($sum -shr 16)) + $b.Length; [BitConverter]::GetBytes([uint32]$sum).CopyTo($b,$csumOff); [System.IO.File]::WriteAllBytes($p,$b)"</Command>
+      <Message>Patching PE Subsystem to EFI_APPLICATION (10) and updating PE checksum...</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -174,24 +173,24 @@
       <IgnoreStandardIncludePath>true</IgnoreStandardIncludePath>
       <ExceptionHandling>false</ExceptionHandling>
     </ClCompile>
-	  <Link>
-		  <SubSystem>Native</SubSystem>
-		  <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
-		  <EntryPointSymbol>EfiMain</EntryPointSymbol>
-		  <AllowIsolation>
-		  </AllowIsolation>
-		  <EnableUAC>false</EnableUAC>
-		  <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-		  <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
-		  <RandomizedBaseAddress>true</RandomizedBaseAddress>
-		  <HighEntropyVA>false</HighEntropyVA>
-		  <DataExecutionPrevention>false</DataExecutionPrevention>
-		  <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
-		  <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-		  <AssemblyDebug>true</AssemblyDebug>
-		  <LargeAddressAware>true</LargeAddressAware>
-	  </Link>
-	  <Manifest>
+    <Link>
+      <SubSystem>Native</SubSystem>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+      <EntryPointSymbol>EfiMain</EntryPointSymbol>
+      <AllowIsolation>
+      </AllowIsolation>
+      <EnableUAC>false</EnableUAC>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <HighEntropyVA>false</HighEntropyVA>
+      <DataExecutionPrevention>false</DataExecutionPrevention>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <AssemblyDebug>true</AssemblyDebug>
+      <LargeAddressAware>true</LargeAddressAware>
+    </Link>
+    <Manifest>
       <OutputManifestFile />
     </Manifest>
     <ManifestResourceCompile>
@@ -223,26 +222,25 @@
       <IgnoreStandardIncludePath>true</IgnoreStandardIncludePath>
       <ExceptionHandling>false</ExceptionHandling>
     </ClCompile>
-	  <Link>
-		  <SubSystem>Native</SubSystem>
-		  <EnableCOMDATFolding>true</EnableCOMDATFolding>
-		  <OptimizeReferences>true</OptimizeReferences>
-		  <GenerateDebugInformation>
-		  </GenerateDebugInformation>
-		  <EntryPointSymbol>EfiMain</EntryPointSymbol>
-		  <AllowIsolation>
-		  </AllowIsolation>
-		  <EnableUAC>false</EnableUAC>
-		  <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
-		  <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
-		  <RandomizedBaseAddress>true</RandomizedBaseAddress>
-		  <HighEntropyVA>false</HighEntropyVA>
-		  <DataExecutionPrevention>false</DataExecutionPrevention>
-		  <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
-		  <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-		  <LargeAddressAware>true</LargeAddressAware>
-	  </Link>
-
+    <Link>
+      <SubSystem>EFI Application</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>
+      </GenerateDebugInformation>
+      <EntryPointSymbol>EfiMain</EntryPointSymbol>
+      <AllowIsolation>
+      </AllowIsolation>
+      <EnableUAC>false</EnableUAC>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <HighEntropyVA>false</HighEntropyVA>
+      <DataExecutionPrevention>false</DataExecutionPrevention>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <LargeAddressAware>true</LargeAddressAware>
+    </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <ClCompile>
@@ -271,7 +269,7 @@
       <ExceptionHandling>false</ExceptionHandling>
     </ClCompile>
     <Link>
-      <SubSystem>EFI Application</SubSystem>
+      <SubSystem>Native</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>
@@ -282,12 +280,13 @@
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <AdditionalDependencies>$(SolutionDir)bin\$(Platform)\$(Configuration)\Libs\UEFI$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <RandomizedBaseAddress></RandomizedBaseAddress>
+      <RandomizedBaseAddress>
+      </RandomizedBaseAddress>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
       <LargeAddressAware>true</LargeAddressAware>
-	  <AdditionalOptions>/DYNAMICBASE %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/DYNAMICBASE %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

@@ -252,6 +252,7 @@
     <ClCompile Include="System\Memory\KernelHeapAllocator.cpp" />
     <ClCompile Include="System\Environment\Unicode.cpp" />
     <ClCompile Include="System\Graphics\KernelGraphics.cpp" />
+    <ClCompile Include="System\Memory\KernelStack.cpp" />
     <ClCompile Include="System\Memory\PageAllocator.cpp" />
     <ClCompile Include="System\Memory\VirtualMemoryManager.cpp" />
     <ClCompile Include="System\Memory\VirtualMemoryManagerARM64.cpp" />

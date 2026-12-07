@@ -20,7 +20,7 @@ Reviewed commit [91232f6](https://github.com/TheEndHunter/MyOSProj/commit/91232f
 
 ## Evidence not independently reproduced
 
-Roadmaps report clean x64 Debug build and QEMU TCG/q35/OVMF `max` / `qemu64`: 70 KTest lines each, zero reported failures, overall PASS. `max` exercises AVX; `qemu64` FXSAVE with unsupported AVX skipped; both HPET with invariant-TSC skip. Latest Release x64, Debug ARM64 and Debug Win32 rebuild attempts blocked before compilation by missing Microsoft.Cpp.Default.props under dotnet msbuild. Earlier successful builds do not establish latest build status. ARM64 EFI linker LNK1246/LNK1295 unresolved. No independent build, serial-log verification, full source audit or repository writes performed when generating these files.
+Roadmaps report clean x64 Debug build and QEMU TCG/q35/OVMF `max` / `qemu64`: 70 KTest lines each, zero reported failures, overall PASS. `max` exercises AVX; `qemu64` FXSAVE with unsupported AVX skipped; both HPET with invariant-TSC skip. Latest Release x64, Debug ARM64 and Debug Win32 rebuild attempts blocked before compilation by missing Microsoft.Cpp.Default.props under dotnet msbuild. Earlier successful builds do not establish latest build status. ARM64 EFI linker LNK1246/LNK1295 was unresolved at the time this baseline was recorded; subsequent B03 evidence records a successful ARM64 Release Bootloader build and post-patch PE-header verification. No independent build, serial-log verification, full source audit or repository writes performed when generating these files.
 
 ## Scope boundaries
 
