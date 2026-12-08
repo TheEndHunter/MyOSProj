@@ -37,7 +37,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "BLOCKED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B03"
@@ -51,7 +51,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "IMPLEMENTED_UNVALIDATED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B04"

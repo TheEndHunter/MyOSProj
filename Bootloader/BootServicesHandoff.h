@@ -191,13 +191,15 @@ namespace Bootloader::Handoff
 		Efi::Handle imageHandle,
 		Efi::SystemTable* systemTable,
 		const Boot::BootInformation& handoffDetails,
+		BOOLEAN* bootServicesUnavailable,
 		Boot::BootInformation** bootInformation)
 	{
 		constexpr UINTN maximumExitAttempts = 16;
 
-		if (bootInformation == nullptr)
+		if (bootInformation == nullptr || bootServicesUnavailable == nullptr)
 			return Efi::Status::InvalidParameter;
 		*bootInformation = nullptr;
+		*bootServicesUnavailable = FALSE;
 
 		if (systemTable == nullptr || systemTable->BootServices == nullptr || imageHandle == nullptr)
 			return Efi::Status::InvalidParameter;
@@ -213,16 +215,19 @@ namespace Bootloader::Handoff
 			handoffDetails.KernelImageSize > static_cast<UINT64>(-1) - handoffDetails.KernelImageBase ||
 			handoffDetails.KernelEntryPoint - handoffDetails.KernelImageBase >= handoffDetails.KernelImageSize ||
 			handoffDetails.CurrentStackPointer == 0 || handoffDetails.CurrentStackPointer > maximumValue ||
-			(handoffDetails.PageTableRoot != 0 && handoffDetails.PageTableRoot > maximumValue))
+			(handoffDetails.PageTableRoot != 0 && (handoffDetails.PageTableRoot > maximumValue ||
+				handoffDetails.PageTableRoot % 4096 != 0)))
 			return Efi::Status::InvalidParameter;
 
 		if (handoffDetails.KernelImageBase > maximumValue || handoffDetails.KernelImageSize > maximumValue - handoffDetails.KernelImageBase ||
 			handoffDetails.ReservedRangeCount > maximumValue / sizeof(Boot::ReservedRange) ||
 			(handoffDetails.ReservedRangeCount != 0 && (handoffDetails.ReservedRangesAddress == 0 ||
 				handoffDetails.ReservedRangesAddress > maximumValue ||
+				handoffDetails.ReservedRangesAddress % alignof(Boot::ReservedRange) != 0 ||
 				handoffDetails.ReservedRangeCount * sizeof(Boot::ReservedRange) > maximumValue - handoffDetails.ReservedRangesAddress)) ||
 			handoffDetails.BootModuleCount > maximumValue / sizeof(Boot::BootModule) ||
 			(handoffDetails.BootModuleCount != 0 && (handoffDetails.BootModulesAddress == 0 || handoffDetails.BootModulesAddress > maximumValue ||
+				handoffDetails.BootModulesAddress % alignof(Boot::BootModule) != 0 ||
 				handoffDetails.BootModuleCount * sizeof(Boot::BootModule) > maximumValue - handoffDetails.BootModulesAddress)))
 			return Efi::Status::InvalidParameter;
 
@@ -231,7 +236,12 @@ namespace Bootloader::Handoff
 		for (UINT64 index = 0; index < handoffDetails.ReservedRangeCount; ++index)
 		{
 			const Boot::ReservedRange& range = requestedRanges[index];
-			if (range.Size == 0 || range.BaseAddress > maximumValue || range.Size > maximumValue - range.BaseAddress)
+			const UINT32 knownFlags = static_cast<UINT32>(Boot::ReservedRangeFlags::PreserveUntilKernelOwns) |
+				static_cast<UINT32>(Boot::ReservedRangeFlags::ReclaimableAfterBootInformationCopied) |
+				static_cast<UINT32>(Boot::ReservedRangeFlags::NeverReclaim);
+			if (range.Size == 0 || range.BaseAddress > maximumValue || range.Size > maximumValue - range.BaseAddress ||
+				static_cast<UINT32>(range.Type) > static_cast<UINT32>(Boot::ReservedRangeType::Other) ||
+				(static_cast<UINT32>(range.Flags) & ~knownFlags) != 0)
 				return Efi::Status::InvalidParameter;
 		}
 
@@ -240,8 +250,38 @@ namespace Bootloader::Handoff
 		for (UINT64 index = 0; index < handoffDetails.BootModuleCount; ++index)
 		{
 			const Boot::BootModule& module = modules[index];
+			const UINT32 moduleFlags = static_cast<UINT32>(module.Flags);
+			const UINT32 knownModuleFlags = static_cast<UINT32>(Boot::BootModuleFlags::Required) |
+				static_cast<UINT32>(Boot::BootModuleFlags::Optional);
 			if (module.PhysicalAddress == 0 || module.FileSize == 0 || module.AllocationSize < module.FileSize ||
-				module.PhysicalAddress > maximumValue || module.AllocationSize > maximumValue - module.PhysicalAddress)
+				module.PhysicalAddress > maximumValue || module.AllocationSize > maximumValue - module.PhysicalAddress ||
+				static_cast<UINT32>(module.Type) > static_cast<UINT32>(Boot::BootModuleType::BinaryData) ||
+				(moduleFlags & ~knownModuleFlags) != 0 || moduleFlags == knownModuleFlags)
+				return Efi::Status::InvalidParameter;
+		}
+
+		const UINT64 reservedRangesSize = handoffDetails.ReservedRangeCount * sizeof(Boot::ReservedRange);
+		const UINT64 bootModulesSize = handoffDetails.BootModuleCount * sizeof(Boot::BootModule);
+		const auto overlaps = [](UINT64 firstBase, UINT64 firstSize, UINT64 secondBase, UINT64 secondSize)
+		{
+			return firstBase < secondBase + secondSize && secondBase < firstBase + firstSize;
+		};
+		const UINT64 handoffDetailsAddress = reinterpret_cast<UINT64>(&handoffDetails);
+		if ((handoffDetails.ReservedRangeCount != 0 && overlaps(handoffDetailsAddress, sizeof(handoffDetails),
+			handoffDetails.ReservedRangesAddress, reservedRangesSize)) ||
+			(handoffDetails.BootModuleCount != 0 && overlaps(handoffDetailsAddress, sizeof(handoffDetails),
+				handoffDetails.BootModulesAddress, bootModulesSize)) ||
+			(handoffDetails.ReservedRangeCount != 0 && handoffDetails.BootModuleCount != 0 &&
+				overlaps(handoffDetails.ReservedRangesAddress, reservedRangesSize,
+					handoffDetails.BootModulesAddress, bootModulesSize)))
+			return Efi::Status::InvalidParameter;
+		for (UINT64 index = 0; index < handoffDetails.BootModuleCount; ++index)
+		{
+			const Boot::BootModule& module = modules[index];
+			if (overlaps(module.PhysicalAddress, module.AllocationSize, handoffDetailsAddress, sizeof(handoffDetails)) ||
+				(handoffDetails.ReservedRangeCount != 0 && overlaps(module.PhysicalAddress, module.AllocationSize,
+					handoffDetails.ReservedRangesAddress, reservedRangesSize)) ||
+				overlaps(module.PhysicalAddress, module.AllocationSize, handoffDetails.BootModulesAddress, bootModulesSize))
 				return Efi::Status::InvalidParameter;
 		}
 
@@ -255,6 +295,13 @@ namespace Bootloader::Handoff
 		{
 			ReleaseHandoffBuffers(services, buffers);
 			services->FreePool(informationBuffer);
+		};
+		BOOLEAN exitAttemptFailed = FALSE;
+		const auto releaseAllocationsIfSafe = [&]
+		{
+			// After a failed ExitBootServices call, only GetMemoryMap and ExitBootServices remain safe.
+			if (!exitAttemptFailed)
+				releaseAllocations();
 		};
 
 		auto* info = static_cast<Boot::BootInformation*>(informationBuffer);
@@ -300,9 +347,11 @@ namespace Bootloader::Handoff
 				&descriptorVersion);
 			if (status == Efi::Status::BufferTooSmall)
 			{
+				if (exitAttemptFailed)
+					return status;
 				if (descriptorSize < sizeof(Efi::MemoryDescriptor) || mapSize <= buffers.MemoryMapCapacity)
 				{
-					releaseAllocations();
+					releaseAllocationsIfSafe();
 					return Efi::Status::CompromisedData;
 				}
 				HandoffBuffers grownBuffers{};
@@ -310,7 +359,7 @@ namespace Bootloader::Handoff
 					static_cast<UINTN>(handoffDetails.ReservedRangeCount), static_cast<UINTN>(handoffDetails.BootModuleCount), grownBuffers);
 				if (status != Efi::Status::Success)
 				{
-					releaseAllocations();
+					releaseAllocationsIfSafe();
 					return status;
 				}
 				ReleaseHandoffBuffers(services, buffers);
@@ -319,19 +368,19 @@ namespace Bootloader::Handoff
 			}
 			if (status != Efi::Status::Success)
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return status;
 			}
 			if (descriptorSize < sizeof(Efi::MemoryDescriptor) || mapSize > buffers.MemoryMapCapacity || mapSize % descriptorSize != 0)
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return Efi::Status::CompromisedData;
 			}
 
 			const UINTN regionCount = mapSize / descriptorSize;
 			if (regionCount > buffers.RegionCapacity)
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return Efi::Status::BadBufferSize;
 			}
 			const UINT8* descriptorBytes = static_cast<const UINT8*>(buffers.MemoryMap);
@@ -344,7 +393,7 @@ namespace Bootloader::Handoff
 				const UINT64 attributes = static_cast<UINT64>(descriptor->Attribute);
 				if (pageCount > static_cast<UINT64>(-1) / 4096 || baseAddress > static_cast<UINT64>(-1) - pageCount * 4096)
 				{
-					releaseAllocations();
+					releaseAllocationsIfSafe();
 					return Efi::Status::CompromisedData;
 				}
 				regions[index].BaseAddress = baseAddress;
@@ -374,7 +423,7 @@ namespace Bootloader::Handoff
 				if (!appendReservedRange(requestedRanges[index].BaseAddress, requestedRanges[index].Size,
 					requestedRanges[index].Type, requestedRanges[index].Flags))
 				{
-					releaseAllocations();
+					releaseAllocationsIfSafe();
 					return Efi::Status::BadBufferSize;
 				}
 			}
@@ -383,7 +432,7 @@ namespace Bootloader::Handoff
 					handoffDetails.BootModuleCount * sizeof(Boot::BootModule), Boot::ReservedRangeType::BootModuleDescriptors,
 					Boot::ReservedRangeFlags::PreserveUntilKernelOwns))
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return Efi::Status::BadBufferSize;
 			}
 			for (UINT64 index = 0; index < handoffDetails.BootModuleCount; ++index)
@@ -391,7 +440,7 @@ namespace Bootloader::Handoff
 				if (!appendReservedRange(modules[index].PhysicalAddress, modules[index].AllocationSize,
 					Boot::ReservedRangeType::BootModuleData, Boot::ReservedRangeFlags::PreserveUntilKernelOwns))
 				{
-					releaseAllocations();
+					releaseAllocationsIfSafe();
 					return Efi::Status::BadBufferSize;
 				}
 			}
@@ -405,7 +454,7 @@ namespace Bootloader::Handoff
 				!appendReservedRange(reinterpret_cast<UINT64>(buffers.ReservedRanges), buffers.ReservedRangeCapacity * sizeof(Boot::ReservedRange),
 					Boot::ReservedRangeType::ReservedRangeDescriptors, Boot::ReservedRangeFlags::ReclaimableAfterBootInformationCopied))
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return Efi::Status::BadBufferSize;
 			}
 
@@ -430,7 +479,7 @@ namespace Bootloader::Handoff
 			}
 			if (!foundStack || !foundPageTables)
 			{
-				releaseAllocations();
+				releaseAllocationsIfSafe();
 				return Efi::Status::CompromisedData;
 			}
 
@@ -440,20 +489,26 @@ namespace Bootloader::Handoff
 			info->ReservedRangesAddress = reinterpret_cast<UINT64>(buffers.ReservedRanges);
 			info->ReservedRangeCount = reservedRangeCount;
 			info->FirmwareMemoryMapVersion = descriptorVersion;
+			if (!MyOS::BootProtocol::IsValidBootInformation(info))
+			{
+				releaseAllocationsIfSafe();
+				return Efi::Status::CompromisedData;
+			}
 			status = services->ExitBootServices(imageHandle, mapKey);
 			if (status == Efi::Status::Success)
 			{
 				*bootInformation = info;
 				return status;
 			}
+			exitAttemptFailed = TRUE;
+			*bootServicesUnavailable = TRUE;
 			if (status != Efi::Status::InvalidParameter)
 			{
-				releaseAllocations();
 				return status;
 			}
 		}
 
-		releaseAllocations();
+		releaseAllocationsIfSafe();
 		return Efi::Status::NotReady;
 	}
 }

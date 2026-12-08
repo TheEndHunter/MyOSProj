@@ -52,3 +52,10 @@ binInt
 /scripts/convert-docs.ps1
 /scripts/create-branch.ps1
 /scripts/fix-html-tables.ps1
+/OVMF_BIN
+*.zip
+*.log
+!/Assets/*.zip
+*.txt
+!/Assets/*.txt
+!/docs/*.txt

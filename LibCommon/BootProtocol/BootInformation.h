@@ -102,6 +102,15 @@ namespace MyOS::BootProtocol
 		Optional = 1u << 1
 	};
 
+	enum class BootDeviceFlags : UInt32
+	{
+		None = 0,
+		HasDeviceIdentifier = 1u << 0,
+		HasPartitionBounds = 1u << 1,
+		HasPartitionTypeGuid = 1u << 2,
+		HasPartitionUniqueGuid = 1u << 3
+	};
+
 #pragma pack(push, 8)
 	struct alignas(8) Guid
 	{
@@ -157,6 +166,7 @@ namespace MyOS::BootProtocol
 
 	struct alignas(8) BootDeviceInformation
 	{
+		// Flags describe which identity fields below were obtained from firmware.
 		UInt32 Flags;
 		UInt32 InterfaceType;
 		UInt64 DeviceIdentifier;
@@ -204,7 +214,8 @@ namespace MyOS::BootProtocol
 	inline bool IsValidHeader(const BootInformation* information)
 	{
 		UInt64 kernelEndAddress;
-		if (information == nullptr || information->Magic != BootInformationMagic ||
+		if (information == nullptr || reinterpret_cast<UInt64>(information) % alignof(BootInformation) != 0 ||
+			information->Magic != BootInformationMagic ||
 			information->Version != BootInformationVersion || information->StructureSize < sizeof(BootInformation) ||
 			information->CpuArchitecture == Architecture::Unknown ||
 			(information->Flags & BootInformationFlags::AddressValuesArePhysical) == BootInformationFlags::None ||
@@ -243,6 +254,193 @@ namespace MyOS::BootProtocol
 				information->BootModulesAddress > maximumValue - information->BootModuleCount * sizeof(BootModule) ||
 				information->BootModulesAddress % alignof(BootModule) != 0))
 			return false;
+
+		return true;
+	}
+
+	inline bool IsValidBootInformation(const BootInformation* information)
+	{
+		if (!IsValidHeader(information))
+			return false;
+
+		const UInt64 informationAddress = reinterpret_cast<UInt64>(information);
+		const UInt64 maximumPointerAddress = sizeof(void*) == sizeof(UInt32)
+			? static_cast<UInt64>(0xFFFFFFFFu) : ~static_cast<UInt64>(0);
+		const UInt32 knownInformationFlags = static_cast<UInt32>(BootInformationFlags::AddressValuesArePhysical) |
+			static_cast<UInt32>(BootInformationFlags::MemoryRegionsAreNormalized) |
+			static_cast<UInt32>(BootInformationFlags::HasFramebuffer) |
+			static_cast<UInt32>(BootInformationFlags::HasCurrentStackPointer) |
+			static_cast<UInt32>(BootInformationFlags::HasPageTableRoot);
+		UInt64 informationEnd;
+		if (informationAddress > maximumPointerAddress ||
+			!MyOS::Common::TryAdd(informationAddress, information->StructureSize, informationEnd) ||
+			informationEnd > maximumPointerAddress ||
+			(static_cast<UInt32>(information->Flags) & ~knownInformationFlags) != 0 ||
+			static_cast<UInt32>(information->CpuArchitecture) > static_cast<UInt32>(Architecture::RiscV64) ||
+			information->KernelImageBase > maximumPointerAddress ||
+			information->KernelImageSize > maximumPointerAddress - information->KernelImageBase ||
+			information->CurrentStackPointer > maximumPointerAddress ||
+			(information->PageTableRoot != 0 && (information->PageTableRoot > maximumPointerAddress ||
+				information->PageTableRoot % 4096 != 0)) ||
+			(information->KernelConfigurationSize == 0) != (information->KernelConfigurationAddress == 0) ||
+			(information->KernelConfigurationAddress != 0 &&
+				(information->KernelConfigurationAddress > maximumPointerAddress ||
+					information->KernelConfigurationSize > maximumPointerAddress - information->KernelConfigurationAddress)))
+			return false;
+
+		const UInt64 memoryMapSize = information->MemoryMapSize;
+		const UInt64 reservedRangesSize = information->ReservedRangeCount * sizeof(ReservedRange);
+		const UInt64 bootModulesSize = information->BootModuleCount * sizeof(BootModule);
+		if (information->MemoryMapAddress > maximumPointerAddress ||
+			memoryMapSize > maximumPointerAddress - information->MemoryMapAddress ||
+			(information->ReservedRangeCount != 0 && (information->ReservedRangesAddress > maximumPointerAddress ||
+				reservedRangesSize > maximumPointerAddress - information->ReservedRangesAddress)) ||
+			(information->BootModuleCount != 0 && (information->BootModulesAddress > maximumPointerAddress ||
+				bootModulesSize > maximumPointerAddress - information->BootModulesAddress)))
+			return false;
+		const auto overlaps = [](UInt64 firstBase, UInt64 firstSize, UInt64 secondBase, UInt64 secondSize)
+		{
+			return firstBase < secondBase + secondSize && secondBase < firstBase + firstSize;
+		};
+		if (information->KernelConfigurationSize != 0 &&
+			(overlaps(informationAddress, information->StructureSize, information->KernelConfigurationAddress,
+				information->KernelConfigurationSize) ||
+				overlaps(information->MemoryMapAddress, memoryMapSize, information->KernelConfigurationAddress,
+					information->KernelConfigurationSize) ||
+				(information->ReservedRangeCount != 0 && overlaps(information->ReservedRangesAddress,
+					reservedRangesSize, information->KernelConfigurationAddress, information->KernelConfigurationSize)) ||
+				(information->BootModuleCount != 0 && overlaps(information->BootModulesAddress, bootModulesSize,
+					information->KernelConfigurationAddress, information->KernelConfigurationSize))))
+			return false;
+
+		if (overlaps(informationAddress, information->StructureSize, information->MemoryMapAddress, memoryMapSize) ||
+			(information->ReservedRangeCount != 0 &&
+				(overlaps(informationAddress, information->StructureSize, information->ReservedRangesAddress, reservedRangesSize) ||
+					overlaps(information->MemoryMapAddress, memoryMapSize, information->ReservedRangesAddress, reservedRangesSize))) ||
+			(information->BootModuleCount != 0 &&
+				(overlaps(informationAddress, information->StructureSize, information->BootModulesAddress, bootModulesSize) ||
+					overlaps(information->MemoryMapAddress, memoryMapSize, information->BootModulesAddress, bootModulesSize) ||
+					(information->ReservedRangeCount != 0 &&
+						overlaps(information->ReservedRangesAddress, reservedRangesSize, information->BootModulesAddress, bootModulesSize)))))
+			return false;
+
+		const auto* regions = reinterpret_cast<const MemoryRegion*>(information->MemoryMapAddress);
+		for (UInt64 index = 0; index < information->MemoryRegionCount; ++index)
+		{
+			const MemoryRegion& region = regions[index];
+			UInt64 regionSize;
+			UInt64 regionEnd;
+			UInt64 virtualRegionEnd = 0;
+			if (region.PageCount == 0 || region.BaseAddress % 4096 != 0 ||
+				static_cast<UInt32>(region.Type) > static_cast<UInt32>(MemoryRegionType::Unaccepted) ||
+				!MyOS::Common::TryMultiply(region.PageCount, 4096, regionSize) ||
+				!MyOS::Common::TryAdd(region.BaseAddress, regionSize, regionEnd) ||
+				(region.Type == MemoryRegionType::Usable && (region.BaseAddress > maximumPointerAddress ||
+					regionSize > maximumPointerAddress - region.BaseAddress)) ||
+				(region.VirtualAddress != 0 && (region.VirtualAddress % 4096 != 0 ||
+					!MyOS::Common::TryAdd(region.VirtualAddress, regionSize, virtualRegionEnd))))
+				return false;
+			for (UInt64 previousIndex = 0; previousIndex < index; ++previousIndex)
+			{
+				const MemoryRegion& previousRegion = regions[previousIndex];
+				const UInt64 previousRegionSize = previousRegion.PageCount * 4096;
+				const UInt64 previousRegionEnd = previousRegion.BaseAddress + previousRegionSize;
+				if (region.BaseAddress < previousRegionEnd && previousRegion.BaseAddress < regionEnd)
+					return false;
+				if (region.VirtualAddress != 0 && previousRegion.VirtualAddress != 0)
+				{
+					const UInt64 previousVirtualEnd = previousRegion.VirtualAddress + previousRegionSize;
+					if (region.VirtualAddress < previousVirtualEnd && previousRegion.VirtualAddress < virtualRegionEnd)
+						return false;
+				}
+			}
+		}
+
+		const UInt32 knownReservedFlags = static_cast<UInt32>(ReservedRangeFlags::PreserveUntilKernelOwns) |
+			static_cast<UInt32>(ReservedRangeFlags::ReclaimableAfterBootInformationCopied) |
+			static_cast<UInt32>(ReservedRangeFlags::NeverReclaim);
+		const auto* reservedRanges = information->ReservedRangeCount == 0 ? nullptr :
+			reinterpret_cast<const ReservedRange*>(information->ReservedRangesAddress);
+		for (UInt64 index = 0; index < information->ReservedRangeCount; ++index)
+		{
+			const ReservedRange& range = reservedRanges[index];
+			UInt64 rangeEnd;
+			if (range.Size == 0 || static_cast<UInt32>(range.Type) > static_cast<UInt32>(ReservedRangeType::Other) ||
+				(static_cast<UInt32>(range.Flags) & ~knownReservedFlags) != 0 ||
+				range.BaseAddress > maximumPointerAddress || range.Size > maximumPointerAddress - range.BaseAddress ||
+				!MyOS::Common::TryAdd(range.BaseAddress, range.Size, rangeEnd))
+				return false;
+		}
+
+		const UInt32 knownModuleFlags = static_cast<UInt32>(BootModuleFlags::Required) |
+			static_cast<UInt32>(BootModuleFlags::Optional);
+		const auto* modules = information->BootModuleCount == 0 ? nullptr :
+			reinterpret_cast<const BootModule*>(information->BootModulesAddress);
+		for (UInt64 index = 0; index < information->BootModuleCount; ++index)
+		{
+			const BootModule& module = modules[index];
+			UInt64 moduleEnd;
+			const UInt32 moduleFlags = static_cast<UInt32>(module.Flags);
+			if (module.PhysicalAddress == 0 || module.FileSize == 0 || module.AllocationSize < module.FileSize ||
+				module.PhysicalAddress > maximumPointerAddress ||
+				module.AllocationSize > maximumPointerAddress - module.PhysicalAddress ||
+				static_cast<UInt32>(module.Type) > static_cast<UInt32>(BootModuleType::BinaryData) ||
+				(moduleFlags & ~knownModuleFlags) != 0 || moduleFlags == knownModuleFlags ||
+				!MyOS::Common::TryAdd(module.PhysicalAddress, module.AllocationSize, moduleEnd) ||
+				overlaps(module.PhysicalAddress, module.AllocationSize, informationAddress, information->StructureSize) ||
+				overlaps(module.PhysicalAddress, module.AllocationSize, information->MemoryMapAddress, memoryMapSize) ||
+				(information->ReservedRangeCount != 0 &&
+					overlaps(module.PhysicalAddress, module.AllocationSize, information->ReservedRangesAddress, reservedRangesSize)) ||
+				overlaps(module.PhysicalAddress, module.AllocationSize, information->BootModulesAddress, bootModulesSize) ||
+				(information->KernelConfigurationSize != 0 && overlaps(module.PhysicalAddress, module.AllocationSize,
+					information->KernelConfigurationAddress, information->KernelConfigurationSize)))
+				return false;
+		}
+
+		const UInt32 knownDeviceFlags = static_cast<UInt32>(BootDeviceFlags::HasDeviceIdentifier) |
+			static_cast<UInt32>(BootDeviceFlags::HasPartitionBounds) |
+			static_cast<UInt32>(BootDeviceFlags::HasPartitionTypeGuid) |
+			static_cast<UInt32>(BootDeviceFlags::HasPartitionUniqueGuid);
+		UInt64 partitionEnd;
+		const auto guidIsZero = [](const Guid& guid)
+		{
+			if (guid.Data1 != 0 || guid.Data2 != 0 || guid.Data3 != 0)
+				return false;
+			for (UInt8 value : guid.Data4)
+				if (value != 0)
+					return false;
+			return true;
+		};
+		if ((information->BootDevice.Flags & ~knownDeviceFlags) != 0 ||
+			((information->BootDevice.Flags & static_cast<UInt32>(BootDeviceFlags::HasPartitionBounds)) != 0 &&
+				(information->BootDevice.PartitionSizeLba == 0 ||
+					!MyOS::Common::TryAdd(information->BootDevice.PartitionStartLba,
+						information->BootDevice.PartitionSizeLba, partitionEnd))) ||
+			((information->BootDevice.Flags & static_cast<UInt32>(BootDeviceFlags::HasPartitionTypeGuid)) != 0 &&
+				guidIsZero(information->BootDevice.PartitionTypeGuid)) ||
+			((information->BootDevice.Flags & static_cast<UInt32>(BootDeviceFlags::HasPartitionUniqueGuid)) != 0 &&
+				guidIsZero(information->BootDevice.PartitionUniqueGuid)))
+			return false;
+
+		if (information->Framebuffer.BaseAddress != 0)
+		{
+			UInt64 pixelCount;
+			UInt64 requiredFramebufferSize;
+			UInt64 framebufferEnd;
+			if (information->Framebuffer.Size == 0 || information->Framebuffer.Width == 0 ||
+				information->Framebuffer.Height == 0 ||
+				information->Framebuffer.BaseAddress > maximumPointerAddress ||
+				information->Framebuffer.Size > maximumPointerAddress - information->Framebuffer.BaseAddress ||
+				information->Framebuffer.PixelsPerScanLine < information->Framebuffer.Width ||
+				information->Framebuffer.PixelFormat > 2 ||
+				!MyOS::Common::TryMultiply(information->Framebuffer.PixelsPerScanLine,
+					information->Framebuffer.Height, pixelCount) ||
+				!MyOS::Common::TryMultiply(pixelCount, 4, requiredFramebufferSize) ||
+				requiredFramebufferSize > information->Framebuffer.Size ||
+				!MyOS::Common::TryAdd(information->Framebuffer.BaseAddress,
+					information->Framebuffer.Size, framebufferEnd))
+				return false;
+		}
 
 		return true;
 	}

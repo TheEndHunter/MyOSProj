@@ -220,21 +220,28 @@ namespace Boot::FileSystem::ESP
 			LastStatus = Efi::Status::WarnFileSystem;
 			return;
 		}
+		Efi::Status closeStatus = Efi::Status::Success;
 
 		if (_cwd != nullptr && _cwd != _root)
 		{
-			LastStatus = _cwd->Close(_cwd);
+			closeStatus = _cwd->Close(_cwd);
 		}
 		_cwd = nullptr;
 
 		if (_root != nullptr)
 		{
-			LastStatus = _root->Close(_root);
+			const Efi::Status rootStatus = _root->Close(_root);
+			if (closeStatus == Efi::Status::Success && rootStatus != Efi::Status::Success)
+				closeStatus = rootStatus;
 			_root = nullptr;
 			_isVolumeOpen = false;
 		}
 
-		_sysTable->BootServices->CloseProtocol(_deviceHandle, &Efi::SimpleFileSystemProtocol_GUID, nullptr, _imgHndl);
+		const Efi::Status protocolStatus = _sysTable->BootServices->CloseProtocol(
+			_deviceHandle, &Efi::SimpleFileSystemProtocol_GUID, _imgHndl, nullptr);
+		if (closeStatus == Efi::Status::Success && protocolStatus != Efi::Status::Success)
+			closeStatus = protocolStatus;
+		LastStatus = closeStatus;
 	};
 	Boot::FileSystem::FileInfo ESP_FS_Context::GetFileInfo(const CHAR16* path)
 	{
@@ -267,11 +274,21 @@ namespace Boot::FileSystem::ESP
 		{
 			if (_espDebugger != nullptr)
 			{
-				_espDebugger->PrintCritical(u"Failed to open file: ");
-				_espDebugger->PrintCritical(path);
-				_espDebugger->PrintCritical(u" : ");
-				_espDebugger->PrintCriticalLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
-				_espDebugger->WaitForKey();
+				if (LastStatus == Efi::Status::NotFound)
+				{
+					_espDebugger->PrintWarning(u"File not found: ");
+					_espDebugger->PrintWarning(path);
+					_espDebugger->PrintWarning(u" : ");
+					_espDebugger->PrintWarningLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
+				}
+				else
+				{
+					_espDebugger->PrintCritical(u"Failed to open file: ");
+					_espDebugger->PrintCritical(path);
+					_espDebugger->PrintCritical(u" : ");
+					_espDebugger->PrintCriticalLine(Boot::System::Environment::UTF<CHAR16>::ToString(LastStatus));
+					_espDebugger->WaitForKey();
+				}
 			}
 			return Empty_FileInfo;
 		}

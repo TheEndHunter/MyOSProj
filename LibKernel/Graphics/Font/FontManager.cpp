@@ -7,7 +7,7 @@ namespace Kernel::Graphics::Font
 		const Kernel::System::Boot::BootInformation* bootInformation,
 		Kernel::Graphics::Font::PCSF::PCSF1* font)
 	{
-		if (!MyOS::BootProtocol::IsValidHeader(bootInformation) || font == nullptr)
+		if (!MyOS::BootProtocol::IsValidBootInformation(bootInformation) || font == nullptr)
 			return FALSE;
 
 		const UINTN maximumAddress = static_cast<UINTN>(-1);

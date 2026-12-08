@@ -28,6 +28,7 @@ namespace Boot::FileSystem::ESP
 		static const UINTN QueryFSCount(Efi::SystemTable* sysTable, Efi::Handle hnd);
 		static ESP_FS_Context GetFileSystem(Efi::SystemTable* sysTable, Efi::Handle hnd, const CHAR16* label, OUT Efi::Status* status, Boot::System::Environment::StringComparisonMode mode = Boot::System::Environment::StringComparisonMode::Compare, Boot::System::Environment::StringCulture culture = Boot::System::Environment::StringCulture::InvariantCulture);
 		static const ESP_FS_Context EmptyFS;
+		Efi::Handle GetDeviceHandle() const { return _deviceHandle; }
 
 		BOOLEAN OpenVolume();
 		void CloseVolume();

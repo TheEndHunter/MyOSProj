@@ -14,10 +14,10 @@
         // PInvoke to manage a secondary console window (Windows only)
         private static partial class NativeConsole
         {
-            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "AllocConsoleA", SetLastError = true)]
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "AllocConsole", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
             public static partial bool AllocConsole();
-            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "FreeConsoleA", SetLastError = true)]
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "FreeConsole", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
             public static partial bool FreeConsole();
         }
@@ -511,13 +511,15 @@
                 // Sanitize arguments for quoting and control characters
                 qemuArguments = SanitizeArguments(qemuArguments);
 
-                // Validate expected labels exist under the image path. Fail early with an informative message.
-                var required = new[] { "SYS", "EFI", "LIBS" };
+                // SYS and EFI are required for boot; LIBS is an optional runtime volume.
+                var required = new[] { "SYS", "EFI" };
                 if (!ValidateRequiredLabels(imagePath, required, out string missing))
                 {
                     Console.WriteLine($"Missing expected volume folders (labels): {missing}. Aborting QEMU start.");
                     return null;
                 }
+                if (!ValidateRequiredLabels(imagePath, ["LIBS"], out _))
+                    Console.WriteLine("Optional LIBS volume folder is absent; starting QEMU without it.");
 
                 // Build and write full command to a temp file to aid debugging if needed.
                 var fullCmd = qemuPath + " " + qemuArguments;

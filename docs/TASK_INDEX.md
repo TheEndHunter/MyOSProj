@@ -8,8 +8,8 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 |---:|---|---|---|
 | 1 | [B01 — Restore reproducible build matrix](Tasks/B01-restore-reproducible-build-matrix.md) | — | Verified (Win32 blocker recorded; ARM64 Release verified) |
 | 2 | [B02 — Automate kernel regression captures](Tasks/B02-automate-kernel-regression-captures.md) | B01 | Verified |
-| 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Blocked (verify ARM64 40-bit VMM runtime) |
-| 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Verify |
+| 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Verified (ARM64 40-bit VMM and parity diagnostics pass in QemuRunner) |
+| 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Implemented; missing-font and injected map-key retry pass; no-framebuffer post-handoff evidence pending |
 | 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | Verify |
 | 2 | [L01 — Common executable image contract](Tasks/L01-common-executable-image-contract.md) | B01 | Verify |
 | 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verify |

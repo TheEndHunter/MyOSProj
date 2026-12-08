@@ -10,6 +10,7 @@ namespace Boot
 	using BootModule = MyOS::BootProtocol::BootModule;
 	using BootModuleFlags = MyOS::BootProtocol::BootModuleFlags;
 	using BootModuleType = MyOS::BootProtocol::BootModuleType;
+	using BootDeviceFlags = MyOS::BootProtocol::BootDeviceFlags;
 	using BootDeviceInformation = MyOS::BootProtocol::BootDeviceInformation;
 	using BootInformation = MyOS::BootProtocol::BootInformation;
 	using FramebufferInformation = MyOS::BootProtocol::FramebufferInformation;

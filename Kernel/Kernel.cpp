@@ -230,10 +230,6 @@ namespace
 	BOOLEAN g_addressSpaceDiagnosticsPassed = FALSE;
 	BOOLEAN g_capabilityDiagnosticsPassed = FALSE;
 	BOOLEAN g_kernelClockDiagnosticsPassed = FALSE;
-	BOOLEAN g_partitionDiagnosticsPassed = FALSE;
-	BOOLEAN g_fat12DiagnosticsPassed = FALSE;
-	BOOLEAN g_extDiagnosticsPassed = FALSE;
-	BOOLEAN g_exFatDiagnosticsPassed = FALSE;
 	BOOLEAN g_threadManagerDiagnosticsPassed = FALSE;
 	BOOLEAN g_asyncPreemptionDiagnosticsPassed = FALSE;
 	BOOLEAN g_ahciInterruptDiagnosticPassed = FALSE;
@@ -758,6 +754,13 @@ namespace
 	}
 #endif
 
+#if defined(_DEBUG)
+	BOOLEAN g_partitionDiagnosticsPassed = FALSE;
+	BOOLEAN g_fat12DiagnosticsPassed = FALSE;
+	BOOLEAN g_extDiagnosticsPassed = FALSE;
+	BOOLEAN g_exFatDiagnosticsPassed = FALSE;
+#endif
+
 	void BuildVolumeMountPath(UINTN mountIndex, CHAR16 mountPath[16])
 	{
 		mountPath[0] = u'\\';
@@ -843,11 +846,13 @@ namespace
 			console.Write(&digits[--length], 1);
 	}
 
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+#if defined(_DEBUG)
 	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text, UINTN length)
 	{
 		console.Write(text, length);
+#if defined(KERNEL_ARCH_X64)
 		KernelDiagnosticWriteSerial(text, length);
+#endif
 	}
 
 	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text)
@@ -1317,7 +1322,9 @@ namespace
 			g_exFatDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		return g_exFatDiagnosticsPassed;
 	}
+	#endif
 
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 	BOOLEAN RunAsyncPreemptionDiagnostics(Kernel::System::Console& console)
 	{
 		using Kernel::System::Processes::KernelThreadId;
@@ -2977,7 +2984,7 @@ namespace
 			console.Write(text++, 1);
 	}
 
-	void RunArm64VirtualMemoryDiagnostics(Kernel::System::Console& console)
+	BOOLEAN RunArm64VirtualMemoryDiagnostics(Kernel::System::Console& console)
 	{
 		using namespace Kernel::Memory;
 		AddressSpace firstAddressSpace;
@@ -3036,9 +3043,11 @@ namespace
 			VirtualMemoryManager::DestroyAddressSpace(firstAddressSpace) == VirtualMemoryStatus::Success;
 		const BOOLEAN secondDestroyed = secondCreated && returnedToKernel &&
 			VirtualMemoryManager::DestroyAddressSpace(secondAddressSpace) == VirtualMemoryStatus::Success;
-		WriteArm64VmmDiagnosticResult(console, u8"40-bit user ranges isolate same-VA mappings",
+		const BOOLEAN userMappingsPassed =
 			firstCreated && secondCreated && translationsIsolated && firstValueVisible && secondValueVisible &&
-			firstUnmapped && secondUnmapped && firstDestroyed && secondDestroyed);
+			firstUnmapped && secondUnmapped && firstDestroyed && secondDestroyed;
+		WriteArm64VmmDiagnosticResult(console, u8"40-bit user ranges isolate same-VA mappings",
+			userMappingsPassed);
 
 		KernelVirtualRange kernelRange;
 		const BOOLEAN rangeReserved = VirtualMemoryManager::ReserveKernelVirtualRange(1, kernelRange) ==
@@ -3078,9 +3087,11 @@ namespace
 			VirtualMemoryManager::ReleaseKernelVirtualRange(kernelRange) == VirtualMemoryStatus::Success;
 		const BOOLEAN kernelPageFreed = kernelPage != nullptr && (!kernelMapped || kernelUnmapped) &&
 			PageAllocator::FreePages(kernelPage, 1) == Status::Success;
-		WriteArm64VmmDiagnosticResult(console, u8"shared kernel mapping, translation, and guard pages",
+		const BOOLEAN sharedKernelMappingPassed =
 			rangeReserved && kernelMapped && kernelTranslation && lowerGuardUnmapped && upperGuardUnmapped &&
-			sharedRead && sharedWrite && sharedDestroyed && kernelUnmapped && rangeReleased && kernelPageFreed);
+			sharedRead && sharedWrite && sharedDestroyed && kernelUnmapped && rangeReleased && kernelPageFreed;
+		WriteArm64VmmDiagnosticResult(console, u8"shared kernel mapping, translation, and guard pages",
+			sharedKernelMappingPassed);
 
 		KernelStack stack;
 		const BOOLEAN stackAllocated = stack.Allocate(2 * VirtualMemoryPageSize + 1, 64) ==
@@ -3101,8 +3112,11 @@ namespace
 		const BOOLEAN stackReleased = stackAllocated && stack.Release() == KernelStackStatus::Success;
 		const BOOLEAN stackUnmapped = stackReleased && VirtualMemoryManager::TranslateKernelAddress(
 			stackBase, &translatedStackAddress) == VirtualMemoryStatus::AddressNotMapped;
+		const BOOLEAN guardedStackPassed =
+			stackMapping && stackGuards && stackReleased && stackUnmapped && !stack.HasResources();
 		WriteArm64VmmDiagnosticResult(console, u8"guarded ARM64 kernel-stack allocation and release",
-			stackMapping && stackGuards && stackReleased && stackUnmapped && !stack.HasResources());
+			guardedStackPassed);
+		return userMappingsPassed && sharedKernelMappingPassed && guardedStackPassed;
 	}
 #endif
 }
@@ -3111,7 +3125,50 @@ namespace kernel
 {
 	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
-		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
+	#if defined(_DEBUG)
+		MyOS::BootProtocol::BootInformation testInformation{};
+		MyOS::BootProtocol::MemoryRegion testRegions[2]{};
+		MyOS::BootProtocol::ReservedRange testRanges[2]{};
+		testRegions[0] = { 0x1000, 2, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
+		testRegions[1] = { 0x4000, 1, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
+		testRanges[0] = { 0x6000, 0x1000, MyOS::BootProtocol::ReservedRangeType::Other,
+			MyOS::BootProtocol::ReservedRangeFlags::None };
+		testRanges[1] = { 0x6800, 0x1000, MyOS::BootProtocol::ReservedRangeType::Other,
+			MyOS::BootProtocol::ReservedRangeFlags::None };
+		testInformation.Magic = MyOS::BootProtocol::BootInformationMagic;
+		testInformation.Version = MyOS::BootProtocol::BootInformationVersion;
+		testInformation.StructureSize = sizeof(testInformation);
+		testInformation.CpuArchitecture = MyOS::BootProtocol::Architecture::X64;
+		testInformation.Flags = MyOS::BootProtocol::BootInformationFlags::AddressValuesArePhysical |
+			MyOS::BootProtocol::BootInformationFlags::MemoryRegionsAreNormalized |
+			MyOS::BootProtocol::BootInformationFlags::HasCurrentStackPointer;
+		testInformation.KernelImageBase = 0x100000;
+		testInformation.KernelImageSize = 0x1000;
+		testInformation.KernelEntryPoint = 0x100000;
+		testInformation.CurrentStackPointer = 0x8000;
+		testInformation.MemoryMapAddress = reinterpret_cast<UINT64>(testRegions);
+		testInformation.MemoryRegionCount = 2;
+		testInformation.MemoryMapSize = sizeof(testRegions);
+		testInformation.ReservedRangesAddress = reinterpret_cast<UINT64>(testRanges);
+		testInformation.ReservedRangeCount = 2;
+		const BOOLEAN overlappingReservationsAccepted = MyOS::BootProtocol::IsValidBootInformation(&testInformation);
+		const MyOS::BootProtocol::MemoryRegion firstRegion = testRegions[0];
+		testRegions[0] = testRegions[1];
+		testRegions[1] = firstRegion;
+		const BOOLEAN unsortedMemoryRegionsAccepted = MyOS::BootProtocol::IsValidBootInformation(&testInformation);
+		testRegions[0] = firstRegion;
+		testRegions[1] = { 0x4000, 1, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
+		testRegions[1].BaseAddress = 0x2000;
+		const BOOLEAN overlappingMemoryRegionsRejected = !MyOS::BootProtocol::IsValidBootInformation(&testInformation);
+		testRegions[1].BaseAddress = 0x4000;
+		testRanges[1].BaseAddress = static_cast<UINT64>(-1) - 7;
+		testRanges[1].Size = 16;
+		const BOOLEAN overflowingReservationRejected = !MyOS::BootProtocol::IsValidBootInformation(&testInformation);
+		const BOOLEAN bootInformationValidationTestsPassed = overlappingReservationsAccepted && unsortedMemoryRegionsAccepted &&
+			overlappingMemoryRegionsRejected && overflowingReservationRejected;
+	#endif
+
+		if (!MyOS::BootProtocol::IsValidBootInformation(bootInformation))
 			return;
 	#if defined(KERNEL_ARCH_X64)
 		if (Kernel::System::Architecture::CpuArchitecture::InitializeBootstrapCpuLocal() !=
@@ -3182,21 +3239,33 @@ namespace kernel
 		}
 
 		Kernel::System::Console console;
-		if (graphicsAvailable && console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) != Kernel::System::Console::Status::Success)
-			return;
+		const BOOLEAN consoleAvailable = graphicsAvailable &&
+			console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) ==
+			Kernel::System::Console::Status::Success;
 
 		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
-		console.Write(startupMessage, sizeof(startupMessage) - 1);
+		if (consoleAvailable)
+			console.Write(startupMessage, sizeof(startupMessage) - 1);
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		WriteDiagnosticResult(console, u8"boot handoff validation", bootInformationValidationTestsPassed ? u8"PASS" : u8"FAIL");
 		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
 		RunExtendedStateDiagnostics(console);
+#elif defined(_DEBUG)
+		if (consoleAvailable)
+		{
+			console.Write(u8"[KTEST] boot handoff validation: ");
+			console.Write(bootInformationValidationTestsPassed ? u8"PASS\r\n" : u8"FAIL\r\n");
+		}
 #endif
 
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		const UINT64 firmwareCr3 = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
 		UINT64 diagnosticUserAddressBase = 0;
+#endif
+#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
+		BOOLEAN arm64VmmDiagnosticsPassed = FALSE;
 #endif
 		const Kernel::Memory::VirtualMemoryStatus virtualMemoryStatus =
 			Kernel::Memory::VirtualMemoryManager::Initialize(bootInformation);
@@ -3240,7 +3309,7 @@ namespace kernel
 		{
 			console.Write(u8"ARM64 virtual memory initialized.\r\n");
 #if defined(_DEBUG)
-			RunArm64VirtualMemoryDiagnostics(console);
+			arm64VmmDiagnosticsPassed = RunArm64VirtualMemoryDiagnostics(console);
 #endif
 		}
 #endif
@@ -3492,6 +3561,23 @@ namespace kernel
 			else
 				WriteDiagnosticResult(console, u8"capability diagnostics", u8"SKIP (no user range)");
 		}
+#endif
+#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			const BOOLEAN partitionPassed = RunPartitionDiagnostics(console);
+			const BOOLEAN fat12Passed = RunFat12Diagnostics(console);
+			const BOOLEAN extPassed = RunExtDiagnostics(console);
+			const BOOLEAN exFatPassed = RunExFatDiagnostics(console);
+			const BOOLEAN allArm64DiagnosticsPassed = bootInformationValidationTestsPassed &&
+				arm64VmmDiagnosticsPassed && partitionPassed && fat12Passed && extPassed && exFatPassed;
+			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite",
+				allArm64DiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
+		}
+		else
+			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite", u8"FAIL (virtual memory unavailable)");
+		WriteDiagnosticResult(console, u8"x64-only interrupt, scheduler, and syscall diagnostics",
+			u8"SKIP (ARM64-specific coverage not implemented)");
 #endif
 #endif
 

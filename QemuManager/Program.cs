@@ -540,14 +540,14 @@ namespace QemuRunner
             public const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
             public const uint DISABLE_NEWLINE_AUTO_RETURN = 0x0008;
 
-            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetStdHandleA", SetLastError = true)]
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
             public static partial IntPtr GetStdHandle(int nStdHandle);
 
-            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetConsoleModeA", SetLastError = true)]
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetConsoleMode", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
             public static partial bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
 
-            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "SetConsoleModeA", SetLastError = true)]
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "SetConsoleMode", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
             public static partial bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
         }

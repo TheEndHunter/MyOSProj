@@ -181,7 +181,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_DEBUG;_ARM64_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1;%(ClCompile.PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)LibKernel\;$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
@@ -251,12 +251,7 @@
   <ItemGroup>
     <ClCompile Include="Kernel.cpp" />
   </ItemGroup>
-  <ItemGroup>
-    <Content Include="..\LibBoot\Assets\Fonts\**\*">
-      <Link>Assets\Fonts\%(RecursiveDir)%(Filename)%(Extension)</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\LibCPP\LibCPP.vcxproj">
       <Project>{30033BC1-4C5F-45C5-932E-C667F58138DA}</Project>
@@ -300,4 +295,7 @@
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/Zc:char8_t %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <Target Name="StageKernelAssets" AfterTargets="Build">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\stage-assets.ps1&quot; -Platform &quot;$(Platform)&quot; -Configuration &quot;$(Configuration)&quot;" />
+  </Target>
 </Project>

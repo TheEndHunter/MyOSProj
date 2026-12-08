@@ -280,37 +280,49 @@ namespace
 
 	VirtualMemoryStatus InitializeKernelRangeArena(UINT64* kernelRoot)
 	{
-		for (INTN rootIndex = static_cast<INTN>(RootEntryCount) - 1; rootIndex >= 0; --rootIndex)
+		for (UINTN pass = 0; pass < 2; ++pass)
 		{
-			if (static_cast<UINTN>(rootIndex) == UserPml4Index)
-				continue;
-
-			UINT64 rootEntry = kernelRoot[rootIndex];
-			UINT64* level1 = nullptr;
-			if ((rootEntry & DescriptorValid) == 0)
+			for (INTN rootIndex = static_cast<INTN>(RootEntryCount) - 1; rootIndex >= 0; --rootIndex)
 			{
-				level1 = AllocatePageTable();
-				if (level1 == nullptr)
-					return VirtualMemoryStatus::OutOfMemory;
-				rootEntry = static_cast<UINT64>(reinterpret_cast<UINTN>(level1)) |
-					DescriptorTypeMask | TablePrivilegedExecuteNever;
-				kernelRoot[rootIndex] = rootEntry;
-			}
-			else if (IsTableDescriptor(rootEntry) && (rootEntry & PageAccessUser) == 0)
-				level1 = GetPageTable(rootEntry);
-			else
-				continue;
-
-			for (INTN level1Index = static_cast<INTN>(EntriesPerTable) - 1; level1Index >= 0; --level1Index)
-			{
-				if ((level1[level1Index] & DescriptorValid) != 0)
+				const UINTN currentRootIndex = static_cast<UINTN>(rootIndex);
+				const BOOLEAN isUserRoot = currentRootIndex == UserPml4Index;
+				if ((pass == 0 && isUserRoot) ||
+					(pass == 1 && (!isUserRoot || !UserUsesPrivateLevel1)))
 					continue;
 
-				KernelRangeRootIndex = static_cast<UINTN>(rootIndex);
-				KernelRangeLevel1Index = static_cast<UINTN>(level1Index);
-				KernelRangeArenaBase = static_cast<UINT64>(rootIndex) * Pml4EntrySpan +
-					static_cast<UINT64>(level1Index) * Level1EntrySpan;
-				return VirtualMemoryStatus::Success;
+				UINT64 rootEntry = kernelRoot[currentRootIndex];
+				UINT64* level1 = nullptr;
+				if ((rootEntry & DescriptorValid) == 0)
+				{
+					level1 = AllocatePageTable();
+					if (level1 == nullptr)
+						return VirtualMemoryStatus::OutOfMemory;
+					rootEntry = static_cast<UINT64>(reinterpret_cast<UINTN>(level1)) |
+						DescriptorTypeMask | TablePrivilegedExecuteNever;
+					kernelRoot[currentRootIndex] = rootEntry;
+				}
+				else if (IsTableDescriptor(rootEntry) && (rootEntry & PageAccessUser) == 0)
+					level1 = GetPageTable(rootEntry);
+				else
+					continue;
+
+				for (INTN level1Index = static_cast<INTN>(EntriesPerTable) - 1; level1Index >= 0; --level1Index)
+				{
+					if ((isUserRoot && static_cast<UINTN>(level1Index) == UserLevel1Index) ||
+						(level1[level1Index] & DescriptorValid) != 0)
+						continue;
+
+					UINT64* level2 = AllocatePageTable();
+					if (level2 == nullptr)
+						return VirtualMemoryStatus::OutOfMemory;
+					level1[level1Index] = static_cast<UINT64>(reinterpret_cast<UINTN>(level2)) |
+						DescriptorTypeMask | TablePrivilegedExecuteNever;
+					KernelRangeRootIndex = currentRootIndex;
+					KernelRangeLevel1Index = static_cast<UINTN>(level1Index);
+					KernelRangeArenaBase = static_cast<UINT64>(rootIndex) * Pml4EntrySpan +
+						static_cast<UINT64>(level1Index) * Level1EntrySpan;
+					return VirtualMemoryStatus::Success;
+				}
 			}
 		}
 		return VirtualMemoryStatus::KernelRangeUnavailable;
@@ -663,7 +675,28 @@ namespace Kernel::Memory
 				? VirtualMemoryStatus::NoUserAddressRange
 				: releaseStatus;
 		}
-		const VirtualMemoryStatus kernelRangeStatus = InitializeKernelRangeArena(kernelRoot);
+		VirtualMemoryStatus kernelRangeStatus = InitializeKernelRangeArena(kernelRoot);
+		if (kernelRangeStatus == VirtualMemoryStatus::KernelRangeUnavailable && !UserUsesPrivateLevel1)
+		{
+			auto* privateUserLevel1 = AllocatePageTable();
+			if (privateUserLevel1 == nullptr)
+				kernelRangeStatus = VirtualMemoryStatus::OutOfMemory;
+			else
+			{
+				kernelRoot[UserPml4Index] = static_cast<UINT64>(reinterpret_cast<UINTN>(privateUserLevel1)) |
+					DescriptorTypeMask | TablePrivilegedExecuteNever;
+				for (INTN level1Index = static_cast<INTN>(EntriesPerTable) - 1; level1Index >= 0; --level1Index)
+				{
+					if ((privateUserLevel1[level1Index] & DescriptorValid) != 0)
+						continue;
+					UserLevel1Index = static_cast<UINT16>(level1Index);
+					UserUsesPrivateLevel1 = TRUE;
+					break;
+				}
+				kernelRangeStatus = UserUsesPrivateLevel1
+					? InitializeKernelRangeArena(kernelRoot) : VirtualMemoryStatus::NoUserAddressRange;
+			}
+		}
 		if (kernelRangeStatus != VirtualMemoryStatus::Success)
 		{
 			const VirtualMemoryStatus releaseStatus = ReleaseClonedPageTableTree(
@@ -1135,10 +1168,7 @@ namespace Kernel::Memory
 		const UINTN level2Index = static_cast<UINTN>((virtualAddress >> 21) & TableIndexMask);
 		auto* level1 = GetPageTable(root[rootIndex]);
 		auto* level2 = GetPageTable(level1[level1Index]);
-		VirtualMemoryStatus cleanupStatus = ReleaseEmptyChildTable(level2[level2Index], virtualAddress, TRUE);
-		if (cleanupStatus == VirtualMemoryStatus::Success)
-			cleanupStatus = ReleaseEmptyChildTable(level1[level1Index], virtualAddress, TRUE);
-		return cleanupStatus;
+		return ReleaseEmptyChildTable(level2[level2Index], virtualAddress, TRUE);
 	}
 
 	VirtualMemoryStatus VirtualMemoryManager::ReleaseKernelVirtualRange(KernelVirtualRange& range)

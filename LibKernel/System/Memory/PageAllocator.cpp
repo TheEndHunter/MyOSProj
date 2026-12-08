@@ -303,7 +303,7 @@ namespace Kernel::Memory
 	{
 		if (IsInitialized)
 			return LastStatus = Status::AlreadyInitialized;
-		if (!MyOS::BootProtocol::IsValidHeader(bootInformation))
+		if (!MyOS::BootProtocol::IsValidBootInformation(bootInformation))
 			return LastStatus = Status::InvalidBootInformation;
 
 		const UINTN maximumAddress = static_cast<UINTN>(-1);

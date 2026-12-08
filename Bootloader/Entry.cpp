@@ -3,6 +3,7 @@
 #include <Protocols/IO/Console/ConsoleColor.h>
 #include <Protocols/Graphics/GraphicsOutputProtocol.h>
 #include <Protocols/Graphics/GraphicsPixelFormat.h>
+#include <Protocols/IO/DevicePathProtocol.h>
 #include <System/Environment/Unicode.h>
 #include <FileSystem/ESP/ESP_FS_Context.h>
 #include <System/MemoryManagement/Allocator.h>
@@ -23,6 +24,125 @@ namespace Bootloader
 {
     namespace
     {
+        UINT64 ReadUInt64LittleEndian(const UINT8* bytes)
+        {
+            UINT64 value = 0;
+            for (UINTN index = 0; index < sizeof(value); ++index)
+                value |= static_cast<UINT64>(bytes[index]) << (index * 8);
+            return value;
+        }
+
+        UINT32 ReadUInt32LittleEndian(const UINT8* bytes)
+        {
+            UINT32 value = 0;
+            for (UINTN index = 0; index < sizeof(value); ++index)
+                value |= static_cast<UINT32>(bytes[index]) << (index * 8);
+            return value;
+        }
+
+        Boot::BootDeviceInformation GetBootDeviceInformation(Efi::SystemTable* systemTable,
+            Efi::Handle imageHandle, Efi::Handle deviceHandle, Boot::Debugging::Debugger& debug)
+        {
+            Boot::BootDeviceInformation result{};
+            if (systemTable == nullptr || systemTable->BootServices == nullptr || imageHandle == nullptr || deviceHandle == nullptr ||
+                systemTable->BootServices->OpenProtocol == nullptr || systemTable->BootServices->CloseProtocol == nullptr)
+                return result;
+
+            Efi::DevicePathProtocol* devicePath = nullptr;
+            const Efi::Status openStatus = systemTable->BootServices->OpenProtocol(deviceHandle,
+                &Efi::DevicePathProtocol_GUID, reinterpret_cast<VOID_PTR_PTR>(&devicePath), imageHandle, nullptr,
+                Efi::Services::OpenProtocolGetProtocol);
+            if (openStatus != Efi::Status::Success || devicePath == nullptr)
+            {
+                if (openStatus == Efi::Status::Success)
+                    systemTable->BootServices->CloseProtocol(deviceHandle, &Efi::DevicePathProtocol_GUID, imageHandle, nullptr);
+                debug.PrintWarningLine(u"SYS device path unavailable; boot-device identity omitted");
+                return result;
+            }
+
+            constexpr UINT8 mediaDevicePathType = 4;
+            constexpr UINT8 hardDriveDevicePathSubType = 1;
+            constexpr UINT8 endDevicePathType = 0x7F;
+            constexpr UINT8 endEntireDevicePathSubType = 0xFF;
+            constexpr UINT8 hardDriveNodeSize = 42;
+            constexpr UINT8 mbrSignatureType = 1;
+            constexpr UINT8 guidSignatureType = 2;
+            BOOLEAN foundEnd = FALSE;
+            BOOLEAN malformedPath = FALSE;
+            auto* node = devicePath;
+            for (UINTN nodeIndex = 0; node != nullptr && nodeIndex < 128; ++nodeIndex)
+            {
+                const UINT8* nodeBytes = reinterpret_cast<const UINT8*>(node);
+                const UINTN nodeAddress = reinterpret_cast<UINTN>(node);
+                const UINTN nodeLength = static_cast<UINTN>(nodeBytes[2]) | (static_cast<UINTN>(nodeBytes[3]) << 8);
+                if (nodeLength < sizeof(Efi::DevicePathProtocol) || nodeLength > static_cast<UINTN>(-1) - nodeAddress)
+                {
+                    malformedPath = TRUE;
+                    break;
+                }
+
+                if (nodeBytes[0] == mediaDevicePathType && nodeBytes[1] == hardDriveDevicePathSubType)
+                {
+                    if (nodeLength < hardDriveNodeSize)
+                    {
+                        malformedPath = TRUE;
+                        break;
+                    }
+
+                    result.PartitionStartLba = ReadUInt64LittleEndian(nodeBytes + 8);
+                    result.PartitionSizeLba = ReadUInt64LittleEndian(nodeBytes + 16);
+                    if (result.PartitionSizeLba == 0)
+                    {
+                        malformedPath = TRUE;
+                        break;
+                    }
+                    result.Flags |= static_cast<UINT32>(Boot::BootDeviceFlags::HasPartitionBounds);
+
+                    const UINT8 mbrType = nodeBytes[40];
+                    const UINT8 signatureType = nodeBytes[41];
+                    if (signatureType == guidSignatureType && mbrType == 2)
+                    {
+                        const UINT8* signature = nodeBytes + 24;
+                        BOOLEAN hasUniqueGuid = FALSE;
+                        for (UINTN index = 0; index < 16; ++index)
+                            hasUniqueGuid = hasUniqueGuid || signature[index] != 0;
+                        result.PartitionUniqueGuid.Data1 = ReadUInt32LittleEndian(signature);
+                        result.PartitionUniqueGuid.Data2 = static_cast<UINT16>(signature[4]) |
+                            (static_cast<UINT16>(signature[5]) << 8);
+                        result.PartitionUniqueGuid.Data3 = static_cast<UINT16>(signature[6]) |
+                            (static_cast<UINT16>(signature[7]) << 8);
+                        for (UINTN index = 0; index < sizeof(result.PartitionUniqueGuid.Data4); ++index)
+                            result.PartitionUniqueGuid.Data4[index] = signature[8 + index];
+                        if (hasUniqueGuid)
+                            result.Flags |= static_cast<UINT32>(Boot::BootDeviceFlags::HasPartitionUniqueGuid);
+                    }
+                    else if (signatureType == mbrSignatureType && mbrType == 1)
+                    {
+                        result.DeviceIdentifier = ReadUInt32LittleEndian(nodeBytes + 24);
+                        result.Flags |= static_cast<UINT32>(Boot::BootDeviceFlags::HasDeviceIdentifier);
+                    }
+                }
+
+                if (nodeBytes[0] == endDevicePathType && nodeBytes[1] == endEntireDevicePathSubType)
+                {
+                    foundEnd = TRUE;
+                    break;
+                }
+                node = reinterpret_cast<Efi::DevicePathProtocol*>(nodeAddress + nodeLength);
+            }
+
+            const Efi::Status closeStatus = systemTable->BootServices->CloseProtocol(deviceHandle,
+                &Efi::DevicePathProtocol_GUID, imageHandle, nullptr);
+            if (malformedPath || !foundEnd)
+            {
+                debug.PrintWarningLine(u"SYS device path is malformed; boot-device identity omitted");
+                return {};
+            }
+            if (closeStatus != Efi::Status::Success)
+                debug.PrintWarningLine(u"Could not close SYS device-path protocol");
+            return result;
+        }
+
         Efi::Status InitializeFramebuffer(Efi::SystemTable* systemTable, Boot::FramebufferInformation* framebuffer)
         {
             if (systemTable == nullptr || systemTable->BootServices == nullptr || framebuffer == nullptr)
@@ -466,57 +586,120 @@ namespace Bootloader
             PrintWarningLine(sysTbl, u"Could not enable serial-only debugger output", serialOnlyStatus);
         }
 
-        Boot::FileSystem::FileInfo fontInfo = sysFs.GetFileInfo(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf");
-        if (fontInfo == Boot::FileSystem::Empty_FileInfo || fontInfo.FileSize == 0 ||
-            fontInfo.FileSize > static_cast<UINT64>(static_cast<UINTN>(-1)))
+        Status libsStatus = Status::Success;
+        ESP::ESP_FS_Context libsFs = ESP::ESP_FS_Context::GetFileSystem(sysTbl, imgHndl, u"LIBS", &libsStatus);
+        BOOLEAN libsVolumeOpen = FALSE;
+        Boot::FileSystem::FileInfo fontInfo = Boot::FileSystem::Empty_FileInfo;
+        if (libsFs == ESP::ESP_FS_Context::EmptyFS)
         {
-            ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", sysFs.LastStatus);
-            return sysFs.LastStatus;
+            if (libsStatus == Status::NotFound)
+                debug.PrintWarningLine(u"Optional LIBS volume not present; continuing with SYS-only boot");
+            else
+            {
+                debug.PrintWarningLine(u"Optional LIBS volume lookup failed; continuing without LIBS assets");
+                debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(libsStatus)));
+            }
+        }
+        else if (!libsFs.OpenVolume())
+        {
+            debug.PrintWarningLine(u"Could not open optional LIBS volume; continuing without its assets");
+            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(libsFs.LastStatus)));
+        }
+        else
+        {
+            libsVolumeOpen = TRUE;
+            debug.PrintInfoLine(u"Optional LIBS volume detected; looking for boot assets");
+            fontInfo = libsFs.GetFileInfo(u"\\Fonts\\ZapV24\\ZapVGA09.psf");
         }
 
-        const UINTN fontSize = static_cast<UINTN>(fontInfo.FileSize);
-        VOID_PTR fontData = alloc->Allocate(fontSize);
-        if (fontData == nullptr)
+        const auto closeOptionalLibs = [&]()
         {
-            ThrowException(sysTbl, imgHndl, u"Could Not Allocate Kernel Font Buffer", Status::OutOfResources);
-            return Status::OutOfResources;
+            if (libsFs != ESP::ESP_FS_Context::EmptyFS)
+            {
+                libsFs.CloseVolume();
+                if (libsFs.LastStatus != Status::Success)
+                    debug.PrintWarningLine(u"Could not close optional LIBS volume protocol");
+            }
+            libsVolumeOpen = FALSE;
+        };
+
+        const BOOLEAN fontAvailable = fontInfo != Boot::FileSystem::Empty_FileInfo;
+        if (libsVolumeOpen && !fontAvailable && libsFs.LastStatus != Status::NotFound)
+        {
+            const Status fontStatus = libsFs.LastStatus;
+            closeOptionalLibs();
+            ThrowException(sysTbl, imgHndl, u"Could Not Locate Kernel Font", fontStatus);
+            return fontStatus;
         }
 
-        Boot::FileSystem::FileHandle fontHandle = sysFs.OpenFile(u"\\Assets\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Boot::FileSystem::FileMode::Read, Boot::FileSystem::FileAttribute::ReadOnly);
-        if (sysFs.LastStatus != Status::Success || !fontHandle.IsValid())
+        VOID_PTR fontData = nullptr;
+        Boot::BootModule* bootModules = nullptr;
+        UINT64 bootModuleCount = 0;
+        if (!fontAvailable)
+            debug.PrintWarningLine(u"Optional kernel font missing; continuing without graphical text output");
+        else if (fontInfo.FileSize == 0 || fontInfo.FileSize > static_cast<UINT64>(static_cast<UINTN>(-1)))
         {
-            ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", sysFs.LastStatus);
-            return sysFs.LastStatus;
+            closeOptionalLibs();
+            ThrowException(sysTbl, imgHndl, u"Kernel Font Metadata Is Invalid", Status::CompromisedData);
+            return Status::CompromisedData;
+        }
+        else
+        {
+            const UINTN fontSize = static_cast<UINTN>(fontInfo.FileSize);
+            fontData = alloc->Allocate(fontSize);
+            if (fontData == nullptr)
+            {
+                closeOptionalLibs();
+                ThrowException(sysTbl, imgHndl, u"Could Not Allocate Kernel Font Buffer", Status::OutOfResources);
+                return Status::OutOfResources;
+            }
+
+            Boot::FileSystem::FileHandle fontHandle = libsFs.OpenFile(u"\\Fonts\\ZapV24\\ZapVGA09.psf", &fontInfo, Boot::FileSystem::FileMode::Read, Boot::FileSystem::FileAttribute::ReadOnly);
+            if (libsFs.LastStatus != Status::Success || !fontHandle.IsValid())
+            {
+                const Status fontStatus = libsFs.LastStatus;
+                closeOptionalLibs();
+                ThrowException(sysTbl, imgHndl, u"Could Not Open Kernel Font", fontStatus);
+                return fontStatus;
+            }
+
+            UINTN fontBytesRead = fontSize;
+            debug.PrintInfoLine(u"Reading kernel font data");
+            Status fontReadStatus = fontHandle.Read(&fontBytesRead, fontData);
+            fontHandle.Close();
+            if (fontReadStatus != Status::Success || fontBytesRead != fontSize)
+            {
+                debug.PrintErrorLine(u"Could not read complete kernel font data");
+                debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(fontReadStatus)));
+                if (fontReadStatus == Status::Success)
+                    fontReadStatus = Status::BadBufferSize;
+                closeOptionalLibs();
+                ThrowException(sysTbl, imgHndl, u"Could Not Read Kernel Font", fontReadStatus);
+                return fontReadStatus;
+            }
+            debug.PrintInfoLine(u"Kernel font data read");
+
+            bootModules = static_cast<Boot::BootModule*>(alloc->AllocateZeroed(sizeof(Boot::BootModule)));
+            if (bootModules == nullptr)
+            {
+                closeOptionalLibs();
+                ThrowException(sysTbl, imgHndl, u"Could Not Allocate Boot Module Descriptor", Status::OutOfResources);
+                return Status::OutOfResources;
+            }
+            bootModules[0].PhysicalAddress = reinterpret_cast<UINT64>(fontData);
+            bootModules[0].FileSize = fontSize;
+            bootModules[0].AllocationSize = fontSize;
+            bootModules[0].Type = Boot::BootModuleType::Font;
+            bootModules[0].Flags = Boot::BootModuleFlags::Optional;
+            const char fontModuleName[] = "ZapVGA09.psf";
+            for (UINTN index = 0; index < sizeof(fontModuleName); ++index)
+                bootModules[0].Name[index] = fontModuleName[index];
+            bootModuleCount = 1;
         }
 
-        UINTN fontBytesRead = fontSize;
-        debug.PrintInfoLine(u"Reading kernel font data");
-        Status fontReadStatus = fontHandle.Read(&fontBytesRead, fontData);
-        fontHandle.Close();
-        if (fontReadStatus != Status::Success || fontBytesRead != fontSize)
-        {
-            debug.PrintErrorLine(u"Could not read complete kernel font data");
-            debug.PrintInfoLine(UTF<CHAR16>::ToString(static_cast<UINTN>(fontReadStatus)));
-            ThrowException(sysTbl, imgHndl, u"Could Not Read Kernel Font", fontReadStatus);
-            return fontReadStatus;
-        }
-        debug.PrintInfoLine(u"Kernel font data read");
+        closeOptionalLibs();
 
         Boot::BootInformation bootInformation{};
-        Boot::BootModule* bootModules = static_cast<Boot::BootModule*>(alloc->AllocateZeroed(sizeof(Boot::BootModule)));
-        if (bootModules == nullptr)
-        {
-            ThrowException(sysTbl, imgHndl, u"Could Not Allocate Boot Module Descriptor", Status::OutOfResources);
-            return Status::OutOfResources;
-        }
-        bootModules[0].PhysicalAddress = reinterpret_cast<UINT64>(fontData);
-        bootModules[0].FileSize = fontSize;
-        bootModules[0].AllocationSize = fontSize;
-        bootModules[0].Type = Boot::BootModuleType::Font;
-        bootModules[0].Flags = Boot::BootModuleFlags::Required;
-        const char fontModuleName[] = "ZapVGA09.psf";
-        for (UINTN index = 0; index < sizeof(fontModuleName); ++index)
-            bootModules[0].Name[index] = fontModuleName[index];
 
         Boot::ReservedRange reservedRanges[1]{};
         reservedRanges[0] = { reinterpret_cast<UINT64>(krnlPE.DataBuffer), krnlPE.SizeOfDataBuffer,
@@ -527,10 +710,11 @@ namespace Bootloader
         bootInformation.AcpiRootPointer = Handoff::GetAcpiRootPointer(sysTbl);
         bootInformation.DeviceTreeAddress = Handoff::GetDeviceTreeAddress(sysTbl);
         bootInformation.BootModulesAddress = reinterpret_cast<UINT64>(bootModules);
-        bootInformation.BootModuleCount = 1;
+        bootInformation.BootModuleCount = bootModuleCount;
         bootInformation.ReservedRangesAddress = reinterpret_cast<UINT64>(reservedRanges);
         bootInformation.ReservedRangeCount = sizeof(reservedRanges) / sizeof(reservedRanges[0]);
         bootInformation.Framebuffer = framebuffer;
+        bootInformation.BootDevice = GetBootDeviceInformation(sysTbl, imgHndl, sysFs.GetDeviceHandle(), debug);
         bootInformation.KernelImageBase = reinterpret_cast<UINT64>(krnlPE.DataBuffer);
         bootInformation.KernelImageSize = krnlPE.SizeOfDataBuffer;
         bootInformation.KernelEntryPoint = reinterpret_cast<UINT64>(krnlPE.GetEntryPoint());
@@ -556,9 +740,17 @@ namespace Bootloader
         debug.PrintInfoLine(u"Kernel entry point");
         debug.PrintInfoLine(UTF<CHAR16>::ToHex(bootInformation.KernelEntryPoint));
         debug.PrintInfoLine(u"Exiting UEFI boot services");
-        Status handoffStatus = Handoff::ExitBootServices(imgHndl, sysTbl, bootInformation, &handoffInformation);
+        BOOLEAN bootServicesUnavailable = FALSE;
+        Status handoffStatus = Handoff::ExitBootServices(imgHndl, sysTbl, bootInformation,
+            &bootServicesUnavailable, &handoffInformation);
         if (handoffStatus != Status::Success || handoffInformation == nullptr)
         {
+            if (bootServicesUnavailable)
+            {
+                for (;;)
+                {
+                }
+            }
             if (handoffStatus == Status::Success)
                 handoffStatus = Status::LoadError;
             ThrowException(sysTbl, imgHndl, u"Could Not Exit Boot Services", handoffStatus);
