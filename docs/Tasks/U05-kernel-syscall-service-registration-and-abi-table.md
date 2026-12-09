@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** U04, D10
+**Prerequisites:** U04, D10, U07
 
 **Wave:** 12 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; registration, authorization and dispatch must be tested through both native syscall entry backends, U04 (x64) and U07 (ARM64).
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
@@ -21,7 +23,7 @@ New paths are proposals. Inspect existing project files and preserve conventions
 ## Implementation instructions (in order)
 
 1. Implement registry key from contract, bounded 256 registrations, duplicate detection, owner and caller grants, schema ID and maximum IO sizes. Separate register-native and register-compat capability checks. Native matching is against kernel ISA/width, not provider width. Reject R2 compatibility registration at all trust levels.
-2. Define reserved core operation to invoke registered service by handle or namespace/service/operation; no user-selected raw pointer. Keep core operation numbers reserved. Test dispatcher using synthetic validated U08 contexts before enabling CPU entry.
+2. Define reserved core operation to invoke registered service by handle or namespace/service/operation; no user-selected raw pointer. Keep core operation numbers reserved. Test dispatcher using synthetic validated U08 contexts for both native architectures before enabling CPU entry.
 3. Acquire provider reference and caller authorization at dispatch, validate inputs with schema and user-copy rules, release lock before invoking native callback, validate bounded output and release references on every error.
 4. Mark owner registrations closing during stop/unload, reject new requests, drain admitted requests and remove entries. Revocation invalidates admission. Reserve IPC adapter for D05 (return ProviderUnavailable until ready).
 5. Do not change `InstallAbiHandler` readiness in this task. Add core Echo/test operation only behind diagnostic or explicitly enabled policy.
@@ -32,6 +34,7 @@ New paths are proposals. Inspect existing project files and preserve conventions
 - [ ] Unknown op, revoked provider/caller, invalid size and stale handle denied; core reserved key cannot be claimed.
 - [ ] In-flight dispatch pins provider and unregister is retry-safe.
 - [ ] Synthetic dispatch passes while actual entry remains disabled.
+- [ ] Shared registration, authorization and dispatch semantics pass through both x64 and ARM64 entry backends; do not mark the shared service gate complete with only one backend.
 
 ## Stop condition / exclusions
 

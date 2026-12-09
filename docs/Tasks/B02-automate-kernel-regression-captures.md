@@ -6,6 +6,8 @@
 
 **Wave:** 2 | **Status:** VERIFIED (revalidated 2026-12-07)
 
+**Architecture scope:** `paired_backend`; this task verifies x64 automation only. ARM64 automation is tracked by B09, and the integration parity checkpoint remains open until both capture systems pass.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

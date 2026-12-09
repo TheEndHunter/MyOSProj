@@ -6,6 +6,8 @@
 
 **Wave:** 8 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 user-exception handling only. ARM64 equivalent user-fault recovery is part of U07; do not infer shared exception-delivery parity from this backend alone.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
 ## Objective and scope

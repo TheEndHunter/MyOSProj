@@ -6,6 +6,8 @@
 
 **Wave:** 11 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 syscall-entry backend only. U07 supplies the ARM64 entry backend; U05 is the shared service-registration gate and must validate both entry paths.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
 ## Objective and boundaries

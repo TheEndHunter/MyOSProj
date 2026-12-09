@@ -6,6 +6,8 @@
 
 **Wave:** 9 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 IPI transport only. P06 implements the ARM64 SGI/native transport against the common operation contract; P05 gates shared SMP parity.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Current implementation / gap

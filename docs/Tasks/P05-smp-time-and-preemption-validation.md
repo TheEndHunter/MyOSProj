@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** P03, P04
+**Prerequisites:** P03, P04, P06
 
-**Wave:** 12 | **Status:** Verification required / not assigned
+**Wave:** 13 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; this is the dual-architecture SMP validation gate for x64 and ARM64. P06 supplies the ARM64 backend; architecture-specific task PASS results do not replace this gate.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -22,9 +24,10 @@ Implement only the behavior specified below. Inspect these source areas first: K
 
 ## Acceptance tests and evidence
 
-- [ ] 2/4 CPU monotonic readings nondecreasing and timed waits correct.
-- [ ] capability expiry cannot be bypassed on migration.
+- [ ] 1-CPU regression and 2/4-CPU monotonic readings, affinity, timed waits, preemption, wakeups and register preservation pass on x64 and ARM64; 8-CPU stress when practical.
+- [ ] Remote invalidation and capability expiry cannot be bypassed on migration on either architecture.
 - [ ] no enabled backend without evidence.
+- [ ] Preserve equivalent CPU lifecycle, memory-lifetime and failure semantics; report hardware-dependent blockers per architecture.
 
 - [ ] Existing applicable regression tests still pass; report exact commands and unavailable configurations.
 - [ ] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.

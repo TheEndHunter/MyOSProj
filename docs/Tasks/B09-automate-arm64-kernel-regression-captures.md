@@ -8,7 +8,7 @@
 
 **Wave:** 3 | **Status:** VERIFICATION_REQUIRED
 
-**Architecture scope:** ARM64 backend, paired with verified x64 regression task B02. The architecture parity policy in `../task-manifest.json` applies. Read the assigned manifest entry and [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
+**Architecture scope:** `paired_backend`; ARM64 regression backend only, paired with the x64 scope of B02. The overall integration parity checkpoint remains open until B02, B09 and G01 criteria pass. Read the assigned manifest entry and [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope
 

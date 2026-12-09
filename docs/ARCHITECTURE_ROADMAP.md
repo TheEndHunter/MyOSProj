@@ -1,6 +1,6 @@
 # MyOSProj — consolidated architecture and implementation roadmap
 
-**Planning baseline:** 6 December 2026 · GitHub `main` at [`91232f6cdc160c54bfc637d217c10fdc7fe4d409`](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409), “Add x64 timer preemption and timed waits”, committed 13:16:34 UTC. This is the main planning document; the task index is the implementation queue. The underlying repository was not modified.
+**Planning baseline:** 6 December 2026 · GitHub `main` at [`91232f6cdc160c54bfc637d217c10fdc7fe4d409`](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409), “Add x64 timer preemption and timed waits”, committed 13:16:34 UTC. This is the main planning document; the task index is the implementation queue. The planning package did not modify the kernel/source implementation.
 
 ## 1. Authority and reconciliation rules
 
@@ -12,6 +12,14 @@
 ## 2. Architecture invariants
 
 MyOSProj is a freestanding C++/assembly modular monolithic OS, primarily MSVC/Visual Studio. x64 and ARM64 are first-class target architectures; retain reasonable native x86 support and stage RV64 after foundations. Use architecture-neutral service interfaces and explicit architecture-conditioned implementations; unsupported backends return explicit errors. No hosted kernel dependencies, duplicated boot/kernel implementations, or unnecessary second-stage bootloader, initrd or initramfs.
+
+### Manifest-driven x64/ARM64 parity policy
+
+[`task-manifest.json`](task-manifest.json) is authoritative for each task's `architectureScope`, `requiredArchitectures`, per-architecture `architectureStatus`, `parityScopeNote`, `parityRelatedTasks` and `parityGaps`. Read those fields with the task file before work. A scope note overrides conflicting older architecture-only wording only for the stated scope; it does not erase other task boundaries. `parityRelatedTasks` are tracking links, not prerequisites; only the manifest's `prerequisites` form the execution DAG.
+
+`shared` tasks require x64 and ARM64. `hardware_conditional` tasks require both common contracts while discovering and explicitly gating unavailable hardware. `paired_backend` tasks may be verified independently for their named architecture, but that is not proof of overall feature parity. `platform_scoped`, `other_architecture`, `architecture_planning` and `shared_planning` have only their explicitly named platform/architecture/design acceptance scope. Common policy and behavior should be implemented once where practical, with native mechanisms behind shared interfaces; do not force emulation or alter working behavior for superficial implementation symmetry.
+
+Never mark shared functionality VERIFIED until all required architectures satisfy their applicable acceptance criteria. Record implementation, build, runtime and evidence separately for each architecture; distinguish current-source results from historical evidence and unsupported-hardware SKIPs from PASS. Document a temporary gap with its architecture, feature, reason, status, existing follow-up task and acceptance criteria. Never use a success-returning stub or treat compilation alone as runtime validation. Checkpoint gates in the manifest are authoritative: `interrupts` (I01/I05/I06/I07/I02), `guarded_stacks` (M03/M08/I05/M09), `smp` (P01/P02/P08/P04/P03/P06/P05), `native_execution` (U01/U02/U03/U08/U04/U07/U05/L05), and `integration` (B02/B09/G01). A backend PASS does not close its shared gate.
 
 ### Boot and storage
 
@@ -57,7 +65,7 @@ Preserve QEMU TCG/q35/OVMF reproducibility and serial KTest capture. New B06–B
 
 ## 3. Pinned implementation baseline
 
-See [BASELINE.md](BASELINE.md) for source anchors and detailed verified-vs-reported checkpoint. Current GitHub additions: single-CPU x64 timer preemption, safe-boundary deferral, register/flags/stack and x87/SSE/AVX preservation, monotonic timed waits and sleep, syscall dispatcher fail-closed (`EntryDisabled`, no DPL3 INT 0x80, vector 0x80 reserved). Existing cooperative path, kernel thread manager, physical allocator/VMM, process registry, capability scaffolding, VFS/read-only filesystems and DMA foundations are retained. No enabled user execution, real syscall registration, actual SMP, production dynamic driver lifecycle or managed runtime integration. ARM64 runtime not established. B01's later x64 QEMU checkpoint reports 90 KTest records for each CPU model; those runtime results are reported evidence, not rerun in this continuation.
+See [BASELINE.md](BASELINE.md) for source anchors and detailed verified-vs-reported checkpoint. Current GitHub additions: single-CPU x64 timer preemption, safe-boundary deferral, register/flags/stack and x87/SSE/AVX preservation, monotonic timed waits and sleep, syscall dispatcher fail-closed (`EntryDisabled`, no DPL3 INT 0x80, vector 0x80 reserved). Existing cooperative path, kernel thread manager, physical allocator/VMM, process registry, capability scaffolding, VFS/read-only filesystems and DMA foundations are retained. No enabled user execution, real syscall registration, actual SMP, production dynamic driver lifecycle or managed runtime integration. ARM64 boot, VMM, context/scheduler, timer and filesystem diagnostic evidence is recorded in B03/B05; this does not establish ARM64 user syscall or SMP support. B01's later x64 QEMU checkpoint reports 90 KTest records for each CPU model; those runtime results are reported evidence, not rerun in this continuation.
 
 ## 4. Implementation sequence and gates
 
@@ -65,12 +73,12 @@ Use the exact prerequisite graph in [TASK_INDEX.md](TASK_INDEX.md) and [task-man
 
 | Track | Owner/task series | Exit gate |
 |---|---|---|
-| Build/boot/VM | B01–B08 | Clean native VS build, repeatable serial captures, deterministic images, explicit support matrix |
-| Memory/stacks | M01–M09 | Guarded mappings and all x64 kernel stack owners, safe user copies, mapping lifetime and W^X |
-| Events/exceptions | I01–I08 | Classified traps, reserved resources, source-aware EOI, IRQ ownership and deferred work |
+| Build/boot/VM | B01–B09 | Clean native VS build, repeatable x64 and ARM64 serial captures, deterministic images, explicit support matrix |
+| Memory/stacks | M01–M09 | Guarded mappings and thread stacks on x64/ARM64; x64 BSP RSP0/IST, ARM64 BSP exception/entry stacks, shared scheduler stack, safe user copies, mapping lifetime and W^X |
+| Events/exceptions | I01–I08 | Classified traps, x64/ARM64 exception-vs-interrupt dispatch, ARM64 entry/controller work, source-aware EOI, IRQ ownership and deferred work |
 | Scheduler/time | S01–S09 | Verified idle/wakeup, timed waits, exit cleanup, workers, bounded deadlines; wall clock separate |
-| Native execution | U01–U11 | Isolated x64 user program, trusted syscall entry/return, typed and authorized services; ARM64 gate separate |
-| SMP/architecture | P01–P08, X07/X08 | BSP/AP bring-up, IPIs and shootdown before concurrent scheduling; non-x64 explicit |
+| Native execution | U01–U11 | Paired x64/ARM64 user entry, shared trusted syscall context and authorized services; both entry backends before shared registration and launch |
+| SMP/architecture | P01–P08, X07/X08 | x64 and ARM64 backends, IPIs and shootdown before concurrent scheduling; P06 precedes P05 dual-architecture validation |
 | Storage | F01–F14 | Real image fixtures, read conformance, VFS lifetime, DMA quiescence, first gated write |
 | Executable/SDK | L01–L08 | Common PE/ELF plan, mapping/relocation, native startup/import/TLS/ABI tooling |
 | Security/handles | O01–O09 | Scoped handles, capability enforcement/delegation, trust broker and policy, isolation threat model |
@@ -78,14 +86,14 @@ Use the exact prerequisite graph in [TASK_INDEX.md](TASK_INDEX.md) and [task-man
 | Shared memory/IPC | H01–H08, C01–C04 | Unique participants, revocation/recovery, move, authenticated IPC, bounded cycle/deadlock handling |
 | Types/runtime | T01–T08, R01–R14 | Registered types, marshal/proxy/factory, GC coordination, runtime host pilots; real ports separately planned |
 | Compatibility/providers | X01–X08, V-prefixed | Independent ABI/personality/provider feature gates; mocks clearly labelled |
-| Integration | G01 | Verified x64/ARM64 required matrix and actual architecture, security, lifetime, service evidence |
+| Integration | G01 | Both x64/ARM64 regression capture systems and feature gates verified with actual architecture, security, lifetime and service evidence |
 | Later epics | Z01–Z06 | Planning-only decomposition into one-patch tasks, not a promise of completed feature |
 
 Phase 4 execution and Phase 5 storage progress remain independent. Do not mark the entire OS complete after one milestone. Optional providers and full compatibility are outside the initial core gate. Full desktop stacks, arbitrary driver isolation, demand paging, native x86/RV64 runtime/SMP and complete CLR/JVM ports require further decomposed tasks once prerequisites and specific backends are chosen.
 
 ## 5. Assignment and ownership
 
-For each agent give only `AGENT_CONTRACT.md`, one file under `Tasks/`, and its needed interface contract section/actual headers. Verify the prerequisite state in the checkout. Use separate worktrees; coordinate shared headers, project files, kernel startup and ownership/lock changes. Report exact commit, commands, logs and PASS/FAIL/SKIP/BLOCKED; only mark VERIFIED after evidence. The index/manifest is the authoritative task tracker, not the old prompt files.
+For each agent give only `AGENT_CONTRACT.md`, one file under `Tasks/`, and its needed interface contract section/actual headers. Require it to read the assigned manifest entry and all parity fields before work. Verify the prerequisite state in the checkout. Use separate worktrees; coordinate shared headers, project files, kernel startup and ownership/lock changes. Report exact commit, per-architecture implementation/build/runtime status, commands, logs and PASS/FAIL/SKIP/BLOCKED; only mark VERIFIED after scoped evidence. Do not close a shared checkpoint until both required backends and acceptance criteria pass. The index/manifest is the authoritative task tracker, not the old prompt files.
 
 ## 6. Documents
 

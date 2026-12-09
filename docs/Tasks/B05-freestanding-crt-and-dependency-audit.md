@@ -6,6 +6,8 @@
 
 **Wave:** 2 | **Status:** IMPLEMENTED_UNVALIDATED — x64 and ARM64 diagnostic suites pass; exact x64 CPU model and post-fix qemu64/max evidence pending
 
+**Architecture scope:** `shared`; acceptance requires x64 and ARM64. The architecture-specific evidence and outstanding x64 regression gap are tracked separately in `task-manifest.json`.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

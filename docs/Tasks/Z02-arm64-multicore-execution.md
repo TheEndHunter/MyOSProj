@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** P06, U07
+**Prerequisites:** P06, U07, P05
 
-**Wave:** 13 | **Status:** Verification required / not assigned
+**Wave:** 14 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `architecture_planning`; ARM64 multicore follow-on planning only. P06 implements the initial ARM64 backend and P05 is the x64/ARM64 SMP acceptance gate; do not postpone initial ARM64 SMP work until this task.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -16,8 +18,8 @@ Produce a short architecture-specific implementation plan, with separate numbere
 Implement platform CPU enumeration and PSCI CPU_ON where supported; per-PE stacks/VBAR/GIC redistributor and SGI IPIs; per-CPU timer and idle/wake. Implement TTBR/TLBI shareability barriers and cross-PE synchronization consistent with selected translation regime. Reuse scheduler ownership contract; enable APs only after validation.
 
 ## Acceptance
-- [ ] QEMU ARM64 2/4 CPUs, remote wake, TLB invalidation, concurrent user threads and FP state; no unsupported PSCI/GIC claim.
-- [ ] No regression; evidence and limitations documented.
+- [ ] After P05 passes, produce decomposed follow-on ARM64 multicore tasks with explicit prerequisites, source anchors, acceptance criteria and hardware/tooling limitations.
+- [ ] Distinguish planning from implementation/runtime evidence; do not claim unsupported PSCI/GIC functionality or defer initial SMP backend requirements from P06/P05.
 
 These are later epics, not fully decomposed implementation tickets. Split into one architecture/backend or operation patch before assigning to a small agent.
 

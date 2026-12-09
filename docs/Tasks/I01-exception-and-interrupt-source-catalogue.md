@@ -6,6 +6,8 @@
 
 **Wave:** 3 | **Status:** Verified — x64 vector dispositions documented, dispatch failures fail-stop, and the current x64 QemuRunner suite passes
 
+**Architecture scope:** `paired_backend`; this verified catalogue acceptance is x64-scoped. The portable catalogue does not establish ARM64 entry/dispatch support; that work is tracked by I05 and the interrupts checkpoint.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

@@ -6,6 +6,8 @@
 
 **Wave:** 4 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 BSP RSP0/IST stacks only. ARM64 BSP exception/entry stacks are owned by I05 and use the guarded-stack contract from M03; do not emulate x64 TSS/IST on ARM64.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and source anchors

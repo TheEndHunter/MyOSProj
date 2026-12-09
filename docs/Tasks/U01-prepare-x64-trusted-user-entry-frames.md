@@ -6,6 +6,8 @@
 
 **Wave:** 7 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 entry-frame preparation only. U07 is the ARM64 counterpart; shared native-execution parity remains subject to the manifest checkpoint gate.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
 ## Objective and scope

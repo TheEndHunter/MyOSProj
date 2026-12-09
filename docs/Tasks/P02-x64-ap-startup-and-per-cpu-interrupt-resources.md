@@ -6,6 +6,8 @@
 
 **Wave:** 8 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 AP startup and local interrupt-resource backend only. P06 supplies the ARM64 counterpart; this task does not establish shared SMP readiness.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

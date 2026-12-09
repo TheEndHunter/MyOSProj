@@ -6,6 +6,8 @@
 
 **Wave:** 12 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; implement and validate the ARM64 mechanism against the shared inventory, startup, IPI, quiescence and scheduler contracts. The SMP parity checkpoint remains open until P05 validates both architectures.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

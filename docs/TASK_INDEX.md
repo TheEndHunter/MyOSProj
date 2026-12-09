@@ -1,6 +1,6 @@
 # Master task index
 
-Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task files. Each row is one assignment; complete prerequisites before implementation. Status begins verification-required, not a claim that work is absent.
+Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task files. Each row is one assignment; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed.
 
 ## Execution order
 
@@ -15,6 +15,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verify |
 | 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verify |
 | 3 | [B06 — Abstract virtual machine runner backend](Tasks/B06-abstract-virtual-machine-runner-backend.md) | B02 | Verify |
+| 3 | [B09 — Automate ARM64 kernel regression captures](Tasks/B09-automate-arm64-kernel-regression-captures.md) | B02, B03, B04 | Verify |
 | 3 | [F01 — Deterministic disk image and AHCI read validation](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md) | B02 | Verify |
 | 3 | [I01 — Exception and interrupt source catalogue](Tasks/I01-exception-and-interrupt-source-catalogue.md) | B02 | Verified (x64 suite pass; fail-stop path source-reviewed) |
 | 3 | [L02 — PE32 and PE32+ image validation](Tasks/L02-pe32-and-pe32-image-validation.md) | L01 | Verify |
@@ -28,7 +29,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |
 | 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | Verify |
 | 4 | [I03 — NMI and fatal exception diagnostics](Tasks/I03-nmi-and-fatal-exception-diagnostics.md) | I01, B02 | Verify |
-| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01 | IMPLEMENTED_UNVALIDATED (GICv3 ACPI, exception resume and virtual timer IRQ runtime PASS; GICv2 fallback and remaining acceptance checks pending) |
+| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | IMPLEMENTED_UNVALIDATED (GICv3 ACPI, exception resume and virtual timer IRQ runtime PASS; GICv2 fallback and remaining acceptance checks pending) |
 | 4 | [I06 — Execution-context tracking and dispatch rules](Tasks/I06-execution-context-tracking-and-dispatch-rules.md) | I01 | Verify |
 | 4 | [L04 — Common image mapper and relocations](Tasks/L04-common-image-mapper-and-relocations.md) | L02, L03, M02 | Verify |
 | 4 | [M05 — Refcounted physical backing for shared mappings](Tasks/M05-refcounted-physical-backing-for-shared-mappings.md) | M02 | Verify |
@@ -44,7 +45,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 5 | [F04 — exFAT read validation and hardening](Tasks/F04-exfat-read-validation-and-hardening.md) | F02 | Verify |
 | 5 | [F05 — Ext2 and clean Ext3 validation](Tasks/F05-ext2-and-clean-ext3-validation.md) | F02 | Verify |
 | 5 | [F11 — DMA timeout recovery and device quiescence](Tasks/F11-dma-timeout-recovery-and-device-quiescence.md) | F01, S04 | Verify |
-| 5 | [I07 — Split exception dispatch from interrupt dispatch on x64](Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md) | I01, I06 | Verify |
+| 5 | [I07 — Split exception dispatch from interrupt dispatch on x64](Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md) | I01, I06, I05 | Verify |
 | 5 | [L06 — PE imports/exports and ELF dynamic linking](Tasks/L06-pe-imports-exports-and-elf-dynamic-linking.md) | L04 | Verify |
 | 5 | [M06 — Executable publication and instruction cache sync](Tasks/M06-executable-publication-and-instruction-cache-sync.md) | M05 | Verify |
 | 5 | [S03 — Bounded deadline manager](Tasks/S03-bounded-deadline-manager.md) | S02 | Verify |
@@ -81,30 +82,27 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 10 | [D11 — Signed image trust policy](Tasks/D11-signed-image-trust-policy.md) | D07, D09, L02, L03 | Verify |
 | 10 | [D12 — Driver registry and execution references](Tasks/D12-driver-registry-and-execution-references.md) | D07, D09, D10, O02 | Verify |
 | 10 | [H02 — Unique process participant and reverse index](Tasks/H02-unique-process-participant-and-reverse-index.md) | H01 | Verify |
-| 10 | [L05 — Native executable process launch](Tasks/L05-native-executable-process-launch.md) | L04, U03, S06 | Verify |
 | 10 | [O06 — Capability delegation and revocation audit](Tasks/O06-capability-delegation-and-revocation-audit.md) | D09, O05 | Verify |
 | 10 | [P04 — SMP TLB shootdown and address-space quiescence](Tasks/P04-smp-tlb-shootdown-and-address-space-quiescence.md) | P02, M02, P08 | Verify |
 | 10 | [T03 — Blittability and bounded conversion plans](Tasks/T03-blittability-and-bounded-conversion-plans.md) | T02, M04 | Verify |
 | 10 | [T06 — Managed system object factory protocol](Tasks/T06-managed-system-object-factory-protocol.md) | T02, O03, O04 | Verify |
-| 10 | [U07 — ARM64 user mode and syscall entry](Tasks/U07-arm64-user-mode-and-syscall-entry.md) | B03, I05, S07, U03, I06 | Verify |
 | 10 | [U08 — Trusted syscall context and ABI decoder](Tasks/U08-trusted-syscall-context-and-abi-decoder.md) | U03, M04, I06 | Verify |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
 | 11 | [H03 — Map, borrow and revoke shared memory](Tasks/H03-map-borrow-and-revoke-shared-memory.md) | H02, M05, O05 | Verify |
 | 11 | [H08 — Conservative cross-runtime strong ownership cycle checks](Tasks/H08-conservative-cross-runtime-strong-ownership-cycle-checks.md) | H02, O05 | Verify |
-| 11 | [L07 — TLS, CRT and unwind contract](Tasks/L07-tls-crt-and-unwind-contract.md) | L05, L06 | Verify |
 | 11 | [P03 — SMP scheduler and lock audit](Tasks/P03-smp-scheduler-and-lock-audit.md) | P02, S08, P04, P08, M09 | Verify |
 | 11 | [T05 — Reusable transition stub generation and cache](Tasks/T05-reusable-transition-stub-generation-and-cache.md) | T03, M06 | Verify |
 | 11 | [U04 — Secure native x64 syscall entry](Tasks/U04-secure-native-x64-syscall-entry.md) | U03, M04, U08 | Verify |
+| 11 | [U07 — ARM64 user mode and syscall entry](Tasks/U07-arm64-user-mode-and-syscall-entry.md) | B03, I05, S07, U03, I06, U08 | Verify |
 | 12 | [C03 — Transition provenance and callback/deadlock control](Tasks/C03-transition-provenance-and-callback-deadlock-control.md) | C01, H08 | Verify |
 | 12 | [D02 — Static module registry and service table](Tasks/D02-static-module-registry-and-service-table.md) | D01, O02, D12, D13 | Verify |
 | 12 | [H04 — Owner exit and explicit release recovery](Tasks/H04-owner-exit-and-explicit-release-recovery.md) | H03, S06 | Verify |
 | 12 | [H07 — Exclusive buffer ownership transfer](Tasks/H07-exclusive-buffer-ownership-transfer.md) | H03, O04 | Verify |
 | 12 | [I08 — Resource-owned IRQ registration and PCI routing](Tasks/I08-resource-owned-irq-registration-and-pci-routing.md) | I02, D10, D14 | Verify |
-| 12 | [P05 — SMP time and preemption validation](Tasks/P05-smp-time-and-preemption-validation.md) | P03, P04 | Verify |
+| 12 | [L05 — Native executable process launch](Tasks/L05-native-executable-process-launch.md) | L04, U03, S06, U07 | Verify |
 | 12 | [P06 — ARM64 SMP and TLB backend](Tasks/P06-arm64-smp-and-tlb-backend.md) | B03, I05, S07, P03, P04 | Verify |
-| 12 | [U05 — Kernel syscall service registration and ABI table](Tasks/U05-kernel-syscall-service-registration-and-abi-table.md) | U04, D10 | Verify |
-| 12 | [Z05 — Full native x86 execution](Tasks/Z05-full-native-x86-execution.md) | X07, U04, L05 | Planning gate |
+| 12 | [U05 — Kernel syscall service registration and ABI table](Tasks/U05-kernel-syscall-service-registration-and-abi-table.md) | U04, D10, U07 | Verify |
 | 13 | [C02 — IPC copy, borrow, share and move attachments](Tasks/C02-ipc-copy-borrow-share-and-move-attachments.md) | C01, H07 | Verify |
 | 13 | [D03 — Trusted dynamic module loading](Tasks/D03-trusted-dynamic-module-loading.md) | D02, L04, F09, D11, D13 | Verify |
 | 13 | [D16 — Migrate built-in storage and device drivers](Tasks/D16-migrate-built-in-storage-and-device-drivers.md) | D02, D14, F09 | Verify |
@@ -115,7 +113,10 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 13 | [U06 — Process/thread/memory/event native syscalls](Tasks/U06-process-thread-memory-event-native-syscalls.md) | U05, O03, O05, O06 | Verify |
 | 13 | [X03 — 32-bit compatibility feasibility and gating](Tasks/X03-32-bit-compatibility-feasibility-and-gating.md) | U05, L05, D01, U08 | Verify |
 | 13 | [X05 — RISC-V64 architecture implementation planning gate](Tasks/X05-risc-v64-architecture-implementation-planning-gate.md) | P07, U07, P06 | Verify |
-| 13 | [Z02 — ARM64 multicore execution](Tasks/Z02-arm64-multicore-execution.md) | P06, U07 | Planning gate |
+| 13 | [L07 — TLS, CRT and unwind contract](Tasks/L07-tls-crt-and-unwind-contract.md) | L05, L06 | Verify |
+| 13 | [P05 — SMP time and preemption validation](Tasks/P05-smp-time-and-preemption-validation.md) | P03, P04, P06 | Verify |
+| 13 | [Z05 — Full native x86 execution](Tasks/Z05-full-native-x86-execution.md) | X07, U04, L05 | Planning gate |
+| 14 | [Z02 — ARM64 multicore execution](Tasks/Z02-arm64-multicore-execution.md) | P06, U07, P05 | Planning gate |
 | 14 | [C04 — Runtime notification and subscription delivery](Tasks/C04-runtime-notification-and-subscription-delivery.md) | C01, O04, I04 | Verify |
 | 14 | [D04 — Driver lifecycle quiescence and update](Tasks/D04-driver-lifecycle-quiescence-and-update.md) | D02, S04, D03 | Verify |
 | 14 | [D06 — Loadable exception, interrupt and syscall policy modules](Tasks/D06-loadable-exception-interrupt-and-syscall-policy-modules.md) | D02, I04, U05, D10, D12 | Verify |
@@ -139,7 +140,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 15 | [X02 — Linux compatibility subsystem groundwork](Tasks/X02-linux-compatibility-subsystem-groundwork.md) | U05, L05, T04 | Verify |
 | 15 | [Z06 — RISC-V64 execution and SMP](Tasks/Z06-risc-v64-execution-and-smp.md) | X08, P05, U04 | Planning gate |
 | 16 | [D19 — Subsystem service families and provider contracts](Tasks/D19-subsystem-service-families-and-provider-contracts.md) | D06, D05, D18, U09 | Verify |
-| 16 | [G01 — Integration gates and roadmap reconciliation](Tasks/G01-integration-gates-and-roadmap-reconciliation.md) | B02, P05, U06, U07, U09, U10, U11, F10, D16, D17, D18, D15, O06, M09, B08 | Verify |
+| 16 | [G01 — Integration gates and roadmap reconciliation](Tasks/G01-integration-gates-and-roadmap-reconciliation.md) | B02, P05, U06, U07, U09, U10, U11, F10, D16, D17, D18, D15, O06, M09, B08, B09 | Verify |
 | 16 | [O07 — Trusted permission broker request protocol](Tasks/O07-trusted-permission-broker-request-protocol.md) | O06, D05 | Verify |
 | 16 | [R02 — Managed heap region registry](Tasks/R02-managed-heap-region-registry.md) | R01, M02 | Verify |
 | 16 | [R05 — Managed shared-memory lifecycle adapter contract](Tasks/R05-managed-shared-memory-lifecycle-adapter-contract.md) | R01, H02, H05, C04 | Verify |

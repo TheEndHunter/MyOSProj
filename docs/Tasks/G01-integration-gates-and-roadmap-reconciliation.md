@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** B02, P05, U06, U07, U09, U10, U11, F10, D16, D17, D18, D15, O06, M09, B08
+**Prerequisites:** B02, P05, U06, U07, U09, U10, U11, F10, D16, D17, D18, D15, O06, M09, B08, B09
 
 **Wave:** 16 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; verify both regression capture systems and every applicable parity checkpoint. Per-architecture backend PASS is not sufficient to close a shared feature or integration gate.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -15,7 +17,7 @@ Phase 4 remains open. Existing KTest suite covers many foundations; latest build
 Kernel/Kernel.cpp; docs/KERNEL_EXECUTION_ROADMAP.md; docs/ARCHITECTURE_ROADMAP.md; build/test scripts
 
 ## Implementation steps
-1. Run clean builds and serial matrix from B02; single CPU max/qemu64 plus x64 SMP 2/4, ARM64 supported configuration, and optional Win32 compile. Separate destructive fault/NMI/panic tests from normal suite.
+1. Run clean builds and serial matrix from B02 and B09; single-CPU x64 max/qemu64 plus x64 SMP 2/4, ARM64 supported configurations, and optional Win32 compile. Separate destructive fault/NMI/panic tests from normal suite.
 2. Run integrated real user binary, syscall invalid context/pointers, exception delivery, timer preemption, IRQ/device completion, module load/unload/update/autoload, capability revoke and IPC provider death tests. Include contention and allocation failure injection.
 3. Verify external NMI delivery independently of software INT 2: use QMP/HMP and trace actual hardware vector entry; if emulator cannot inject, report unverified rather than passing software test as NMI.
 4. Audit new public ABI IDs, manifest schemas and architecture support table; ensure core-owned entry, no unauthorized callback registration, no load-on-fault, and no stale module code or page references.

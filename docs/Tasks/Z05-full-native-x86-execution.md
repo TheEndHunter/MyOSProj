@@ -4,7 +4,9 @@
 
 **Prerequisites:** X07, U04, L05
 
-**Wave:** 12 | **Status:** Verification required / not assigned
+**Wave:** 13 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `other_architecture`; x86 planning/runtime scope only. This task does not replace or gate x64/ARM64 parity work.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 

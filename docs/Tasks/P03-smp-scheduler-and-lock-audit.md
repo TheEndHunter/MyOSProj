@@ -6,6 +6,8 @@
 
 **Wave:** 11 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 scheduler/lock validation only. Keep the scheduler contract architecture-independent and coordinate the ARM64 backend with P06; P05 is the dual-architecture acceptance gate.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

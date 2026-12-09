@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** I01, I06
+**Prerequisites:** I01, I06, I05
 
 **Wave:** 5 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; retain the existing x64 task identity and implement equivalent exception/interrupt dispatch separation on ARM64 after I05. Use portable source identity with native trap frames; do not duplicate I05 entry code.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -25,6 +27,7 @@ LibKernel/System/Interrupts/InterruptDispatcher.cpp; TrapFrameX64.h; InterruptSt
 - [ ] Synthetic classifier tests cover #PF access bits, #GP, #UD, #BP and unknown; distinguish user/kernel origin.
 - [ ] Opt-in breakpoint returns correctly; fatal paths emit serial diagnostic without locking.
 - [ ] No EOI for exceptions/NMI/spurious/0x80; ordinary IRQ and timer tests still pass.
+- [ ] Equivalent exception-versus-IRQ classification and dispatch tests pass on x64 and ARM64 using each architecture's native entry frame.
 
 ## Out of scope / safety boundary
 No pageable handlers, demand paging, external module dispatch or arbitrary resume.

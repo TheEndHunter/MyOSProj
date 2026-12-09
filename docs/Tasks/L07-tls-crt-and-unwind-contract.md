@@ -4,7 +4,9 @@
 
 **Prerequisites:** L05, L06
 
-**Wave:** 11 | **Status:** Verification required / not assigned
+**Wave:** 13 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; preserve the common TLS/CRT/unwind contract across x64 and ARM64, using each native ABI and validating both required architectures.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 

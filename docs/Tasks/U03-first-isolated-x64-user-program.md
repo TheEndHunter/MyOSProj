@@ -6,6 +6,8 @@
 
 **Wave:** 9 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 isolated-user-program acceptance only. U07 provides the ARM64 user-entry counterpart; U08 defines shared trusted syscall context and L05 later gates native launch on both architectures.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
 ## Objective and scope

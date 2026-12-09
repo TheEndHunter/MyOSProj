@@ -2,9 +2,11 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** L04, U03, S06
+**Prerequisites:** L04, U03, S06, U07
 
-**Wave:** 10 | **Status:** Verification required / not assigned
+**Wave:** 12 | **Status:** Verification required / not assigned
+
+**Architecture scope:** `shared`; exercise matching native PE/ELF fixtures on x64 and ARM64 with equivalent process binding, isolation, exit and rollback behavior.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md). Read only the applicable interface section in [ARCHITECTURE_CONTRACTS.md](../ARCHITECTURE_CONTRACTS.md) if required; no other task files unless a prerequisite contract is unclear.
 
@@ -22,9 +24,10 @@ Implement only the behavior specified below. Inspect these source areas first: P
 
 ## Acceptance tests and evidence
 
-- [ ] Native process launches, exits, faults safely.
+- [ ] Native process launches, exits and faults safely on both x64 and ARM64 using architecture-matched fixtures.
 - [ ] no leaked pages or process slot.
 - [ ] incompatible CPU/ABI denied.
+- [ ] Failure rollback and process ownership semantics are equivalent on both required architectures; do not mark launch parity complete with only one backend.
 
 - [ ] Existing applicable regression tests still pass; report exact commands and unavailable configurations.
 - [ ] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.

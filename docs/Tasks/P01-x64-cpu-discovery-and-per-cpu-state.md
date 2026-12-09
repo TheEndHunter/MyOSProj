@@ -6,6 +6,8 @@
 
 **Wave:** 7 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 CPU inventory/per-CPU backend only. P06 is the ARM64 backend; preserve the common inventory contract and leave dual-architecture SMP acceptance to P05.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope

@@ -6,6 +6,8 @@
 
 **Wave:** 10 | **Status:** Verification required / not assigned
 
+**Architecture scope:** `paired_backend`; x64 TLB shootdown/quiescence backend only. P06 supplies the ARM64 TLBI backend; shared SMP acceptance remains incomplete until P05 validates both.
+
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
 ## Objective and scope
