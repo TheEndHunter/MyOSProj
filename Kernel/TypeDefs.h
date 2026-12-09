@@ -107,9 +107,6 @@ struct uint128
 #define OUT
 #define INOUT
 #define OPTIONAL
-#define DllImport
-#define DllExport
-#define API_DLL
 
 #define MAX_UINT8 0xff
 #define MAX_UINT16 0xffff

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <TypeDefs.h>
+#include <System/Boot/BootInformation.h>
 
 namespace Kernel::System::Interrupts
 {
@@ -35,11 +36,12 @@ namespace Kernel::System::Interrupts
 	{
 	public:
 		// xAPIC MMIO and AHCI DMA currently rely on firmware-preserved identity mappings.
-		static InterruptArchitectureStatus Initialize();
+		static InterruptArchitectureStatus Initialize(
+			const Kernel::System::Boot::BootInformation* bootInformation = nullptr);
 		static InterruptArchitectureStatus GetPciMsiMessage(UINT8 vector, UINT64* messageAddress, UINT32* messageData);
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static VOID EnableInterrupts();
-		static VOID AcknowledgeInterrupt();
+		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0);
 		static BOOLEAN IsInitialized();
 		static UINT8 GetExtendedStateFeatureMask();
 		// x64-only, single-CPU boot-time timer; stop it outside interrupt handlers.

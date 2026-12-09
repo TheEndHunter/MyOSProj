@@ -1,8 +1,7 @@
 #include <System/Interrupts/KernelPanic.h>
+#include <System/IO/KernelSerial.h>
 
 #if defined(KERNEL_ARCH_X64)
-extern "C" void CDECL PanicInitializeSerial();
-extern "C" void CDECL PanicWriteSerialByte(UINT8 value);
 extern "C" UINT64 CDECL PanicReadFaultAddress();
 extern "C" [[noreturn]] void CDECL CpuHaltForever();
 
@@ -41,14 +40,20 @@ namespace
 	void WritePanicText(const CHAR* text)
 	{
 		while (*text != '\0')
-			PanicWriteSerialByte(static_cast<UINT8>(*text++));
+		{
+			const CHAR8 byte = static_cast<CHAR8>(*text++);
+			Kernel::System::KernelSerial::Write(&byte, 1);
+		}
 	}
 
 	void WritePanicHex(UINT64 value)
 	{
 		static constexpr CHAR Digits[] = "0123456789ABCDEF";
 		for (INT32 shift = 60; shift >= 0; shift -= 4)
-			PanicWriteSerialByte(static_cast<UINT8>(Digits[(value >> shift) & 0xF]));
+		{
+			const CHAR8 digit = static_cast<CHAR8>(Digits[(value >> shift) & 0xF]);
+			Kernel::System::KernelSerial::Write(&digit, 1);
+		}
 	}
 }
 
@@ -56,7 +61,8 @@ namespace Kernel::System::Interrupts
 {
 	[[noreturn]] void PanicException(const TrapFrameX64& frame)
 	{
-		PanicInitializeSerial();
+		if (!Kernel::System::KernelSerial::IsInitialized())
+			Kernel::System::KernelSerial::Initialize(nullptr);
 		WritePanicText("\r\nMYOS KERNEL EXCEPTION: ");
 		WritePanicText(GetExceptionName(frame.Vector));
 		WritePanicText("\r\nVector: 0x");
@@ -90,6 +96,16 @@ namespace Kernel::System::Interrupts
 		WritePanicHex(frame.Rbp);
 		WritePanicText(" RSP: 0x");
 		WritePanicHex(reinterpret_cast<UINTN>(&frame) + sizeof(frame));
+		WritePanicText("\r\n");
+		CpuHaltForever();
+	}
+
+	[[noreturn]] void PanicUnhandledInterrupt(UINTN vector)
+	{
+		if (!Kernel::System::KernelSerial::IsInitialized())
+			Kernel::System::KernelSerial::Initialize(nullptr);
+		WritePanicText("\r\nMYOS UNHANDLED INTERRUPT: vector 0x");
+		WritePanicHex(static_cast<UINT64>(vector));
 		WritePanicText("\r\n");
 		CpuHaltForever();
 	}

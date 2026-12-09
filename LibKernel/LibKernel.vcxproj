@@ -137,14 +137,17 @@
     <ClInclude Include="System\Architecture\CpuManager.h" />
     <ClInclude Include="System\Array.h" />
     <ClInclude Include="System\BitMathCompat.h" />
+    <ClInclude Include="System\Boot\AcpiMadt.h" />
     <ClInclude Include="System\Boot\BootInformation.h" />
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="..\LibCommon\ProcessorLimits.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
     <ClInclude Include="System\Interrupts\KernelPanic.h" />
+    <ClInclude Include="System\Interrupts\TrapFrameARM64.h" />
     <ClInclude Include="System\Interrupts\TrapFrameX64.h" />
     <ClInclude Include="System\IO\BlockCacheDevice.h" />
     <ClInclude Include="System\IO\FileSystems\Ext.h" />
+    <ClInclude Include="System\IO\KernelSerial.h" />
     <ClInclude Include="System\IO\Partitions\Partitioning.h" />
     <ClInclude Include="System\KernelConsole.h" />
     <ClInclude Include="System\Environment\IsChar.h" />
@@ -225,10 +228,13 @@
     <ClCompile Include="Graphics\RenderContext.cpp" />
     <ClCompile Include="Numerics\Vectors.cpp" />
     <ClCompile Include="System\Architecture\CpuManager.cpp" />
+    <ClCompile Include="System\Boot\AcpiMadt.cpp" />
     <ClCompile Include="System\Boot\DeviceTree.cpp" />
+    <ClCompile Include="System\Interrupts\InterruptDispatcherARM64.cpp" />
     <ClCompile Include="System\Interrupts\KernelPanic.cpp" />
     <ClCompile Include="System\IO\BlockCacheDevice.cpp" />
     <ClCompile Include="System\IO\FileSystems\Ext.cpp" />
+    <ClCompile Include="System\IO\KernelSerial.cpp" />
     <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />
     <ClCompile Include="System\Kernel.cpp" />
     <ClCompile Include="System\KernelConsole.cpp" />
@@ -281,6 +287,9 @@
   </ItemGroup>
   <ItemGroup>
     <Text Include="System\Environment\Unicode\CaseFolding.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <MARMASM Include="System\Interrupts\InterruptStubsARM64.asm" />
   </ItemGroup>
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" Condition="'$(Platform)' == 'Win32' Or '$(Platform)' == 'x64'" />

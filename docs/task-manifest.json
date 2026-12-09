@@ -51,7 +51,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "IMPLEMENTED_UNVALIDATED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B04"
@@ -65,7 +65,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "IMPLEMENTED_UNVALIDATED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B05"
@@ -326,7 +326,7 @@
         "I01"
       ],
       "wave": 4,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "IMPLEMENTED_UNVALIDATED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I05",

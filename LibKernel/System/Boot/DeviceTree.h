@@ -13,9 +13,29 @@ namespace Kernel::System::Boot
 		UINT8 EndBus;
 	};
 
+	struct DeviceTreePl011UartRegion
+	{
+		UINT64 BaseAddress;
+		UINT64 Size;
+	};
+
+	struct DeviceTreeGicV3Region
+	{
+		UINT64 DistributorBaseAddress;
+		UINT64 DistributorSize;
+		UINT64 RedistributorBaseAddress;
+		UINT64 RedistributorSize;
+	};
+
 	BOOLEAN FindDeviceTreePciEcamRegions(
 		UINT64 deviceTreeAddress,
 		DeviceTreePciEcamRegion* regions,
 		UINTN regionCapacity,
 		UINTN* regionCount);
+	BOOLEAN FindDeviceTreePl011UartRegion(
+		UINT64 deviceTreeAddress,
+		DeviceTreePl011UartRegion* region);
+	BOOLEAN FindDeviceTreeGicV3Region(
+		UINT64 deviceTreeAddress,
+		DeviceTreeGicV3Region* region);
 }

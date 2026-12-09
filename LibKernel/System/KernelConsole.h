@@ -1,5 +1,6 @@
 #pragma once
 
+#include <System/IO/KernelSerial.h>
 #include <TypeDefs.h>
 #include <Graphics/Colour.h>
 #include <Numerics/Vectors.h>
@@ -46,7 +47,8 @@ namespace Kernel::System
 			Success,
 			InvalidParameters,
 			NotInitialized,
-			Unsupported
+			Unsupported,
+			OutputFailure
 		};
 
 		Console();
@@ -100,9 +102,10 @@ namespace Kernel::System
 
 	private:
 		BOOLEAN IsInitialized() const;
+		BOOLEAN HasOutput() const;
 		UINTN GetCellWidth() const;
 		UINTN GetCellHeight() const;
-		void WriteCodePoint(CHAR32 codePoint);
+		Status WriteCodePoint(CHAR32 codePoint, BOOLEAN writeSerial = TRUE);
 		void AdvanceLine();
 
 		Kernel::Graphics::RenderContext* _renderContext;

@@ -5,6 +5,12 @@
 #include <System/Processes/ThreadManager.h>
 #include <System/Synchronization/IrqSpinLock.h>
 #include <System/Synchronization/Preemption.h>
+#if defined(KERNEL_ARCH_ARM64)
+#include <System/Interrupts/TrapFrameARM64.h>
+#include <System/IO/KernelSerial.h>
+extern "C" [[noreturn]] void CDECL CpuHaltForever();
+extern "C" UINT64 CDECL Arm64ReadIccIar1El1();
+#endif
 
 namespace
 {
@@ -124,11 +130,7 @@ namespace Kernel::System::Interrupts
 
 extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDispatch(
 	UINTN vector,
-	VOID_PTR interruptFrame
-#if defined(KERNEL_ARCH_X64)
-	, VOID_PTR extendedState
-#endif
-	)
+	VOID_PTR interruptFrame)
 {
 	if (vector < 32)
 	{
@@ -146,9 +148,100 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 		)
 		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
 #if defined(KERNEL_ARCH_X64)
+	if (status != Kernel::System::Interrupts::InterruptStatus::Success)
+		Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 	if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
-		Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(interruptFrame,
-			extendedState);
+		Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(interruptFrame);
 #endif
 	return status;
 }
+
+#if defined(KERNEL_ARCH_ARM64)
+namespace
+{
+	void WriteArm64PanicText(const CHAR* text)
+	{
+		while (*text != '\0')
+		{
+			const CHAR8 value = static_cast<CHAR8>(*text++);
+			Kernel::System::KernelSerial::Write(&value, 1);
+		}
+	}
+
+	void WriteArm64PanicHex(UINT64 value)
+	{
+		static constexpr CHAR Digits[] = "0123456789ABCDEF";
+		for (INT32 shift = 60; shift >= 0; shift -= 4)
+		{
+			const CHAR8 digit = static_cast<CHAR8>(Digits[(value >> shift) & 0xF]);
+			Kernel::System::KernelSerial::Write(&digit, 1);
+		}
+	}
+
+	[[noreturn]] void PanicArm64Exception(const Kernel::System::Interrupts::TrapFrameARM64& frame)
+	{
+		WriteArm64PanicText("\r\nMYOS ARM64 EXCEPTION vector=0x");
+		WriteArm64PanicHex(frame.ExceptionVector);
+		WriteArm64PanicText(" ESR=0x");
+		WriteArm64PanicHex(frame.ExceptionSyndrome);
+		WriteArm64PanicText(" ELR=0x");
+		WriteArm64PanicHex(frame.ExceptionLinkRegister);
+		WriteArm64PanicText(" FAR=0x");
+		WriteArm64PanicHex(frame.FaultAddress);
+		WriteArm64PanicText(" SPSR=0x");
+		WriteArm64PanicHex(frame.SavedProgramStatus);
+		WriteArm64PanicText(" SP=0x");
+		WriteArm64PanicHex(frame.StackPointer);
+		WriteArm64PanicText("\r\n");
+		CpuHaltForever();
+	}
+
+	[[noreturn]] void PanicUnhandledArm64Interrupt(UINT64 interruptId)
+	{
+		WriteArm64PanicText("\r\nMYOS ARM64 UNHANDLED GIC INTERRUPT id=0x");
+		WriteArm64PanicHex(interruptId);
+		WriteArm64PanicText("\r\n");
+		CpuHaltForever();
+	}
+}
+
+extern "C" void CDECL KernelArm64ExceptionDispatch(
+	Kernel::System::Interrupts::TrapFrameARM64* frame)
+{
+	using namespace Kernel::System::Interrupts;
+	if (frame == nullptr)
+		CpuHaltForever();
+
+	if (frame->ExceptionVector == 1 || frame->ExceptionVector == 5 ||
+		frame->ExceptionVector == 9)
+	{
+		const UINT64 acknowledgeValue = Arm64ReadIccIar1El1();
+		const UINT32 interruptId = static_cast<UINT32>(acknowledgeValue & 0xFFFFFF);
+		if (interruptId >= 1020)
+			return;
+
+		const UINTN dispatchVector = interruptId == 27
+			? LocalTimerInterruptVector
+			: static_cast<UINTN>(interruptId);
+		const InterruptStatus status = InterruptDispatcher::Dispatch(dispatchVector, frame);
+		InterruptArchitecture::AcknowledgeInterrupt(static_cast<UINT32>(acknowledgeValue));
+		if (status != InterruptStatus::Success)
+			PanicUnhandledArm64Interrupt(interruptId);
+		if (dispatchVector == LocalTimerInterruptVector)
+			Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(frame);
+		return;
+	}
+
+	if (frame->ExceptionVector == 4 &&
+		((frame->ExceptionSyndrome >> 26) & 0x3F) == 0x15 &&
+		(frame->ExceptionSyndrome & 0xFFFF) == 0x51 &&
+		frame->X[0] == 0xA51F && frame->X[19] == 0x1357 && frame->X[20] == 0x2468 &&
+		(frame->StackPointer & 0xF) == 0)
+	{
+		frame->X[0] = 1;
+		return;
+	}
+
+	PanicArm64Exception(*frame);
+}
+#endif

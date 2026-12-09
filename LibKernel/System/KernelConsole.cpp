@@ -36,12 +36,44 @@ namespace Kernel::System
 				++length;
 			return length;
 		}
+
+		KernelSerialStatus WriteSerialCodePoint(CHAR32 codePoint)
+		{
+			CHAR8 encoded[4]{};
+			UINTN length = 0;
+			if (codePoint <= 0x7F)
+				encoded[length++] = static_cast<CHAR8>(codePoint);
+			else if (codePoint <= 0x7FF)
+			{
+				encoded[length++] = static_cast<CHAR8>(0xC0 | (codePoint >> 6));
+				encoded[length++] = static_cast<CHAR8>(0x80 | (codePoint & 0x3F));
+			}
+			else if (codePoint <= 0xFFFF)
+			{
+				encoded[length++] = static_cast<CHAR8>(0xE0 | (codePoint >> 12));
+				encoded[length++] = static_cast<CHAR8>(0x80 | ((codePoint >> 6) & 0x3F));
+				encoded[length++] = static_cast<CHAR8>(0x80 | (codePoint & 0x3F));
+			}
+			else
+			{
+				encoded[length++] = static_cast<CHAR8>(0xF0 | (codePoint >> 18));
+				encoded[length++] = static_cast<CHAR8>(0x80 | ((codePoint >> 12) & 0x3F));
+				encoded[length++] = static_cast<CHAR8>(0x80 | ((codePoint >> 6) & 0x3F));
+				encoded[length++] = static_cast<CHAR8>(0x80 | (codePoint & 0x3F));
+			}
+			return KernelSerial::Write(encoded, length);
+		}
 	}
 
 	BOOLEAN Console::IsInitialized() const
 	{
 		return _renderContext != nullptr && _renderContext->IsInitialized() &&
 			GetCellWidth() != 0 && GetCellHeight() != 0;
+	}
+
+	BOOLEAN Console::HasOutput() const
+	{
+		return IsInitialized() || KernelSerial::IsInitialized();
 	}
 
 	UINTN Console::GetCellWidth() const
@@ -54,10 +86,17 @@ namespace Kernel::System
 		return _cellHeight;
 	}
 
-	void Console::WriteCodePoint(CHAR32 codePoint)
+	Console::Status Console::WriteCodePoint(CHAR32 codePoint, BOOLEAN writeSerial)
 	{
-		if (!IsInitialized())
-			return;
+		const BOOLEAN graphicsInitialized = IsInitialized();
+		BOOLEAN serialOutputFailed = FALSE;
+		if (writeSerial && KernelSerial::IsInitialized())
+			serialOutputFailed = WriteSerialCodePoint(codePoint) != KernelSerialStatus::Success;
+		else if (!graphicsInitialized)
+			return Status::NotInitialized;
+		if (!graphicsInitialized)
+			return serialOutputFailed ? Status::OutputFailure : Status::Success;
+
 		const UINTN width = static_cast<UINTN>(_renderContext->GetWidth());
 		const UINTN height = static_cast<UINTN>(_renderContext->GetHeight());
 		const UINTN cellWidth = GetCellWidth();
@@ -65,20 +104,21 @@ namespace Kernel::System
 		if (codePoint == '\r')
 		{
 			_cursorX = 0;
-			return;
+			return serialOutputFailed ? Status::OutputFailure : Status::Success;
 		}
 		if (codePoint == '\n')
 		{
 			AdvanceLine();
-			return;
+			return serialOutputFailed ? Status::OutputFailure : Status::Success;
 		}
 		if (codePoint == '\t')
 		{
 			const UINTN cell = _cursorX / cellWidth;
 			const UINTN nextTab = ((cell / 4) + 1) * 4;
 			while (_cursorX / cellWidth < nextTab)
-				WriteCodePoint(' ');
-			return;
+				if (WriteCodePoint(' ', FALSE) != Status::Success)
+					return Status::OutputFailure;
+			return serialOutputFailed ? Status::OutputFailure : Status::Success;
 		}
 
 		if (_cursorX > width - cellWidth)
@@ -93,6 +133,7 @@ namespace Kernel::System
 		else
 			_renderContext->DrawPSF1CodePoint(_cursorX, _cursorY, codePoint);
 		_cursorX += cellWidth;
+		return serialOutputFailed ? Status::OutputFailure : Status::Success;
 	}
 
 	void Console::AdvanceLine()
@@ -192,7 +233,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 
@@ -207,7 +248,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}
@@ -216,7 +259,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 
@@ -231,7 +274,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}
@@ -240,7 +285,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 
@@ -255,7 +300,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}
@@ -269,7 +316,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 		UINT64 msgLength = GetStringLength(message);
@@ -286,7 +333,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}
@@ -295,7 +344,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 		UINT64 msgLength = GetStringLength(message);
@@ -312,7 +361,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}
@@ -321,7 +372,7 @@ namespace Kernel::System
 		if (message == nullptr)
 			return Console::Status::InvalidParameters;
 
-		if (!IsInitialized())
+		if (!HasOutput())
 			return Console::Status::NotInitialized;
 
 		UINT64 msgLength = GetStringLength(message);
@@ -338,7 +389,9 @@ namespace Kernel::System
 			if (decoded.UnitsConsumed == 0)
 				return Console::Status::InvalidParameters;
 			offset += decoded.UnitsConsumed;
-			WriteCodePoint(decoded.CodePoint);
+			const Status writeStatus = WriteCodePoint(decoded.CodePoint);
+			if (writeStatus != Status::Success)
+				return writeStatus;
 		}
 		return Console::Status::Success;
 	}

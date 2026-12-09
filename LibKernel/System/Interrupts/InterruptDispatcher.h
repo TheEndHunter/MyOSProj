@@ -36,8 +36,4 @@ namespace Kernel::System::Interrupts
 
 extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDispatch(
 	UINTN vector,
-	VOID_PTR interruptFrame
-#if defined(KERNEL_ARCH_X64)
-	, VOID_PTR extendedState
-#endif
-	);
+	VOID_PTR interruptFrame);

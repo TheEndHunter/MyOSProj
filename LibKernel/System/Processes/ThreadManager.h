@@ -116,9 +116,9 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus SignalEvent(KernelEvent& event);
 		// Called from the local timer interrupt; only timed waits are examined.
 		static void NotifyTimerInterrupt();
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		// Invoked after local-timer EOI; may switch only from a safe, top-level interrupt boundary.
-		static void ScheduleFromInterrupt(VOID_PTR interruptFrame, VOID_PTR extendedState);
+		static void ScheduleFromInterrupt(VOID_PTR interruptFrame);
 #endif
 		static ThreadManagerStatus ResetEvent(KernelEvent& event);
 		// Blocks the current thread until its target completes; only one joiner is allowed.

@@ -1,14 +1,14 @@
 ﻿namespace ImageBuilder
 {
-    using System;
-    using System.Collections.Frozen;
-    using System.Linq;
-
     using DiscUtils;
 
     using ImageBuilder.Serialization;
 
     using Microsoft.Extensions.Configuration;
+
+    using System;
+    using System.Collections.Frozen;
+    using System.Linq;
 
     public static partial class Program
     {
@@ -164,6 +164,7 @@
             /*validate configurations and architectures in ImageConfig, Removing Invalid Configurations*/
 
             List<ImageConfig> _imageConfigs = [];
+        loop_imageConfig:
             foreach (var imageConfig in config.ImageConfigs)
             {
                 if (string.IsNullOrEmpty(imageConfig.Configuration) || string.IsNullOrWhiteSpace(imageConfig.Configuration) || !config.Configurations.Contains(imageConfig.Configuration))
@@ -190,50 +191,38 @@
                 }
 
                 int pCount = imageConfig.Partitions.Count;
-
-                bool valid = true;
                 foreach (var partition in imageConfig.Partitions)
                 {
 
                     if (string.IsNullOrEmpty(partition.Label) || string.IsNullOrWhiteSpace(partition.Label))
                     {
                         Console.WriteLine($"Invalid Partition Label: Partition Label is null, empty or whitespace... removing profile");
-                        valid = false;
-                        break;
+                        continue loop_imageConfig;
                     }
 
                     if (string.IsNullOrEmpty(partition.SourceDir) || string.IsNullOrWhiteSpace(partition.SourceDir))
                     {
                         Console.WriteLine($"Invalid Partition Source Directory: Partition Source Directory is null, empty or whitespace... removing profile");
-                        valid = false;
-                        break;
+                        continue loop_imageConfig;
                     }
 
                     if (!Directory.Exists(partition.SourceDir))
                     {
                         Console.WriteLine($"Invalid Partition Source Directory: {partition.SourceDir} does not exist... removing profile");
-                        valid = false;
-                        break;
+                        continue loop_imageConfig;
                     }
 
                     if (partition.MinSizeBytes < 1)
                     {
                         Console.WriteLine($"Invalid Partition Min Size: Partition Min Size is less than 1... removing profile");
-                        valid = false;
-                        break;
+                        continue loop_imageConfig;
                     }
 
                     if (string.IsNullOrEmpty(partition.FileFormat) || string.IsNullOrWhiteSpace(partition.FileFormat))
                     {
                         Console.WriteLine($"Invalid Partition File Format: Partition File Format is null, empty or whitespace... removing profile");
-                        valid = false;
-                        break;
+                        continue loop_imageConfig;
                     }
-                }
-
-                if (valid == false)
-                {
-                    continue;
                 }
 
                 _imageConfigs.Add(imageConfig);

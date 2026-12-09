@@ -102,28 +102,43 @@ namespace
 		UINT32 SizeCells;
 		UINT32 ParentAddressCells;
 		UINT32 ParentSizeCells;
+		UINT32 RegisterEntrySize;
+		UINT32 RegisterCount;
 		UINT64 BaseAddress;
 		UINT64 Size;
+		UINT64 SecondBaseAddress;
+		UINT64 SecondSize;
 		UINT16 Segment;
 		UINT8 StartBus;
 		UINT8 EndBus;
 		BOOLEAN IsPciHost;
+		BOOLEAN IsPl011Uart;
+		BOOLEAN IsGicV3;
 		BOOLEAN HasRegister;
+		BOOLEAN HasValidRegisterSequence;
+		BOOLEAN HasSecondRegister;
 		BOOLEAN HasBusRange;
 	};
 }
 
 namespace Kernel::System::Boot
 {
-	BOOLEAN FindDeviceTreePciEcamRegions(
+	namespace
+	{
+	BOOLEAN ParseDeviceTree(
 		UINT64 deviceTreeAddress,
 		DeviceTreePciEcamRegion* regions,
 		UINTN regionCapacity,
-		UINTN* regionCount)
+		UINTN* regionCount,
+		DeviceTreePl011UartRegion* uartRegion,
+		BOOLEAN requireUart,
+		DeviceTreeGicV3Region* gicRegion,
+		BOOLEAN requireGic)
 	{
 		if (regionCount == nullptr) return FALSE;
 		*regionCount = 0;
-		if (deviceTreeAddress == 0 || (regionCapacity != 0 && regions == nullptr)) return FALSE;
+		if (deviceTreeAddress == 0 || (regionCapacity != 0 && regions == nullptr) ||
+			(requireUart && uartRegion == nullptr) || (requireGic && gicRegion == nullptr)) return FALSE;
 
 		const auto* tree = reinterpret_cast<const UINT8*>(static_cast<UINTN>(deviceTreeAddress));
 		const UINT32 totalSize = ReadBigEndian32(tree + 4);
@@ -147,6 +162,8 @@ namespace Kernel::System::Boot
 		NodeState nodes[MaximumDepth]{};
 		UINTN depth = 0;
 		const UINT8* cursor = structure;
+		BOOLEAN foundUart = FALSE;
+		BOOLEAN foundGic = FALSE;
 
 		while (cursor < structureEnd && static_cast<UINTN>(structureEnd - cursor) >= sizeof(UINT32))
 		{
@@ -194,7 +211,28 @@ namespace Kernel::System::Boot
 			{
 				if (depth == 0) return FALSE;
 				const NodeState& node = nodes[depth - 1];
-				if (node.IsPciHost && node.HasRegister)
+				if (requireUart && node.IsPl011Uart)
+				{
+					if (depth != 2 || !node.HasRegister || node.BaseAddress == 0 || node.Size < 0x34 ||
+						node.BaseAddress > static_cast<UINT64>(-1) - node.Size || foundUart)
+						return FALSE;
+					*uartRegion = { node.BaseAddress, node.Size };
+					foundUart = TRUE;
+				}
+				if (requireGic && node.IsGicV3)
+				{
+					if (depth != 2 || !node.HasRegister || !node.HasValidRegisterSequence ||
+						node.RegisterCount < 2 || !node.HasSecondRegister || node.BaseAddress == 0 ||
+						node.Size < 0x10000 || (node.BaseAddress & 0xFFFF) != 0 ||
+						node.BaseAddress > static_cast<UINT64>(-1) - node.Size ||
+						node.SecondBaseAddress == 0 || node.SecondSize < 0x20000 ||
+						(node.SecondBaseAddress & 0x1FFFF) != 0 ||
+						node.SecondBaseAddress > static_cast<UINT64>(-1) - node.SecondSize || foundGic)
+						return FALSE;
+					*gicRegion = { node.BaseAddress, node.Size, node.SecondBaseAddress, node.SecondSize };
+					foundGic = TRUE;
+				}
+				if (!requireUart && !requireGic && node.IsPciHost && node.HasRegister)
 				{
 					if (!node.HasBusRange || node.StartBus > node.EndBus) return FALSE;
 
@@ -243,6 +281,8 @@ namespace Kernel::System::Boot
 				else if (IsName(name, nameLength, "compatible"))
 				{
 					node.IsPciHost = HasCompatible(value, length, "pci-host-ecam-generic");
+					node.IsPl011Uart = HasCompatible(value, length, "arm,pl011");
+					node.IsGicV3 = HasCompatible(value, length, "arm,gic-v3");
 				}
 				else if (IsName(name, nameLength, "reg"))
 				{
@@ -252,8 +292,19 @@ namespace Kernel::System::Boot
 					{
 						return FALSE;
 					}
+					const UINT32 entrySize = (addressCells + sizeCells) * 4;
 					node.BaseAddress = ReadCells(value, addressCells);
 					node.Size = ReadCells(value + addressCells * 4, sizeCells);
+					node.RegisterEntrySize = entrySize;
+					node.RegisterCount = length / entrySize;
+					node.HasValidRegisterSequence = (length % entrySize) == 0;
+					if (node.RegisterCount >= 2)
+					{
+						const UINT8* secondEntry = value + entrySize;
+						node.SecondBaseAddress = ReadCells(secondEntry, addressCells);
+						node.SecondSize = ReadCells(secondEntry + addressCells * 4, sizeCells);
+						node.HasSecondRegister = TRUE;
+					}
 					node.HasRegister = TRUE;
 				}
 				else if (IsName(name, nameLength, "bus-range"))
@@ -287,7 +338,7 @@ namespace Kernel::System::Boot
 			}
 			else if (token == EndToken)
 			{
-				return depth == 0;
+				return depth == 0 && (!requireUart || foundUart) && (!requireGic || foundGic);
 			}
 			else
 			{
@@ -295,5 +346,34 @@ namespace Kernel::System::Boot
 			}
 		}
 		return FALSE;
+	}
+	}
+
+	BOOLEAN FindDeviceTreePciEcamRegions(
+		UINT64 deviceTreeAddress,
+		DeviceTreePciEcamRegion* regions,
+		UINTN regionCapacity,
+		UINTN* regionCount)
+	{
+		return ParseDeviceTree(deviceTreeAddress, regions, regionCapacity, regionCount,
+			nullptr, FALSE, nullptr, FALSE);
+	}
+
+	BOOLEAN FindDeviceTreePl011UartRegion(
+		UINT64 deviceTreeAddress,
+		DeviceTreePl011UartRegion* region)
+	{
+		UINTN regionCount = 0;
+		return ParseDeviceTree(deviceTreeAddress, nullptr, 0, &regionCount, region,
+			TRUE, nullptr, FALSE);
+	}
+
+	BOOLEAN FindDeviceTreeGicV3Region(
+		UINT64 deviceTreeAddress,
+		DeviceTreeGicV3Region* region)
+	{
+		UINTN regionCount = 0;
+		return ParseDeviceTree(deviceTreeAddress, nullptr, 0, &regionCount, nullptr,
+			FALSE, region, TRUE);
 	}
 }

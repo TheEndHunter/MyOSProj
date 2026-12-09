@@ -8,15 +8,15 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 |---:|---|---|---|
 | 1 | [B01 — Restore reproducible build matrix](Tasks/B01-restore-reproducible-build-matrix.md) | — | Verified (Win32 blocker recorded; ARM64 Release verified) |
 | 2 | [B02 — Automate kernel regression captures](Tasks/B02-automate-kernel-regression-captures.md) | B01 | Verified |
-| 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Verified (ARM64 40-bit VMM and parity diagnostics pass in QemuRunner) |
-| 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Implemented; missing-font and injected map-key retry pass; no-framebuffer post-handoff evidence pending |
-| 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | Verify |
+| 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Verified (ARM64 VMM, context, cooperative scheduler, process and filesystem diagnostics pass in QemuRunner) |
+| 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Verified (ARM64 no-framebuffer and framebuffer boots; x64 regression PASS) |
+| 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | IMPLEMENTED_UNVALIDATED (x64 and ARM64 suites pass; exact x64 CPU model and qemu64/max evidence pending) |
 | 2 | [L01 — Common executable image contract](Tasks/L01-common-executable-image-contract.md) | B01 | Verify |
 | 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verify |
 | 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verify |
 | 3 | [B06 — Abstract virtual machine runner backend](Tasks/B06-abstract-virtual-machine-runner-backend.md) | B02 | Verify |
 | 3 | [F01 — Deterministic disk image and AHCI read validation](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md) | B02 | Verify |
-| 3 | [I01 — Exception and interrupt source catalogue](Tasks/I01-exception-and-interrupt-source-catalogue.md) | B02 | Verify |
+| 3 | [I01 — Exception and interrupt source catalogue](Tasks/I01-exception-and-interrupt-source-catalogue.md) | B02 | Verified (x64 suite pass; fail-stop path source-reviewed) |
 | 3 | [L02 — PE32 and PE32+ image validation](Tasks/L02-pe32-and-pe32-image-validation.md) | L01 | Verify |
 | 3 | [L03 — ELF32 and ELF64 image validation](Tasks/L03-elf32-and-elf64-image-validation.md) | L01 | Verify |
 | 3 | [L08 — MyOS ABI metadata and toolchain probes](Tasks/L08-myos-abi-metadata-and-toolchain-probes.md) | L01 | Verify |
@@ -28,7 +28,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 162 separate task fi
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |
 | 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | Verify |
 | 4 | [I03 — NMI and fatal exception diagnostics](Tasks/I03-nmi-and-fatal-exception-diagnostics.md) | I01, B02 | Verify |
-| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01 | Verify |
+| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01 | IMPLEMENTED_UNVALIDATED (GICv3 ACPI, exception resume and virtual timer IRQ runtime PASS; GICv2 fallback and remaining acceptance checks pending) |
 | 4 | [I06 — Execution-context tracking and dispatch rules](Tasks/I06-execution-context-tracking-and-dispatch-rules.md) | I01 | Verify |
 | 4 | [L04 — Common image mapper and relocations](Tasks/L04-common-image-mapper-and-relocations.md) | L02, L03, M02 | Verify |
 | 4 | [M05 — Refcounted physical backing for shared mappings](Tasks/M05-refcounted-physical-backing-for-shared-mappings.md) | M02 | Verify |

@@ -584,8 +584,8 @@ CpuContextReturnTrapLoop:
     jmp CpuContextReturnTrapLoop
 CpuContextReturnTrapX64 ENDP
 
-PUBLIC PanicInitializeSerial
-PanicInitializeSerial PROC
+PUBLIC KernelSerialX64Initialize
+KernelSerialX64Initialize PROC
     mov dx, 03F9h
     xor al, al
     out dx, al
@@ -608,10 +608,10 @@ PanicInitializeSerial PROC
     mov al, 0Bh
     out dx, al
     ret
-PanicInitializeSerial ENDP
+KernelSerialX64Initialize ENDP
 
-PUBLIC PanicWriteSerialByte
-PanicWriteSerialByte PROC
+PUBLIC KernelSerialX64WriteByte
+KernelSerialX64WriteByte PROC
     mov r8b, cl
     mov r9d, 100000h
 PanicSerialWait:
@@ -621,13 +621,15 @@ PanicSerialWait:
     jnz PanicSerialReady
     dec r9d
     jnz PanicSerialWait
+    xor eax, eax
     ret
 PanicSerialReady:
     mov dx, 03F8h
     mov al, r8b
     out dx, al
+    mov eax, 1
     ret
-PanicWriteSerialByte ENDP
+KernelSerialX64WriteByte ENDP
 
 PUBLIC TriggerKernelBreakpoint
 TriggerKernelBreakpoint PROC

@@ -64,6 +64,12 @@ RestoreCpuInterrupts
     ISB
     RET
 
+    EXPORT Arm64EnableCpuInterrupts
+Arm64EnableCpuInterrupts
+    MSR     DAIFClr, #0x2
+    ISB
+    RET
+
     EXPORT CpuHaltForever
 CpuHaltForever
     MSR     DAIFSet, #0xF

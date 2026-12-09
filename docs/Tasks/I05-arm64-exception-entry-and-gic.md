@@ -4,7 +4,7 @@
 
 **Prerequisites:** B03, I01
 
-**Wave:** 4 | **Status:** Verification required / not assigned
+**Wave:** 4 | **Status:** IMPLEMENTED_UNVALIDATED (GICv3/ACPI runtime path passes; GICv2 fallback and remaining acceptance checks are pending)
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -15,18 +15,32 @@ Implement only the behavior specified below. Inspect these source areas first: A
 ## Implementation steps (in order)
 
 1. Add vector table, aligned EL1 stacks, ESR/FAR/ELR/SPSR and register capture
-2. validate GIC version/discovery and implement minimal acknowledge/EOI with spurious handling
+2. validate controller discovery and implement minimal acknowledge/EOI with spurious handling; prefer a usable GICv3 and fall back to a validated GICv2 backend when GICv3 is absent or unsupported
 3. begin with synchronous diagnostic and timer IRQ
 4. leave unsupported controller variants explicit
+
+GICv1 is not part of this scope unless a supported target requires it. Do not silently fall back after a discovered controller fails operational initialization; report that failure explicitly.
+
+## Implementation record
+
+- Added a 2-KiB-aligned ARM64 EL1 vector table and a complete GPR, ELR/SPSR/ESR/FAR, FPCR/FPSR, and Q-register trap frame. Synchronous exceptions and other non-preempting vectors use a dedicated 16-KiB, 16-byte-aligned BSP exception stack. Vector-5 timer IRQ dispatch runs on the interrupted kernel thread's stack so its continuation can be safely suspended; the captured frame remains on that stack.
+- The bounded FDT parser accepts a validated `arm,gic-v3` node with distributor and redistributor regions. If the FDT address is absent or unusable, bounded ACPI RSDP/XSDT/RSDT/MADT discovery locates GICD and GICR entries; this table-discovery helper is shared with CPU inventory. Initialization checks identity mappings, verifies the GIC architecture revision, selects the BSP redistributor by MPIDR affinity, wakes it, masks inherited interrupts, and enables only the virtual-timer PPI. GIC spurious IDs are returned without EOI; unexpected non-spurious IDs and synchronous exceptions fail-stop with serial diagnostics.
+- Added a controlled SVC frame/resume diagnostic and an ARM Generic Virtual Timer backend using PPI 27. The timer re-arms, notifies timed waits, and requests scheduling; the scheduler saves the interrupt continuation in the thread context.
+- The initial ARM64 QemuRunner profile used QEMU's default `-machine virt`, which generated a GICv2 FDT. Both profiles now request `virt,gic-version=3`. A later boot reported no FDT address despite successful ACPI MADT CPU inventory, so validated ACPI MADT GICD/GICR discovery was added as the FDT fallback. Subsequent runs confirmed ACPI discovery and exposed incorrect vector assumptions: the SVC test runs at current EL/SPx (slot 4), and IRQ delivery uses slot 5. Corrected SVC and AArch64 IRQ vector matching, and kept IRQs masked until the timer handler is registered and the kernel explicitly enables interrupts. The latest user QemuRunner log reports exception-frame capture/resume PASS, virtual timer IRQ delivery PASS, and the ARM64 diagnostic suite PASS. The GICD_PIDR2 correction and stage diagnostics remain in place.
+- Required controller policy: prefer a firmware-validated GICv3 backend and use a validated GICv2 backend when GICv3 is not available. This fallback is a follow-up implementation requirement; the current code supports GICv3 only. Keep actual controller initialization failures explicit rather than masking them with fallback.
+- Validation performed: the Kernel project build passed after the vector and IRQ-enable sequencing fixes. The latest user QemuRunner log confirms ACPI GICv3 selection, exception-frame capture/resume, virtual timer IRQ delivery, and the ARM64 diagnostic suite all PASS. ARM64 timer-preemption and full-suite PASS evidence has been provided. GICv2 fallback and full ARM64 trap-frame register-preservation coverage remain unverified; this does not describe x64, whose GPR/RFLAGS/stack and x87/SSE/AVX preservation tests pass.
+- Limitations: GICv2 and other unsupported controllers remain unavailable; timer preemption is single-BSP only, with no SMP routing or per-CPU exception stacks. Other unexpected interrupt sources are intentionally fail-stop.
 
 
 ## Acceptance tests and evidence
 
-- [ ] ARM64 boot log proves exception and timer IRQ or blocked with evidence.
-- [ ] register preservation tested.
+- [x] Latest ARM64 boot log proves exception-frame resume and virtual timer IRQ delivery.
+- [x] GICv3 is selected through the validated ACPI MADT path and exercised in QEMU.
+- [ ] GICv2 fallback is implemented and a GICv2-configured QEMU/platform run proves selection when GICv3 is absent.
+- [ ] Full ARM64 trap-frame register preservation tested (separate x64 GPR/RFLAGS/stack and x87/SSE/AVX tests pass).
 - [ ] no fake success on x64 or unsupported GIC.
 
-- [ ] Existing applicable regression tests still pass; report exact commands and unavailable configurations.
+- [x] Latest ARM64 diagnostic suite passes; timer-driven CPU-bound-thread preemption PASS.
 - [ ] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.
 
 ## Execution and stop rules

@@ -1,5 +1,6 @@
 #include <System/Architecture/CpuManager.h>
 #include <System/Architecture/CpuArchitecture.h>
+#include <System/Boot/AcpiMadt.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <LibCommon/BootProtocol/BootInformation.h>
 
@@ -12,12 +13,7 @@ namespace
 	using Kernel::System::Architecture::ProcessorLifecycleState;
 	using Kernel::System::Boot::BootInformation;
 
-	constexpr UINT64 PageSize = 4096;
-	constexpr UINTN AcpiHeaderSize = 36;
 	constexpr UINTN MadtHeaderSize = 44;
-	constexpr UINTN MaximumAcpiTableSize = 16 * 1024 * 1024;
-	constexpr UINTN MaximumRsdpSize = 4096;
-	constexpr UINT64 MaximumBootMemoryRegions = 65536;
 	constexpr UINT32 ProcessorEnabled = 1u;
 	constexpr UINT32 ProcessorOnlineCapable = 2u;
 
@@ -34,140 +30,17 @@ namespace
 			(static_cast<UINT32>(bytes[3]) << 24);
 	}
 
-	UINT64 ReadLittleEndian64(const UINT8* bytes)
-	{
-		return static_cast<UINT64>(ReadLittleEndian32(bytes)) |
-			(static_cast<UINT64>(ReadLittleEndian32(bytes + 4)) << 32);
-	}
-
-	BOOLEAN HasSignature(const UINT8* bytes, const CHAR8* signature, UINTN length)
-	{
-		for (UINTN index = 0; index < length; ++index)
-			if (bytes[index] != static_cast<UINT8>(signature[index]))
-				return FALSE;
-		return TRUE;
-	}
-
-	BOOLEAN HasChecksum(const UINT8* bytes, UINTN length)
-	{
-		UINT8 checksum = 0;
-		for (UINTN index = 0; index < length; ++index)
-			checksum = static_cast<UINT8>(checksum + bytes[index]);
-		return checksum == 0;
-	}
-
-	BOOLEAN IsAcpiRange(const BootInformation& bootInformation, UINT64 address, UINT64 size)
-	{
-		const UINT64 maximumAddress = static_cast<UINT64>(static_cast<UINTN>(-1));
-		if (address == 0 || size == 0 || address > maximumAddress || size > maximumAddress - address ||
-			bootInformation.MemoryRegionCount > MaximumBootMemoryRegions ||
-			bootInformation.MemoryMapAddress > maximumAddress)
-			return FALSE;
-
-		const auto* regions = reinterpret_cast<const Kernel::System::Boot::MemoryRegion*>(
-			static_cast<UINTN>(bootInformation.MemoryMapAddress));
-		for (UINT64 index = 0; index < bootInformation.MemoryRegionCount; ++index)
-		{
-			const auto& region = regions[index];
-			if (region.Type != Kernel::System::Boot::MemoryRegionType::AcpiTables &&
-				region.Type != Kernel::System::Boot::MemoryRegionType::AcpiNonVolatile)
-				continue;
-			if (region.PageCount > maximumAddress / PageSize)
-				continue;
-
-			const UINT64 regionSize = region.PageCount * PageSize;
-			if (region.BaseAddress > maximumAddress - regionSize || address < region.BaseAddress)
-				continue;
-			const UINT64 offset = address - region.BaseAddress;
-			if (offset <= regionSize && size <= regionSize - offset)
-				return TRUE;
-		}
-		return FALSE;
-	}
-
-	enum class MadtSearchResult : UINT8
-	{
-		Found,
-		NotFound,
-		Invalid
-	};
-
-	MadtSearchResult FindMadtInRoot(const BootInformation& bootInformation, UINT64 rootAddress,
-		BOOLEAN isXsdt, UINT64* madtAddress)
-	{
-		if (!IsAcpiRange(bootInformation, rootAddress, AcpiHeaderSize))
-			return MadtSearchResult::Invalid;
-
-		const auto* root = reinterpret_cast<const UINT8*>(static_cast<UINTN>(rootAddress));
-		const UINT32 rootLength = ReadLittleEndian32(root + 4);
-		const UINTN pointerSize = isXsdt ? 8 : 4;
-		if (!HasSignature(root, isXsdt ? u8"XSDT" : u8"RSDT", 4) ||
-			rootLength < AcpiHeaderSize || rootLength > MaximumAcpiTableSize ||
-			(rootLength - AcpiHeaderSize) % pointerSize != 0 ||
-			!IsAcpiRange(bootInformation, rootAddress, rootLength) || !HasChecksum(root, rootLength))
-			return MadtSearchResult::Invalid;
-
-		for (UINTN offset = AcpiHeaderSize; offset < rootLength; offset += pointerSize)
-		{
-			const UINT64 tableAddress = isXsdt
-				? ReadLittleEndian64(root + offset)
-				: ReadLittleEndian32(root + offset);
-			if (!IsAcpiRange(bootInformation, tableAddress, 4))
-				return MadtSearchResult::Invalid;
-
-			const auto* table = reinterpret_cast<const UINT8*>(static_cast<UINTN>(tableAddress));
-			if (!HasSignature(table, u8"APIC", 4))
-				continue;
-
-			const UINT32 tableLength = ReadLittleEndian32(table + 4);
-			if (tableLength < MadtHeaderSize || tableLength > MaximumAcpiTableSize ||
-				!IsAcpiRange(bootInformation, tableAddress, tableLength) || !HasChecksum(table, tableLength))
-				return MadtSearchResult::Invalid;
-			*madtAddress = tableAddress;
-			return MadtSearchResult::Found;
-		}
-		return MadtSearchResult::NotFound;
-	}
-
 	CpuManagerStatus FindMadt(const BootInformation& bootInformation, UINT64* madtAddress)
 	{
-		if (madtAddress == nullptr || !IsAcpiRange(bootInformation,
-			bootInformation.AcpiRootPointer, 20))
+		const auto status = Kernel::System::Boot::FindAcpiMadt(&bootInformation, madtAddress);
+		if (status == Kernel::System::Boot::AcpiMadtStatus::Success)
+			return CpuManagerStatus::Success;
+		if (status == Kernel::System::Boot::AcpiMadtStatus::AcpiUnavailable)
 			return CpuManagerStatus::AcpiUnavailable;
-
-		const auto* rsdp = reinterpret_cast<const UINT8*>(
-			static_cast<UINTN>(bootInformation.AcpiRootPointer));
-		if (!HasSignature(rsdp, u8"RSD PTR ", 8) || !HasChecksum(rsdp, 20))
+		if (status == Kernel::System::Boot::AcpiMadtStatus::InvalidTable ||
+			status == Kernel::System::Boot::AcpiMadtStatus::InvalidParameters)
 			return CpuManagerStatus::InvalidAcpiTable;
-
-		if (rsdp[15] >= 2)
-		{
-			if (!IsAcpiRange(bootInformation, bootInformation.AcpiRootPointer, 24))
-				return CpuManagerStatus::InvalidAcpiTable;
-			const UINT32 rsdpLength = ReadLittleEndian32(rsdp + 20);
-			if (rsdpLength < 36 || rsdpLength > MaximumRsdpSize ||
-				!IsAcpiRange(bootInformation, bootInformation.AcpiRootPointer, rsdpLength) ||
-				!HasChecksum(rsdp, rsdpLength))
-				return CpuManagerStatus::InvalidAcpiTable;
-
-			const UINT64 xsdtAddress = ReadLittleEndian64(rsdp + 24);
-			if (xsdtAddress != 0)
-			{
-				const MadtSearchResult result = FindMadtInRoot(
-					bootInformation, xsdtAddress, TRUE, madtAddress);
-				if (result == MadtSearchResult::Found)
-					return CpuManagerStatus::Success;
-				if (result == MadtSearchResult::Invalid)
-					return CpuManagerStatus::InvalidAcpiTable;
-			}
-		}
-
-		const UINT64 rsdtAddress = ReadLittleEndian32(rsdp + 16);
-		const MadtSearchResult result = FindMadtInRoot(
-			bootInformation, rsdtAddress, FALSE, madtAddress);
-		return result == MadtSearchResult::Found ? CpuManagerStatus::Success
-			: result == MadtSearchResult::Invalid ? CpuManagerStatus::InvalidAcpiTable
-			: CpuManagerStatus::NoProcessorEntries;
+		return CpuManagerStatus::NoProcessorEntries;
 	}
 
 	CpuManagerStatus AppendProcessor(UINT32 hardwareId, UINT32 firmwareProcessorId,

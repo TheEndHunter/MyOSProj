@@ -164,6 +164,25 @@ This document is a design input, not a published ABI. T01 owns numeric allocatio
 
 Retain raw vector/cause, syndrome/error code, access kind, valid fault address, origin and CPU. On x64 classify #PF from error bits and CR2; #GP is ambiguous and must not always be mapped to privileged instruction. x86 vectors: 0 #DE, 1 #DB, 3 #BP, 4 #OF, 5 #BR, 6 #UD, 7 #NM, 8 #DF, 10 #TS, 11 #NP, 12 #SS, 13 #GP, 14 #PF, 16 #MF, 17 #AC, 18 #MC, 19 #XM, 20 #VE, 21 #CP, 28 #HV, 29 #VC, 30 #SX (feature/vendor dependent); 2 is NMI not synchronous fault. ARM64: ESR/EC and FAR validity, synchronous aborts/debug/SVC, IRQ/FIQ and SError distinct. RISC-V: scause interrupt bit and exception cause, stval validity; common synchronous causes 0/1 instruction misalign/access, 2 illegal, 3 breakpoint, 4/5 load misalign/access, 6/7 store/AMO misalign/access, 8/9 environment call U/S, 12/13/15 instruction/load/store page faults. Check architecture manuals when implementing optional causes. A user exception is not necessarily a recoverable language exception.
 
+## x64 vector dispositions currently implemented
+
+All vectors 0–31 enter the fatal kernel-exception path; the kernel reports the vector and error code, and #PF also reports CR2. IST assignments are vector 8 (double fault), 2 (NMI), 18 (machine check), and 14 (page fault). The exact exception slots are:
+
+| Vector | Meaning / disposition |
+|---:|---|
+| 0–8 | #DE, #DB, NMI, #BP, #OF, #BR, #UD, #NM, #DF — report and halt |
+| 9 | Legacy coprocessor-segment-overrun slot — unsupported; report as reserved/unsupported and halt |
+| 10–14 | #TS, #NP, #SS, #GP, #PF — report and halt |
+| 15 | Reserved — report as reserved/unsupported and halt |
+| 16–21 | #MF, #AC, #MC, #XM, #VE, #CP — report and halt |
+| 22–27 | Reserved — report as reserved/unsupported and halt |
+| 28–30 | #HV, #VC, #SX — feature-dependent; report and halt if delivered |
+| 31 | Reserved — report as reserved/unsupported and halt |
+| 0x20–0xFE | Dispatcher slots; 0x30 is the local timer, 0x80 is reserved for the disabled syscall ABI. A dispatch error is reported and halts; the syscall vector is not a user-callable gate. Hardware-source ownership and acknowledgment remain subject to I02. |
+| 0xFF | Local-APIC spurious vector — return without EOI or handler dispatch |
+
+  This is the current x64 disposition, not a promise that every processor-specific exception is enabled or recoverable. All installed IDT gates remain ring-0 only. ARM64 has an I05 GICv3-compatible EL1 vector/dispatch path and discovers controller regions from FDT or, when unavailable, the validated ACPI MADT; the GICv3 ACPI path, exception-frame resume, and virtual-timer IRQ have passed the latest QEMU run. The BSP virtual-timer PPI is the only enabled source, and unexpected exceptions/interrupts fail-stop. The required controller policy is GICv3 first with a validated GICv2 fallback when v3 is unavailable; this fallback is not implemented yet. GICv1 and SMP routing remain unsupported. RISC-V `scause`/`stval` causes are design references only; no RISC-V exception/interrupt backend is enabled.
+
 ## IRQ source classes (prefix IRQ_)
 
 - System: SYSTEM_TIMER, SCHEDULER_TIMER, LOCAL_TIMER, REALTIME_CLOCK, WATCHDOG, NMI, HARDWARE_ERROR, THERMAL, POWER, PERFORMANCE_MONITOR, IOMMU_FAULT, SPURIOUS, FIRMWARE.
