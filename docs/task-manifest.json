@@ -1,5 +1,154 @@
 {
   "baseline": "91232f6cdc160c54bfc637d217c10fdc7fe4d409",
+  "manifestSchemaVersion": 2,
+  "parityPolicy": {
+    "version": 1,
+    "primaryArchitectures": [
+      "x64",
+      "ARM64"
+    ],
+    "otherArchitectures": [
+      "x86",
+      "RISCV64"
+    ],
+    "defaultParityRequired": true,
+    "principle": "Equivalent observable functionality, API semantics, security, error handling, ownership and lifetime guarantees; common policy once, native mechanisms behind common interfaces. No forced emulation of architecture-exclusive instructions or devices.",
+    "scopeDefinitions": {
+      "shared": "Both primary architectures required.",
+      "hardware_conditional": "Both primary architectures required for the common contract; actual hardware support is discovered and unavailable variants explicitly gated.",
+      "paired_backend": "Task verifies only requiredArchitectures; parityRelatedTasks and checkpoint gates track equivalent staged work. A VERIFIED backend does not verify the entire feature.",
+      "platform_scoped": "Named tooling/platform only; limitation explicit, no inference of architectural impossibility.",
+      "other_architecture": "Legacy or future architecture roadmap, outside primary parity requirement.",
+      "architecture_planning": "Named architecture planning only.",
+      "shared_planning": "Both-primary-architecture design/feasibility, not runtime implementation evidence."
+    },
+    "agentRules": [
+      "Read this manifest entry as well as AGENT_CONTRACT.md and the assigned task file. parityScopeNote is an explicit architecture-scope supplement and supersedes conflicting older architecture-only wording; all unrelated task boundaries remain unchanged.",
+      "Before editing, inspect both backends and classify each feature. Use shared code where practical and architecture-specific interfaces where necessary; preserve existing working behavior.",
+      "For shared or hardware-conditional tasks, verify both required architectures for the applicable task acceptance criteria. For design-only tasks record why runtime is NOT_REQUIRED. For paired_backend tasks verify only their named architecture; never claim overall feature parity before the related checkpoint gate passes.",
+      "A missing required security prerequisite disables the dependent operation on that architecture. Never use a success-returning stub, skip a required test, or disable the other architecture merely to claim parity.",
+      "A temporary gap must name affected architecture, feature, reason, status, followUpTask (existing ID), and acceptanceCriteria. Add a narrowly scoped task file and dependency only when no existing task covers the work. Prioritize related backend work as soon as prerequisites are met.",
+      "Document architecture-exclusive or hardware-dependent differences with capability detection, unavailable behavior, equivalent higher-level functionality and test evidence. NOT_REQUIRED_FOR_TASK means scope only, not impossible or absent.",
+      "Preserve original baseline and source_documents provenance. New evidence should identify tested commit or artifact provenance, configuration, exact commands, CPU/controller profile, results and logs. Never treat a historical PASS as fresh current-source verification.",
+      "Do not use parityRelatedTasks as prerequisite edges; they are tracking links and can be reciprocal. Prerequisites are the execution DAG. Do not mark a shared checkpoint passed while required backend or acceptance evidence is missing.",
+      "Maintain task status, architectureStatus, parityGaps, task file, TASK_INDEX.md and roadmap consistently. Do not automatically promote VERIFICATION_REQUIRED tasks merely because source exists. Existing verified historical acceptance scope remains intact; new evidence must meet this policy.",
+      "Task status is VERIFIED only for its scoped acceptance criteria, including applicable builds/runtime or justified design-only evidence. Required missing implementation or validation stays non-verified; unsupported optional hardware is explicitly documented, not counted as PASS.",
+      "Record actual task-specific results. Full solution and integration matrix are required at applicable integration gates, not on every small edit. Preserve the user\u2019s existing Visual Studio QemuRunner workflow for ARM64."
+    ],
+    "statusDefinitions": {
+      "implementation": [
+        "NOT_ASSESSED",
+        "NOT_REQUIRED_FOR_TASK",
+        "NOT_STARTED",
+        "PARTIAL",
+        "IMPLEMENTED",
+        "BLOCKED",
+        "UNSUPPORTED"
+      ],
+      "buildAndRuntime": [
+        "NOT_ASSESSED",
+        "NOT_REQUIRED",
+        "PASS",
+        "PARTIAL",
+        "FAIL",
+        "BLOCKED",
+        "SKIP_UNSUPPORTED_HARDWARE",
+        "SKIP_ARCHITECTURE_EXCLUSIVE"
+      ],
+      "gap": [
+        "PENDING",
+        "UNVALIDATED",
+        "BLOCKED",
+        "RESOLVED"
+      ]
+    },
+    "validationMatrix": {
+      "builds": [
+        "x64 Debug",
+        "x64 Release",
+        "ARM64 Debug",
+        "ARM64 Release"
+      ],
+      "runtimeProfiles": {
+        "x64": [
+          "QEMU max",
+          "QEMU qemu64"
+        ],
+        "ARM64": [
+          "QemuRunner GICv3",
+          "QemuRunner GICv2 once I05 fallback exists"
+        ]
+      },
+      "smpCpuCounts": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "rule": "Run focused applicable checks for individual tasks; use full supported matrix for integration gates. 8-CPU stress when practical; unsupported optional features and unavailable environments must be explicit."
+    },
+    "checkpointGates": [
+      {
+        "id": "interrupts",
+        "tasks": [
+          "I01",
+          "I05",
+          "I06",
+          "I07",
+          "I02"
+        ],
+        "rule": "Equivalent entry, dispatch and controller acknowledgement verified; GICv2 fallback tracked in I05."
+      },
+      {
+        "id": "guarded_stacks",
+        "tasks": [
+          "M03",
+          "M08",
+          "I05",
+          "M09"
+        ],
+        "rule": "Equivalent protected thread, scheduler and exception/entry stack lifecycle verified."
+      },
+      {
+        "id": "smp",
+        "tasks": [
+          "P01",
+          "P02",
+          "P08",
+          "P04",
+          "P03",
+          "P06",
+          "P05"
+        ],
+        "completionTask": "P05",
+        "rule": "x64 initial backend tasks may complete within scope; ARM64 P06 must follow before P05 dual-architecture validation. Never enable SMP without safe local and remote memory lifetime rules."
+      },
+      {
+        "id": "native_execution",
+        "tasks": [
+          "U01",
+          "U02",
+          "U03",
+          "U08",
+          "U04",
+          "U07",
+          "U05",
+          "L05"
+        ],
+        "rule": "Both trusted entry backends before shared service registration; L05 independently verifies executable launch on both. U07 covers ARM64 equivalent user exceptions and isolated fixture. No new user-facing service parity claim until applicable gate passes."
+      },
+      {
+        "id": "integration",
+        "tasks": [
+          "B02",
+          "B09",
+          "G01"
+        ],
+        "completionTask": "G01",
+        "rule": "Both regression capture systems and applicable feature gates verified; explicitly record supported/hardware-limited configurations."
+      }
+    ]
+  },
   "tasks": [
     {
       "id": "B01",
@@ -12,7 +161,39 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B01",
         "Design Driver Interface/Tasks/T01-reproduce-build-and-test-baseline.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Recorded x64 build and baseline runtime evidence; not a fresh run of this commit.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B01-restore-reproducible-build-matrix.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "NOT_REQUIRED",
+          "evidenceNote": "Build-matrix task records ARM64 Debug/Release builds; runtime boot acceptance is B03/B04.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B01-restore-reproducible-build-matrix.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Record each target/configuration, actual artifacts and explicit blockers; verification of the build-matrix report does not mean every target builds.",
+      "parityGaps": []
     },
     {
       "id": "B02",
@@ -27,6 +208,43 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B02",
         "OS Event Model Design/T00-restore-reproducible-build-and-runtime-evidence.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Existing x64 harness verified on recorded max/qemu64 images; latest-source B05 captures remain outstanding.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B02-automate-kernel-regression-captures.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "B09"
+      ],
+      "parityScopeNote": "Existing automated x64 capture scope; ARM64 automation is tracked in B09.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Automated equivalent regression capture",
+          "status": "PENDING",
+          "followUpTask": "B09",
+          "acceptanceCriteria": "Capture real ARM64 runs, reject hangs/missing completion marker, classify skips and preserve exact configuration.",
+          "reason": "Existing verified B02 harness covers x64."
+        }
       ]
     },
     {
@@ -41,7 +259,36 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Recorded ARM64 normal boot, VMM and applicable suite; not a claim of all ARM64 hardware or Release runtime coverage.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityRelatedTasks": [
+        "B01",
+        "B04"
+      ],
+      "parityScopeNote": "ARM64 EFI and normal boot baseline; x64 baseline and shared handoff stay covered by B01/B04.",
+      "parityGaps": []
     },
     {
       "id": "B04",
@@ -55,7 +302,39 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Recorded boot-handoff acceptance scope; ARM64 headless and framebuffer boots, x64 optional-resource/retry and regression evidence. Does not assert every fixture was run on every architecture.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B04-audit-boot-handoff-and-optional-resources.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Recorded boot-handoff acceptance scope; ARM64 headless and framebuffer boots, x64 optional-resource/retry and regression evidence. Does not assert every fixture was run on every architecture.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B04-audit-boot-handoff-and-optional-resources.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Both architectures: normal and headless boot, optional assets and handoff validation. Record architecture-specific fixtures and actual evidence; preserve verified scope.",
+      "parityGaps": []
     },
     {
       "id": "B05",
@@ -69,6 +348,47 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B05"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Post-fix suite reported, CPU model unidentified; both max/qemu64 current-source captures outstanding.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B05-freestanding-crt-and-dependency-audit.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Reported Debug CRT and scheduler diagnostics passed; build matrix recorded; not an independent rerun.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/B05-freestanding-crt-and-dependency-audit.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Verify current-source x64 max/qemu64 and ARM64 CRT/context tests; distinguish builds, runtime and historical records.",
+      "parityGaps": [
+        {
+          "architecture": "x64",
+          "feature": "Current-source CPU-model regression captures",
+          "status": "UNVALIDATED",
+          "followUpTask": "B05",
+          "acceptanceCriteria": "Fresh x64 Debug max and qemu64 suite completion, capacity/preemption checks and serial logs.",
+          "reason": "Post-fix reported CPU model unidentified; stale captures excluded."
+        }
       ]
     },
     {
@@ -83,7 +403,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M01",
@@ -97,7 +436,39 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Previously recorded kernel virtual range and stack tests; full M01 acceptance not reassessed.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Previously recorded shared kernel mapping and guarded stack tests; full M01 acceptance not reassessed.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Verify x64 and ARM64 reservation, mapping lifetime and failure rollback; do not recreate existing implementations.",
+      "parityGaps": []
     },
     {
       "id": "O01",
@@ -111,7 +482,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "B06",
@@ -125,7 +515,66 @@
       "kind": "new",
       "source_documents": [
         "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Keep the existing Visual Studio/QemuRunner launch workflow for both architectures; backend abstractions must expose capability limits.",
+      "parityGaps": []
+    },
+    {
+      "id": "B09",
+      "title": "Automate ARM64 kernel regression captures",
+      "file": "Tasks/B09-automate-arm64-kernel-regression-captures.md",
+      "prerequisites": [
+        "B02",
+        "B03",
+        "B04"
+      ],
+      "wave": 3,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Project architecture parity requirement (x64 and ARM64 equal first-class targets)",
+        "B02 and B04 recorded regression and headless boot evidence; I05 ARM64 interrupt validation"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityRelatedTasks": [
+        "B02"
+      ],
+      "parityScopeNote": "Equivalent automated captures using the established ARM64 QemuRunner workflow; do not substitute an unrelated boot path.",
+      "parityGaps": []
     },
     {
       "id": "F01",
@@ -139,7 +588,27 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Require equivalent real storage read coverage on both targets where AHCI is exposed; if platform cannot expose it, document and use a supported controller/fixture or record blocked; synthetic filesystem tests alone are not physical disk evidence.",
+      "parityGaps": []
     },
     {
       "id": "I01",
@@ -149,12 +618,40 @@
         "B02"
       ],
       "wave": 3,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I01",
         "OS Event Model Design/T01-portable-event-identifiers-and-abi-contracts.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Task file/index/roadmap report verified normal suite and source-reviewed fail-stop. Unhandled-vector fatal fixture not run; retain scoped historical acceptance.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/I01-exception-and-interrupt-source-catalogue.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "I05"
+      ],
+      "parityScopeNote": "Catalogue is portable; existing x64 runtime and design catalogue evidence is the historical acceptance boundary. ARM64 entry is I05.",
+      "parityGaps": []
     },
     {
       "id": "L02",
@@ -169,7 +666,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L02",
         "Design Driver Interface/Tasks/T16-common-executable-image-plan-and-pe-reader.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "L03",
@@ -184,7 +700,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L03",
         "Design Driver Interface/Tasks/T17-elf-executable-plan-and-manifest-discovery.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "L08",
@@ -198,7 +733,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M02",
@@ -212,7 +766,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M03",
@@ -227,6 +800,47 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M03",
         "OS Event Model Design/T03-guarded-kernel-stacks-and-safe-stack-ownership.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Guarded thread stacks present; current continuation-based preemption removed separate resume stacks. Verify current task criteria.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "PARTIAL",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Guarded stack allocator tested; actual scheduler/thread stack integration remains to verify or complete.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Override old x64-only scope: verify and integrate guarded thread stacks on both architectures. The current continuation-based preemption no longer uses a separate x64 resume stack; do not recreate it. BSP exception/entry stacks belong to M08/I05, scheduler stack to M09. If ARM64 destructive guard-fault testing needs exception-entry work not yet verified, record that specific fixture under I05; M03 still requires both architectures to demonstrate unmapped guards, permissions and stack lifetime. Do not make M03 depend on I05.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Guarded kernel thread stack integration",
+          "status": "UNVALIDATED",
+          "followUpTask": "M03",
+          "acceptanceCriteria": "Verify or migrate actual thread stacks to guarded supervisor NX mappings and retain until context quiescence.",
+          "reason": "Allocator exists; equivalent thread integration not established."
+        }
       ]
     },
     {
@@ -241,7 +855,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "B07",
@@ -255,7 +888,26 @@
       "kind": "new",
       "source_documents": [
         "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "platform_scoped",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityScopeNote": "VirtualBox x64 guest backend is an explicitly scoped tooling task; ARM64 VirtualBox availability is host/product dependent. Existing ARM64 QemuRunner remains supported; no guest feature is removed.",
+      "parityGaps": []
     },
     {
       "id": "B08",
@@ -271,7 +923,26 @@
       "source_documents": [
         "ARCHITECTURE_ROADMAP.md \u00a74\u20135, \u00a721\u201323",
         "Project conversation: VirtualBox QEMU Support"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D01",
@@ -286,7 +957,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#D01",
         "Design Driver Interface/Tasks/T02-freeze-shared-driver-abi.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F02",
@@ -300,7 +990,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "I03",
@@ -315,7 +1024,27 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "I05",
@@ -323,7 +1052,8 @@
       "file": "Tasks/I05-arm64-exception-entry-and-gic.md",
       "prerequisites": [
         "B03",
-        "I01"
+        "I01",
+        "M03"
       ],
       "wave": 4,
       "status": "IMPLEMENTED_UNVALIDATED",
@@ -332,6 +1062,53 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#I05",
         "Design Driver Interface/Tasks/T29-arm64-build-boot-and-interrupt-backend.md",
         "OS Event Model Design/T18-arm64-vector-entry-gic-and-timer.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "PARTIAL",
+          "build": "PASS",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Reported GICv3 ACPI, SVC diagnostic, virtual timer IRQ, CPU-bound preemption and suite pass; GICv2 and comprehensive register preservation pending.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "Tasks/I05-arm64-exception-entry-and-gic.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityRelatedTasks": [
+        "I01",
+        "I07",
+        "M08"
+      ],
+      "parityScopeNote": "Complete GICv2/v3 and ARM64 exception/context testing; provide guarded BSP exception/entry stack equivalent using M03. No x64 TSS emulation.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "GICv2 fallback",
+          "status": "PENDING",
+          "followUpTask": "I05",
+          "acceptanceCriteria": "Validated GICv2 selection and timer/interrupt diagnostic on GICv2 platform; retain GICv3 regression.",
+          "reason": "GICv3-only implementation recorded."
+        },
+        {
+          "architecture": "ARM64",
+          "feature": "Full trap-frame preservation and guarded BSP entry/exception stack",
+          "status": "UNVALIDATED",
+          "followUpTask": "I05",
+          "acceptanceCriteria": "Validate all supported GPR, SP, PSTATE and FP/SIMD state; verify guarded stack mapping/ownership and fatal diagnostic in separate fixture.",
+          "reason": "Existing evidence covers initial exception/timer preemption only; static BSP stack noted."
+        }
       ]
     },
     {
@@ -346,7 +1123,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T02-execution-context-tracking-and-dispatch-rules.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "L04",
@@ -362,7 +1158,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M05",
@@ -376,7 +1191,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M07",
@@ -390,7 +1224,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M07"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M08",
@@ -405,7 +1258,29 @@
       "source_documents": [
         "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
         "KERNEL_EXECUTION_ROADMAP.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "I05"
+      ],
+      "parityScopeNote": "RSP0/IST are x64-specific; ARM64 guarded exception/entry stacks belong to I05; common thread stacks to M03.",
+      "parityGaps": []
     },
     {
       "id": "M09",
@@ -421,6 +1296,47 @@
       "source_documents": [
         "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
         "KERNEL_EXECUTION_ROADMAP.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Guarded scheduler stack present; verify current integration.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "PARTIAL",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED",
+          "evidenceNote": "Guarded allocator exists, equivalent scheduler stack integration not established.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityScopeNote": "Guard the scheduler dispatcher stack on both architectures; verify ownership, alignment, reclamation and IRQ/preemption safety.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Guarded scheduler stack",
+          "status": "UNVALIDATED",
+          "followUpTask": "M09",
+          "acceptanceCriteria": "Scheduler dispatcher runs on guarded stack with valid ownership and release after context switch.",
+          "reason": "x64 integration exists; ARM64 equivalence not established."
+        }
       ]
     },
     {
@@ -437,7 +1353,37 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P07",
         "Design Driver Interface/Tasks/T30-x86-and-risc-v-architecture-gaps.md"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "x86",
+        "RISCV64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "x86": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "RISCV64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
       "id": "S02",
@@ -451,7 +1397,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "S04",
@@ -465,7 +1430,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D07",
@@ -480,7 +1464,26 @@
       "source_documents": [
         "Design Driver Interface/Tasks/T03-parse-and-validate-driver-manifests.md",
         "OS Event Model Design/T20-core-module-manifest-trust-and-registration-policy.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D08",
@@ -495,7 +1498,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T04-logical-rings-and-principal-identity.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F03",
@@ -509,7 +1531,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F04",
@@ -523,7 +1564,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F05",
@@ -537,7 +1597,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F11",
@@ -552,7 +1631,27 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F11"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "I07",
@@ -560,14 +1659,35 @@
       "file": "Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md",
       "prerequisites": [
         "I01",
-        "I06"
+        "I06",
+        "I05"
       ],
       "wave": 5,
       "status": "VERIFICATION_REQUIRED",
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T04-split-exception-dispatch-from-interrupt-dispatch-on-x64.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Keep the existing task identity; scope now includes equivalent exception/interrupt dispatch separation on ARM64 after I05. Use portable source identity and native trap frames; do not duplicate I05 entry code.",
+      "parityGaps": []
     },
     {
       "id": "L06",
@@ -581,7 +1701,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "M06",
@@ -595,7 +1734,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "S03",
@@ -609,7 +1767,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "S05",
@@ -624,7 +1801,27 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Common thread/context contract, separate native context layout and optional state; no user execution until native entry gates are satisfied.",
+      "parityGaps": []
     },
     {
       "id": "S07",
@@ -640,6 +1837,46 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S07",
         "OS Event Model Design/T17-arm64-boot-and-cooperative-runtime-validation.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "PARTIAL",
+          "build": "PASS",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Reported cooperative and CPU-bound preemptive threads pass; equivalent full scheduler/context acceptance remains.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        }
+      },
+      "parityRelatedTasks": [
+        "S01",
+        "S02",
+        "S05",
+        "S08"
+      ],
+      "parityScopeNote": "Prove equivalent supported scheduler and timing contracts on ARM64; do not duplicate shared scheduling policy.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Equivalent scheduler runtime coverage",
+          "status": "UNVALIDATED",
+          "followUpTask": "S07",
+          "acceptanceCriteria": "Run applicable cooperative/preemptive, timed-wait, join, capacity and state-preservation tests.",
+          "reason": "Initial ARM64 runtime pass does not cover full parity."
+        }
       ]
     },
     {
@@ -654,7 +1891,27 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W13"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "D10",
@@ -669,7 +1926,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T06-reserve-kernel-core-resources.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F06",
@@ -683,7 +1959,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F09",
@@ -699,7 +1994,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F09"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "I02",
@@ -716,7 +2030,27 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I02",
         "OS Event Model Design/T06-interrupt-controller-and-source-aware-eoi-contract.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Implement controller/source-aware acknowledgement on x64 and ARM64, including spurious IDs and completion ordering; hardware-specific details differ.",
+      "parityGaps": []
     },
     {
       "id": "M04",
@@ -734,7 +2068,27 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#M04",
         "Design Driver Interface/Tasks/T11-guarded-kernel-stacks-and-trusted-user-memory-copy.md",
         "OS Event Model Design/T05-fault-recovery-and-user-access-copy-primitives.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Safe user-memory access and controlled fault recovery require equivalent permission, range, lifetime and failure semantics on both architectures.",
+      "parityGaps": []
     },
     {
       "id": "S06",
@@ -750,7 +2104,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S06",
         "OS Event Model Design/T10-runnable-process-lifecycle-and-image-binding.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "S08",
@@ -764,7 +2137,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F07",
@@ -778,7 +2170,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F07"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F13",
@@ -793,7 +2204,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F13"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O02",
@@ -808,7 +2238,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "P01",
@@ -823,6 +2272,43 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P01"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "PARTIAL",
+          "build": "NOT_ASSESSED",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Existing inventory and BSP-local infrastructure recorded; verify P01 full criteria.",
+          "evidenceRef": {
+            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "document": "ARCHITECTURE_ROADMAP.md",
+            "type": "REPORTED_EXISTING_EVIDENCE"
+          }
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P06"
+      ],
+      "parityScopeNote": "x64 discovery and per-CPU backend; define reusable CPU inventory and CPU-local contracts.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "x64 CPU discovery and per-CPU state \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "P06",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -843,6 +2329,37 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#U01",
         "Design Driver Interface/Tasks/T12-native-user-thread-execution-x64.md",
         "OS Event Model Design/T09-x64-user-mode-context-and-privilege-transitions.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "U07"
+      ],
+      "parityScopeNote": "x64 trusted entry frame and transition stack; EL0 equivalent in U07.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Prepare x64 trusted user entry frames \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "U07",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at U07.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -859,7 +2376,31 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T35-x86-legacy-trap-and-native-compatibility-groundwork.md"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "x86"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "x86": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
       "id": "F08",
@@ -873,7 +2414,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F14",
@@ -890,7 +2450,26 @@
       "source_documents": [
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W06",
         "ARCHITECTURE_ROADMAP.md \u00a710"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O03",
@@ -905,7 +2484,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O04",
@@ -921,7 +2519,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O05",
@@ -935,7 +2552,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "P02",
@@ -953,6 +2589,37 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P02",
         "OS Event Model Design/T13-per-cpu-state-and-application-processor-bootstrap.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P06"
+      ],
+      "parityScopeNote": "x64 AP startup and private interrupt resources; ARM64 secondary startup is P06.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "x64 AP startup and per-CPU interrupt resources \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "P06",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -968,7 +2635,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U02",
@@ -984,6 +2670,37 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#U02",
         "OS Event Model Design/T11-recoverable-user-exceptions-and-debugger-runtime-delivery.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "U07"
+      ],
+      "parityScopeNote": "Shared recoverable user exception policy plus x64 initial runtime; U07 must validate the ARM64 user-fault and termination/return equivalent before enabling general EL0 execution.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Recoverable user exceptions \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "U07",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at U07.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -1000,7 +2717,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#C01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D09",
@@ -1015,7 +2751,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T05-unify-capability-and-ring-policy.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H01",
@@ -1031,7 +2786,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "P08",
@@ -1046,6 +2820,37 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T14-ipi-transport-and-core-cross-cpu-operations.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P06"
+      ],
+      "parityScopeNote": "Shared IPI contract plus initial APIC transport; SGI transport and equivalent acknowledgements are P06.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "IPI transport and core cross-CPU operations \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "P06",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -1060,7 +2865,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U03",
@@ -1076,6 +2900,37 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#U03"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "U07"
+      ],
+      "parityScopeNote": "First x64 isolated fixture; equivalent ARM64 fixture and isolation test in U07.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "First isolated x64 user program \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "U07",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at U07.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -1093,7 +2948,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T07-signed-image-trust-policy.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D12",
@@ -1110,7 +2984,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T08-driver-registry-and-execution-references.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H02",
@@ -1124,24 +3017,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H02"
-      ]
-    },
-    {
-      "id": "L05",
-      "title": "Native executable process launch",
-      "file": "Tasks/L05-native-executable-process-launch.md",
-      "prerequisites": [
-        "L04",
-        "U03",
-        "S06"
       ],
-      "wave": 10,
-      "status": "VERIFICATION_REQUIRED",
-      "kind": "base",
-      "source_documents": [
-        "Managed Runtime Interfaces/ALL-TASKS.md#L05",
-        "Design Driver Interface/Tasks/T20-map-native-r2-executable-and-launch-host.md"
-      ]
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O06",
@@ -1158,7 +3053,26 @@
         "My OS Security Roadmap.md",
         "prompt_04.md",
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "P04",
@@ -1175,6 +3089,37 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P04",
         "OS Event Model Design/T15-smp-page-table-lifetime-and-tlb-shootdown.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P06"
+      ],
+      "parityScopeNote": "Shared quiescence and lifetime protocol plus x64 implementation; ARM64 TLBI/barriers and completion evidence are P06.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "SMP TLB shootdown and address-space quiescence \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "P06",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -1190,7 +3135,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "T06",
@@ -1207,27 +3171,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T06",
         "Design Driver Interface/Tasks/T34-managed-runtime-provider-interface.md"
-      ]
-    },
-    {
-      "id": "U07",
-      "title": "ARM64 user mode and syscall entry",
-      "file": "Tasks/U07-arm64-user-mode-and-syscall-entry.md",
-      "prerequisites": [
-        "B03",
-        "I05",
-        "S07",
-        "U03",
-        "I06"
       ],
-      "wave": 10,
-      "status": "VERIFICATION_REQUIRED",
-      "kind": "base",
-      "source_documents": [
-        "Managed Runtime Interfaces/ALL-TASKS.md#U07",
-        "Design Driver Interface/Tasks/T31-non-x64-native-syscall-and-user-entry.md",
-        "OS Event Model Design/T19-arm64-async-scheduling-and-el0-native-syscalls.md"
-      ]
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U08",
@@ -1243,7 +3206,27 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T13-syscall-context-and-abi-decoder.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Shared trusted syscall context and decoder contract; validate both native register layouts with synthetic tests before hardware user entry is enabled. Do not make U07 depend on U05.",
+      "parityGaps": []
     },
     {
       "id": "D13",
@@ -1257,7 +3240,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T10-dependency-graph-and-interface-broker.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D14",
@@ -1273,7 +3275,27 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T19-device-registry-and-resource-assignment.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "H03",
@@ -1289,7 +3311,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H08",
@@ -1304,22 +3345,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H08"
-      ]
-    },
-    {
-      "id": "L07",
-      "title": "TLS, CRT and unwind contract",
-      "file": "Tasks/L07-tls-crt-and-unwind-contract.md",
-      "prerequisites": [
-        "L05",
-        "L06"
       ],
-      "wave": 11,
-      "status": "VERIFICATION_REQUIRED",
-      "kind": "base",
-      "source_documents": [
-        "Managed Runtime Interfaces/ALL-TASKS.md#L07"
-      ]
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "P03",
@@ -1338,6 +3383,37 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P03",
         "OS Event Model Design/T16-smp-scheduler-and-per-cpu-timers.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P06"
+      ],
+      "parityScopeNote": "Shared scheduler and lock/ownership rules plus initial x64 SMP verification; ARM64 concurrent execution and backend integration are P06.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "SMP scheduler and lock audit \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "P06",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
     },
     {
@@ -1353,7 +3429,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U04",
@@ -1371,7 +3466,84 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#U04",
         "Design Driver Interface/Tasks/T14-trusted-x64-syscall-entry-and-return.md",
         "OS Event Model Design/T12-native-x64-syscall-entry-and-trusted-abi-dispatch.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        }
+      },
+      "parityRelatedTasks": [
+        "U07"
+      ],
+      "parityScopeNote": "Secure x64 syscall entry/return; ARM64 SVC/ERET in U07.",
+      "parityGaps": [
+        {
+          "architecture": "ARM64",
+          "feature": "Secure native x64 syscall entry \u2014 equivalent backend",
+          "status": "PENDING",
+          "followUpTask": "U07",
+          "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at U07.",
+          "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
       ]
+    },
+    {
+      "id": "U07",
+      "title": "ARM64 user mode and syscall entry",
+      "file": "Tasks/U07-arm64-user-mode-and-syscall-entry.md",
+      "prerequisites": [
+        "B03",
+        "I05",
+        "S07",
+        "U03",
+        "I06",
+        "U08"
+      ],
+      "wave": 11,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#U07",
+        "Design Driver Interface/Tasks/T31-non-x64-native-syscall-and-user-entry.md",
+        "OS Event Model Design/T19-arm64-async-scheduling-and-el0-native-syscalls.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityRelatedTasks": [
+        "U01",
+        "U02",
+        "U03",
+        "U04"
+      ],
+      "parityScopeNote": "EL0 entry and guarded transition stack, user-fault recovery, isolated fixture and SVC/ERET; consume U08 common decoder and authorization contract; no unrestricted service registration before U05.",
+      "parityGaps": []
     },
     {
       "id": "C03",
@@ -1386,7 +3558,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#C03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D02",
@@ -1404,7 +3595,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#D02",
         "Design Driver Interface/Tasks/T09-static-driver-lifecycle-manager.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H04",
@@ -1419,7 +3629,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H07",
@@ -1434,7 +3663,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H07"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "I08",
@@ -1450,23 +3698,65 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T07-resource-owned-irq-registration-and-pci-routing.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
-      "id": "P05",
-      "title": "SMP time and preemption validation",
-      "file": "Tasks/P05-smp-time-and-preemption-validation.md",
+      "id": "L05",
+      "title": "Native executable process launch",
+      "file": "Tasks/L05-native-executable-process-launch.md",
       "prerequisites": [
-        "P03",
-        "P04"
+        "L04",
+        "U03",
+        "S06",
+        "U07"
       ],
       "wave": 12,
       "status": "VERIFICATION_REQUIRED",
       "kind": "base",
       "source_documents": [
-        "Managed Runtime Interfaces/ALL-TASKS.md#P05",
-        "Design Driver Interface/Tasks/T32-multiprocessor-foundation-and-scheduler-safety.md"
-      ]
+        "Managed Runtime Interfaces/ALL-TASKS.md#L05",
+        "Design Driver Interface/Tasks/T20-map-native-r2-executable-and-launch-host.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Native executable launch is a shared feature: exercise PE/ELF fixtures as scoped by task, with matching architecture, process binding, isolation, exit and rollback on both targets.",
+      "parityGaps": []
     },
     {
       "id": "P06",
@@ -1484,7 +3774,33 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#P06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityRelatedTasks": [
+        "P01",
+        "P02",
+        "P08",
+        "P04",
+        "P03"
+      ],
+      "parityScopeNote": "Reuse shared inventory, startup, IPI, quiescence and scheduler contracts; implement/validate PSCI or supported startup, SGI, TLBI, per-CPU state and timers; no concurrent scheduling before safe invalidation.",
+      "parityGaps": []
     },
     {
       "id": "U05",
@@ -1492,7 +3808,8 @@
       "file": "Tasks/U05-kernel-syscall-service-registration-and-abi-table.md",
       "prerequisites": [
         "U04",
-        "D10"
+        "D10",
+        "U07"
       ],
       "wave": 12,
       "status": "VERIFICATION_REQUIRED",
@@ -1500,23 +3817,27 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#U05",
         "Design Driver Interface/Tasks/T15-syscall-service-registry-and-safe-dispatch.md"
-      ]
-    },
-    {
-      "id": "Z05",
-      "title": "Full native x86 execution",
-      "file": "Tasks/Z05-full-native-x86-execution.md",
-      "prerequisites": [
-        "X07",
-        "U04",
-        "L05"
       ],
-      "wave": 12,
-      "status": "VERIFICATION_REQUIRED",
-      "kind": "planning gate",
-      "source_documents": [
-        "OS Event Model Design/F05.md"
-      ]
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Shared registration, authorization and dispatch must be tested through both native syscall entry backends (U04 and U07).",
+      "parityGaps": []
     },
     {
       "id": "C02",
@@ -1531,7 +3852,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#C02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D03",
@@ -1551,7 +3891,26 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#D03",
         "Design Driver Interface/Tasks/T18-verified-image-mapping-and-native-module-loader.md",
         "OS Event Model Design/T24-validated-executable-module-loading-and-signatures.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D16",
@@ -1567,7 +3926,27 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T24-migrate-built-in-storage-and-device-drivers.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "F10",
@@ -1585,7 +3964,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#F10",
         "OS Event Model Design/T33-filesystem-and-storage-service-adapter.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "F12",
@@ -1604,7 +4002,27 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#F12",
         "Design Driver Interface/Tasks/T27-dma-resource-isolation-and-safe-mediation.md",
         "OS Event Model Design/T27-device-irq-extensions-and-dma-isolation.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Discover supported IOMMU/SMMU and DMA hardware; require equivalent ownership and isolation guarantees when enabled; fail closed without required isolation.",
+      "parityGaps": []
     },
     {
       "id": "H05",
@@ -1621,7 +4039,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "I04",
@@ -1639,7 +4076,97 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#I04",
         "Design Driver Interface/Tasks/T26-interrupt-ownership-deferred-work-and-fault-routing.md",
         "OS Event Model Design/T08-deferred-work-and-asynchronous-interrupt-completion.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
+    },
+    {
+      "id": "L07",
+      "title": "TLS, CRT and unwind contract",
+      "file": "Tasks/L07-tls-crt-and-unwind-contract.md",
+      "prerequisites": [
+        "L05",
+        "L06"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#L07"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
+    },
+    {
+      "id": "P05",
+      "title": "SMP time and preemption validation",
+      "file": "Tasks/P05-smp-time-and-preemption-validation.md",
+      "prerequisites": [
+        "P03",
+        "P04",
+        "P06"
+      ],
+      "wave": 13,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "base",
+      "source_documents": [
+        "Managed Runtime Interfaces/ALL-TASKS.md#P05",
+        "Design Driver Interface/Tasks/T32-multiprocessor-foundation-and-scheduler-safety.md"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Dual-architecture SMP gate: verify CPU counts 2 and 4 at minimum, affinity, clock, preemption, wakeups, register preservation and remote invalidation; 1-CPU regressions mandatory, 8-CPU stress when practical.",
+      "parityGaps": []
     },
     {
       "id": "U06",
@@ -1657,7 +4184,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#U06",
         "OS Event Model Design/T28-core-native-services-system-time-process-and-thread.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X03",
@@ -1676,7 +4222,27 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#X03",
         "Design Driver Interface/Tasks/T28-compatibility-host-abi-and-32-bit-r2.md",
         "OS Event Model Design/T34-compatibility-abi-providers-and-32-bit-r2-marshalling.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Discover supported 32-bit execution modes per target. No emulation or unsafe privilege transition merely to claim parity.",
+      "parityGaps": []
     },
     {
       "id": "X05",
@@ -1692,22 +4258,71 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#X05"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "RISCV64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "RISCV64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
-      "id": "Z02",
-      "title": "ARM64 multicore execution",
-      "file": "Tasks/Z02-arm64-multicore-execution.md",
+      "id": "Z05",
+      "title": "Full native x86 execution",
+      "file": "Tasks/Z05-full-native-x86-execution.md",
       "prerequisites": [
-        "P06",
-        "U07"
+        "X07",
+        "U04",
+        "L05"
       ],
       "wave": 13,
       "status": "VERIFICATION_REQUIRED",
       "kind": "planning gate",
       "source_documents": [
-        "OS Event Model Design/F02.md"
-      ]
+        "OS Event Model Design/F05.md"
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "x86"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "x86": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
       "id": "C04",
@@ -1725,7 +4340,26 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#C04",
         "Design Driver Interface/Tasks/T23-kernel-event-registry-and-deferred-delivery.md",
         "OS Event Model Design/T23-kernel-lifecycle-notifications-and-subscriptions.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D04",
@@ -1743,7 +4377,26 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#D04",
         "Design Driver Interface/Tasks/T25-suspend-configure-update-and-recovery.md",
         "OS Event Model Design/T25-module-lifecycle-quiescence-and-replacement.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D06",
@@ -1762,7 +4415,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#D06",
         "OS Event Model Design/T21-module-owned-handler-and-service-registries.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D17",
@@ -1777,7 +4449,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T33-driver-packaging-and-boot-module-discovery.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "H06",
@@ -1792,7 +4483,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#H06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O09",
@@ -1810,7 +4520,27 @@
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W12",
         "prompt_00.md",
         "My OS Security Roadmap.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "T04",
@@ -1828,7 +4558,26 @@
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T04",
         "OS Event Model Design/T31-typed-memory-backed-objects-and-managed-runtime-bridge.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U09",
@@ -1845,7 +4594,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T29-native-memory-handles-and-shared-memory-services.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X08",
@@ -1860,7 +4628,31 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T36-risc-v64-architecture-enablement-plan-and-first-backend.md"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "RISCV64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "RISCV64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
       "id": "Z01",
@@ -1878,7 +4670,62 @@
       "kind": "planning gate",
       "source_documents": [
         "OS Event Model Design/F01.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared_planning",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Evaluate both primary architectures; planning verification is not implementation/runtime evidence.",
+      "parityGaps": []
+    },
+    {
+      "id": "Z02",
+      "title": "ARM64 multicore execution",
+      "file": "Tasks/Z02-arm64-multicore-execution.md",
+      "prerequisites": [
+        "P06",
+        "U07",
+        "P05"
+      ],
+      "wave": 14,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "planning gate",
+      "source_documents": [
+        "OS Event Model Design/F02.md"
+      ],
+      "parityRequired": false,
+      "architectureScope": "architecture_planning",
+      "requiredArchitectures": [
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "ARM64 multicore follow-on planning only; P06 implements initial ARM64 SMP and P05 is the dual-architecture acceptance gate. Do not postpone initial ARM64 SMP until Z02.",
+      "parityGaps": []
     },
     {
       "id": "Z04",
@@ -1894,7 +4741,27 @@
       "kind": "planning gate",
       "source_documents": [
         "OS Event Model Design/F04.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "D05",
@@ -1915,7 +4782,26 @@
         "Managed Runtime Interfaces/ALL-TASKS.md#D05",
         "Design Driver Interface/Tasks/T21-r2-authenticated-ipc-and-lifecycle-proxy.md",
         "OS Event Model Design/T22-r2-ipc-and-mediated-event-delivery.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D15",
@@ -1932,7 +4818,26 @@
       "kind": "new",
       "source_documents": [
         "Design Driver Interface/Tasks/T22-authorised-syscall-filters-and-redirection.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "D18",
@@ -1949,7 +4854,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T26-on-demand-service-activation.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R01",
@@ -1965,7 +4889,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "T07",
@@ -1980,7 +4923,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T07"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "T08",
@@ -1995,7 +4957,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#T08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U10",
@@ -2012,7 +4993,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T30-synchronization-timers-and-ipc-syscall-services.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "U11",
@@ -2030,7 +5030,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T32-native-security-device-and-module-administration-services.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X01",
@@ -2046,7 +5065,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#X01"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X02",
@@ -2062,7 +5100,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#X02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "Z06",
@@ -2078,7 +5135,31 @@
       "kind": "planning gate",
       "source_documents": [
         "OS Event Model Design/F06.md"
-      ]
+      ],
+      "parityRequired": false,
+      "architectureScope": "other_architecture",
+      "requiredArchitectures": [
+        "RISCV64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED"
+        },
+        "RISCV64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Separate roadmap scope; must not block primary-architecture parity unless explicitly required by an existing dependency.",
+      "parityGaps": []
     },
     {
       "id": "D19",
@@ -2095,7 +5176,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-subsystem-service-families-and-provider-contracts.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "G01",
@@ -2116,7 +5216,8 @@
         "D15",
         "O06",
         "M09",
-        "B08"
+        "B08",
+        "B09"
       ],
       "wave": 16,
       "status": "VERIFICATION_REQUIRED",
@@ -2124,7 +5225,27 @@
       "source_documents": [
         "OS Event Model Design/T38-integration-gates-and-roadmap-reconciliation.md",
         "Design Driver Interface/Tasks/T35-integration-security-and-lifecycle-test-gate.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Verify parity checkpoint gates, both architecture regression captures, security invariants and open gap records; do not treat architecture-specific PASS as complete shared coverage.",
+      "parityGaps": []
     },
     {
       "id": "O07",
@@ -2141,7 +5262,26 @@
         "My OS Security Roadmap.md",
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W09",
         "prompt_08.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R02",
@@ -2156,7 +5296,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R02"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R05",
@@ -2173,7 +5332,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R05"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R09",
@@ -2194,7 +5372,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R09"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R11",
@@ -2215,7 +5412,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R11"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X04",
@@ -2231,7 +5447,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#X04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "O08",
@@ -2247,7 +5482,26 @@
       "source_documents": [
         "My OS Security Roadmap.md",
         "Design Driver Interface/03-OTHER-ROADMAP-WORK.md W09"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R03",
@@ -2262,7 +5516,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R03"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R10",
@@ -2278,7 +5551,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R10"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R12",
@@ -2294,7 +5586,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R12"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "VAUD",
@@ -2308,7 +5619,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-AUD.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VCFG",
@@ -2322,7 +5653,26 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-CFG.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "VCRYPTO",
@@ -2336,7 +5686,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-CRYPTO.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VDBG",
@@ -2350,7 +5720,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-DBG.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VGFX",
@@ -2364,7 +5754,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-GFX.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VINP",
@@ -2378,7 +5788,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-INP.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VNET",
@@ -2392,7 +5822,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-NET.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VPWR",
@@ -2406,7 +5856,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-PWR.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VRES",
@@ -2420,7 +5890,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-RES.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "VVM",
@@ -2434,7 +5924,27 @@
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T37-VM.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Equivalent common service and security contract on both targets; discover required hardware and document unsupported platform variants, fallbacks and validation limits.",
+      "parityGaps": []
     },
     {
       "id": "Z03",
@@ -2452,7 +5962,27 @@
       "kind": "planning gate",
       "source_documents": [
         "OS Event Model Design/F03.md"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared_planning",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityScopeNote": "Evaluate both primary architectures; planning verification is not implementation/runtime evidence.",
+      "parityGaps": []
     },
     {
       "id": "R04",
@@ -2468,7 +5998,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R04"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R13",
@@ -2486,7 +6035,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R13"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R06",
@@ -2502,7 +6070,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R14",
@@ -2517,7 +6104,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R14"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "X06",
@@ -2532,7 +6138,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#X06"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R07",
@@ -2547,7 +6172,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R07"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     },
     {
       "id": "R08",
@@ -2562,7 +6206,26 @@
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#R08"
-      ]
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED"
+        }
+      },
+      "parityGaps": []
     }
   ]
 }
