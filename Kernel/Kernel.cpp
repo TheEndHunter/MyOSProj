@@ -3051,6 +3051,35 @@ namespace kernel
 			Kernel::System::KernelSerial::Write(&digits[--length], 1);
 	}
 
+	static void PersistentKernelWorkerEntry(VOID_PTR)
+	{
+		UINTN timerWakeups = 0;
+		for (;;)
+		{
+			const auto waitStatus = Kernel::System::Processes::ThreadManager::SleepForMilliseconds(1000);
+			if (waitStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+			{
+				WriteEarlyText(u8"[KERNEL] persistent worker timer wait failed (status ");
+				WriteEarlyDecimal(static_cast<UINTN>(waitStatus));
+				WriteEarlyText(u8").\r\n");
+#if defined(_DEBUG)
+				WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
+#endif
+				for (;;)
+					Kernel::System::Architecture::CpuArchitecture::Halt();
+			}
+
+			if (timerWakeups < 2 && ++timerWakeups == 2)
+			{
+#if defined(_DEBUG)
+				WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: PASS\r\n");
+#else
+				WriteEarlyText(u8"[KINFO] persistent kernel worker started and timer-woken.\r\n");
+#endif
+			}
+		}
+	}
+
 	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 	#if defined(_DEBUG)
@@ -3757,7 +3786,6 @@ namespace kernel
 			{
 				constexpr CHAR8 unsupportedAtaMessage[] = u8"\r\nATA PIO is not supported on this architecture.\r\n";
 				console.Write(unsupportedAtaMessage, sizeof(unsupportedAtaMessage) - 1);
-				return;
 			}
 		}
 		const UINTN storageDeviceCount = useAhci
@@ -3765,146 +3793,148 @@ namespace kernel
 			: Kernel::IO::Drivers::AtaPioController::GetDeviceCount();
 		if (storageDeviceCount == 0)
 		{
-			constexpr CHAR8 noDiskMessage[] = u8"\r\nNo AHCI or ATA PIO block devices found.\r\n";
+			constexpr CHAR8 noDiskMessage[] = u8"\r\nNo AHCI or ATA PIO block devices found; continuing without storage.\r\n";
 			console.Write(noDiskMessage, sizeof(noDiskMessage) - 1);
-			return;
 		}
-		const Kernel::FileSystem::FileStatus registrationStatus = Kernel::FileSystem::RegisterBuiltInFileSystems();
-		if (registrationStatus != Kernel::FileSystem::FileStatus::Success)
-		{
-			constexpr CHAR8 vfsRegistrationFailed[] = u8"\r\nBuilt-in filesystem registration failed.\r\n";
-			console.Write(vfsRegistrationFailed, sizeof(vfsRegistrationFailed) - 1);
-			return;
-		}
-
-		const Kernel::IO::BlockDevice* bootDisk = useAhci
-			? Kernel::IO::Drivers::AhciController::GetDevice(0)
-			: Kernel::IO::Drivers::AtaPioController::GetDevice(0);
-		if (bootDisk == nullptr) return;
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		const UINT64 ahciInterruptCountBefore = useAhci
-			? Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount()
-			: 0;
-#endif
-		const Kernel::IO::BlockIoStatus readStatus = bootDisk->ReadBlocks(0, 1, g_sectorZero);
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		if (!useAhci)
-			WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (AHCI not active)");
-		else if (!Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
-			WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (MSI unavailable)");
 		else
 		{
-			g_ahciInterruptDiagnosticExecuted = TRUE;
-			const BOOLEAN interruptDelivered = readStatus == Kernel::IO::BlockIoStatus::Success &&
-				Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount() > ahciInterruptCountBefore;
-			g_ahciInterruptDiagnosticPassed = interruptDelivered;
-			WriteDiagnosticResult(console, u8"AHCI completion interrupt delivered",
-				interruptDelivered ? u8"PASS" : u8"FAIL");
-		}
+			const Kernel::FileSystem::FileStatus registrationStatus = Kernel::FileSystem::RegisterBuiltInFileSystems();
+			if (registrationStatus != Kernel::FileSystem::FileStatus::Success)
+			{
+				constexpr CHAR8 vfsRegistrationFailed[] = u8"\r\nBuilt-in filesystem registration failed.\r\n";
+				console.Write(vfsRegistrationFailed, sizeof(vfsRegistrationFailed) - 1);
+				return;
+			}
+
+			const Kernel::IO::BlockDevice* bootDisk = useAhci
+				? Kernel::IO::Drivers::AhciController::GetDevice(0)
+				: Kernel::IO::Drivers::AtaPioController::GetDevice(0);
+			if (bootDisk == nullptr) return;
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+			const UINT64 ahciInterruptCountBefore = useAhci
+				? Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount()
+				: 0;
 #endif
-		if (readStatus == Kernel::IO::BlockIoStatus::Success)
-		{
-			if (useAhci)
-			{
-				constexpr CHAR8 diskReadyMessage[] = u8"\r\nAHCI DMA block read succeeded; sector 0 signature: ";
-				console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
-			}
+			const Kernel::IO::BlockIoStatus readStatus = bootDisk->ReadBlocks(0, 1, g_sectorZero);
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+			if (!useAhci)
+				WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (AHCI not active)");
+			else if (!Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
+				WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (MSI unavailable)");
 			else
 			{
-				constexpr CHAR8 diskReadyMessage[] = u8"\r\nATA PIO block read succeeded; sector 0 signature: ";
-				console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
+				g_ahciInterruptDiagnosticExecuted = TRUE;
+				const BOOLEAN interruptDelivered = readStatus == Kernel::IO::BlockIoStatus::Success &&
+					Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount() > ahciInterruptCountBefore;
+				g_ahciInterruptDiagnosticPassed = interruptDelivered;
+				WriteDiagnosticResult(console, u8"AHCI completion interrupt delivered",
+					interruptDelivered ? u8"PASS" : u8"FAIL");
 			}
-			if (g_sectorZero[510] == 0x55 && g_sectorZero[511] == 0xAA)
+#endif
+			if (readStatus == Kernel::IO::BlockIoStatus::Success)
 			{
-				constexpr CHAR8 validSignatureMessage[] = u8"0xAA55\r\n";
-				console.Write(validSignatureMessage, sizeof(validSignatureMessage) - 1);
-			}
-			else
-			{
-				constexpr CHAR8 invalidSignatureMessage[] = u8"not an MBR/VBR signature\r\n";
-				console.Write(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
-			}
-
-			for (UINTN deviceIndex = 0; deviceIndex < storageDeviceCount; ++deviceIndex)
-			{
-				const Kernel::IO::BlockDevice* device = useAhci
-					? Kernel::IO::Drivers::AhciController::GetDevice(deviceIndex)
-					: Kernel::IO::Drivers::AtaPioController::GetDevice(deviceIndex);
-				if (device == nullptr)
-					continue;
-
-				Kernel::IO::Partitions::PartitionInfo partitions[32];
-				UINTN partitionCount = 0;
-				const auto queryStatus = Kernel::IO::Partitions::PartitionParser::QueryMap(*device, partitions, 32, &partitionCount);
-
-				if (queryStatus == Kernel::IO::BlockIoStatus::Unsupported ||
-					(queryStatus == Kernel::IO::BlockIoStatus::Success && partitionCount == 0))
+				if (useAhci)
 				{
-					MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
-						const_cast<Kernel::IO::BlockDevice*>(device), 0, device->BlockCount));
-					continue;
+					constexpr CHAR8 diskReadyMessage[] = u8"\r\nAHCI DMA block read succeeded; sector 0 signature: ";
+					console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
 				}
-				if (queryStatus != Kernel::IO::BlockIoStatus::Success)
+				else
 				{
-					constexpr CHAR8 partitionQueryFailed[] = u8"\r\nPartition map validation failed; raw-volume fallback skipped.\r\n";
-					console.Write(partitionQueryFailed, sizeof(partitionQueryFailed) - 1);
-					continue;
+					constexpr CHAR8 diskReadyMessage[] = u8"\r\nATA PIO block read succeeded; sector 0 signature: ";
+					console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
+				}
+				if (g_sectorZero[510] == 0x55 && g_sectorZero[511] == 0xAA)
+				{
+					constexpr CHAR8 validSignatureMessage[] = u8"0xAA55\r\n";
+					console.Write(validSignatureMessage, sizeof(validSignatureMessage) - 1);
+				}
+				else
+				{
+					constexpr CHAR8 invalidSignatureMessage[] = u8"not an MBR/VBR signature\r\n";
+					console.Write(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
 				}
 
-				for (UINTN p = 0; p < partitionCount; ++p)
+				for (UINTN deviceIndex = 0; deviceIndex < storageDeviceCount; ++deviceIndex)
 				{
-					const auto& partition = partitions[p];
-					if (g_partitionAdapterCount >= MaximumPartitionAdapters)
+					const Kernel::IO::BlockDevice* device = useAhci
+						? Kernel::IO::Drivers::AhciController::GetDevice(deviceIndex)
+						: Kernel::IO::Drivers::AtaPioController::GetDevice(deviceIndex);
+					if (device == nullptr)
+						continue;
+
+					Kernel::IO::Partitions::PartitionInfo partitions[32];
+					UINTN partitionCount = 0;
+					const auto queryStatus = Kernel::IO::Partitions::PartitionParser::QueryMap(*device, partitions, 32, &partitionCount);
+
+					if (queryStatus == Kernel::IO::BlockIoStatus::Unsupported ||
+						(queryStatus == Kernel::IO::BlockIoStatus::Success && partitionCount == 0))
 					{
-						constexpr CHAR8 adapterCapacity[] = u8"\r\nPartition adapter capacity reached; remaining partitions skipped.\r\n";
-						console.Write(adapterCapacity, sizeof(adapterCapacity) - 1);
-						break;
-					}
-					auto& partitionAdapter = g_partitionAdapters[g_partitionAdapterCount];
-					const auto adapterStatus = Kernel::IO::Partitions::PartitionBlockDevice::Create(
-						*device, partition, &partitionAdapter);
-					if (adapterStatus != Kernel::IO::BlockIoStatus::Success)
-					{
-						constexpr CHAR8 adapterFailure[] = u8"\r\nPartition block-device creation failed (status ";
-						constexpr CHAR8 suffix[] = u8")";
-						console.Write(adapterFailure, sizeof(adapterFailure) - 1);
-						WriteDecimal(console, static_cast<UINTN>(adapterStatus));
-						console.Write(suffix, sizeof(suffix) - 1);
-						constexpr CHAR8 partitionDetails[] = u8" device=";
-						constexpr CHAR8 schemeLabel[] = u8", scheme=";
-						constexpr CHAR8 startLabel[] = u8", start=";
-						constexpr CHAR8 countLabel[] = u8", sectors=";
-						constexpr CHAR8 deviceCountLabel[] = u8", device-blocks=";
-						console.Write(partitionDetails, sizeof(partitionDetails) - 1);
-						WriteDecimal(console, deviceIndex);
-						console.Write(schemeLabel, sizeof(schemeLabel) - 1);
-						WriteDecimal(console, static_cast<UINTN>(partition.Scheme));
-						console.Write(startLabel, sizeof(startLabel) - 1);
-						WriteDecimal64(console, partition.StartingLba);
-						console.Write(countLabel, sizeof(countLabel) - 1);
-						WriteDecimal64(console, partition.SectorCount);
-						console.Write(deviceCountLabel, sizeof(deviceCountLabel) - 1);
-						WriteDecimal64(console, device->BlockCount);
-						console.Write("\r\n", 2);
+						MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
+							const_cast<Kernel::IO::BlockDevice*>(device), 0, device->BlockCount));
 						continue;
 					}
-					++g_partitionAdapterCount;
-					MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
-						&partitionAdapter.Device, 0, partitionAdapter.BlockCount));
+					if (queryStatus != Kernel::IO::BlockIoStatus::Success)
+					{
+						constexpr CHAR8 partitionQueryFailed[] = u8"\r\nPartition map validation failed; raw-volume fallback skipped.\r\n";
+						console.Write(partitionQueryFailed, sizeof(partitionQueryFailed) - 1);
+						continue;
+					}
+
+					for (UINTN p = 0; p < partitionCount; ++p)
+					{
+						const auto& partition = partitions[p];
+						if (g_partitionAdapterCount >= MaximumPartitionAdapters)
+						{
+							constexpr CHAR8 adapterCapacity[] = u8"\r\nPartition adapter capacity reached; remaining partitions skipped.\r\n";
+							console.Write(adapterCapacity, sizeof(adapterCapacity) - 1);
+							break;
+						}
+						auto& partitionAdapter = g_partitionAdapters[g_partitionAdapterCount];
+						const auto adapterStatus = Kernel::IO::Partitions::PartitionBlockDevice::Create(
+							*device, partition, &partitionAdapter);
+						if (adapterStatus != Kernel::IO::BlockIoStatus::Success)
+						{
+							constexpr CHAR8 adapterFailure[] = u8"\r\nPartition block-device creation failed (status ";
+							constexpr CHAR8 suffix[] = u8")";
+							console.Write(adapterFailure, sizeof(adapterFailure) - 1);
+							WriteDecimal(console, static_cast<UINTN>(adapterStatus));
+							console.Write(suffix, sizeof(suffix) - 1);
+							constexpr CHAR8 partitionDetails[] = u8" device=";
+							constexpr CHAR8 schemeLabel[] = u8", scheme=";
+							constexpr CHAR8 startLabel[] = u8", start=";
+							constexpr CHAR8 countLabel[] = u8", sectors=";
+							constexpr CHAR8 deviceCountLabel[] = u8", device-blocks=";
+							console.Write(partitionDetails, sizeof(partitionDetails) - 1);
+							WriteDecimal(console, deviceIndex);
+							console.Write(schemeLabel, sizeof(schemeLabel) - 1);
+							WriteDecimal(console, static_cast<UINTN>(partition.Scheme));
+							console.Write(startLabel, sizeof(startLabel) - 1);
+							WriteDecimal64(console, partition.StartingLba);
+							console.Write(countLabel, sizeof(countLabel) - 1);
+							WriteDecimal64(console, partition.SectorCount);
+							console.Write(deviceCountLabel, sizeof(deviceCountLabel) - 1);
+							WriteDecimal64(console, device->BlockCount);
+							console.Write("\r\n", 2);
+							continue;
+						}
+						++g_partitionAdapterCount;
+						MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
+							&partitionAdapter.Device, 0, partitionAdapter.BlockCount));
+					}
 				}
-			}
-		}
-		else
-		{
-			if (useAhci)
-			{
-				constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nAHCI DMA block read failed.\r\n";
-				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
 			}
 			else
 			{
-				constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nATA PIO block read failed.\r\n";
-				console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+				if (useAhci)
+				{
+					constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nAHCI DMA block read failed.\r\n";
+					console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+				}
+				else
+				{
+					constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nATA PIO block read failed.\r\n";
+					console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
+				}
 			}
 		}
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
@@ -3946,7 +3976,30 @@ namespace kernel
 		WriteDiagnosticResult(console, u8"x64 kernel diagnostic suite", suiteResult);
 #endif
 		CRT_Terminate();
-		Kernel::System::Architecture::CpuArchitecture::Halt();
+		Kernel::System::Processes::KernelThreadId persistentWorkerId = 0;
+		const auto workerStatus = Kernel::System::Processes::ThreadManager::CreateKernelThread(
+			&PersistentKernelWorkerEntry, nullptr, &persistentWorkerId);
+		if (workerStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+		{
+			WriteEarlyText(u8"[KERNEL] persistent worker initialization failed (status ");
+			WriteEarlyDecimal(static_cast<UINTN>(workerStatus));
+			WriteEarlyText(u8").\r\n");
+#if defined(_DEBUG)
+			WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
+#endif
+			for (;;)
+				Kernel::System::Architecture::CpuArchitecture::Halt();
+		}
+
+		const auto schedulerStatus = Kernel::System::Processes::ThreadManager::Run();
+		WriteEarlyText(u8"[KERNEL] persistent scheduler returned unexpectedly (status ");
+		WriteEarlyDecimal(static_cast<UINTN>(schedulerStatus));
+		WriteEarlyText(u8").\r\n");
+#if defined(_DEBUG)
+		WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
+#endif
+		for (;;)
+			Kernel::System::Architecture::CpuArchitecture::Halt();
 	}
 }
 

@@ -861,7 +861,7 @@
         "B02"
       ],
       "wave": 3,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S01"
@@ -874,14 +874,26 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Debug/Release builds pass. QEMU TCG max (104 PASS/1 unsupported SKIP/0 FAIL) and qemu64 (101/4/0) pass, including timer preemption and persistent-worker capture. Source-diff SHA-256: 92B83C55A1C8229055B40DDC37FD26A3592DCD0A8315BD30775FDF2DF65FA567. Initial worker-init failures are retained; historical intermittent qemu64 timer-preemption risk is not claimed resolved.",
+          "evidenceRef": {
+            "commit": "deedcfe96bd7508e6f178dcd3c72f38d84635527",
+            "document": "Tasks/S01-persistent-kernel-idle-and-worker-execution.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Debug/Release builds pass. QemuRunner GICv2 and GICv3 baseline/no-framebuffer profiles pass (42/0/0 and 41/0/0 each), with timer preemption, context preservation and persistent-worker evidence. Source-diff SHA-256: 92B83C55A1C8229055B40DDC37FD26A3592DCD0A8315BD30775FDF2DF65FA567. QEMU storage limitations are recorded in the task evidence.",
+          "evidenceRef": {
+            "commit": "deedcfe96bd7508e6f178dcd3c72f38d84635527",
+            "document": "Tasks/S01-persistent-kernel-idle-and-worker-execution.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
       "parityGaps": []

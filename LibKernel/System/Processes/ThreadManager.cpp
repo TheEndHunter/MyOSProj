@@ -689,7 +689,13 @@ namespace Kernel::System::Processes
 				}
 
 				Preemption::ClearRescheduleRequest();
-				const CpuArchitectureStatus waitStatus = CpuArchitecture::EnableInterruptsAndWait();
+				// ARM64 keeps IRQs masked through WFI so a pending timer cannot be lost before the wait.
+				const CpuArchitectureStatus waitStatus =
+#if defined(KERNEL_ARCH_X64)
+					CpuArchitecture::EnableInterruptsAndWait();
+#else
+					CpuArchitecture::WaitForInterrupt();
+#endif
 				const CpuArchitectureStatus restoreStatus =
 					CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 				if (waitStatus != CpuArchitectureStatus::Success ||

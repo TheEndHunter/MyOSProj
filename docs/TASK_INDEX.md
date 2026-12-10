@@ -23,7 +23,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task fi
 | 3 | [L08 — MyOS ABI metadata and toolchain probes](Tasks/L08-myos-abi-metadata-and-toolchain-probes.md) | L01 | Verify |
 | 3 | [M02 — Commit, decommit and protection changes](Tasks/M02-commit-decommit-and-protection-changes.md) | M01 | Verified (x64/ARM64 Debug/Release and runtime acceptance; SMP TLB follow-up: P04/P06) |
 | 3 | [M03 — Guarded kernel stacks](Tasks/M03-guarded-kernel-stacks.md) | M01 | Verified (common x64/ARM64 thread-stack acceptance; destructive ARM64 fault fixture is an I05 criterion; shared gate remains open) |
-| 3 | [S01 — Persistent kernel idle and worker execution](Tasks/S01-persistent-kernel-idle-and-worker-execution.md) | B02 | Verify |
+| 3 | [S01 — Persistent kernel idle and worker execution](Tasks/S01-persistent-kernel-idle-and-worker-execution.md) | B02 | Verified (x64/ARM64 builds and persistent-execution regressions; see task evidence) |
 | 4 | [B07 — Add VirtualBox x64 runner backend](Tasks/B07-add-virtualbox-x64-runner-backend.md) | B06 | Verify |
 | 4 | [B08 — Produce reusable deterministic VM disk images](Tasks/B08-produce-reusable-deterministic-vm-disk-images.md) | B04, F01 | Verify |
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |

@@ -16,8 +16,10 @@ Produce a short architecture-specific implementation plan, with separate numbere
 Implement selected Sv39/Sv48 page ownership and permissions, fence/sfence.vma and instruction coherency; context switch and async trap scheduling, U-mode ECALL/return, then SBI/PLIC/AIA SMP startup and shootdown. Support only validated extensions and ABI, separate assembly/toolchain build.
 
 ## Acceptance
-- [ ] Real RISC-V64 boot and user execution, trap/ECALL, isolation, multicore wake and TLB tests; mark unsupported configurations.
-- [ ] No regression; evidence and limitations documented.
+- [ ] Deliver a durable, sequenced plan of bounded one-patch implementation tasks for RISC-V64 execution and SMP. Each planned task must have an explicit scope, prerequisites, exact source anchors, interface/behavior/security/failure contracts, positive and negative acceptance checks, architecture-appropriate build and runtime validation, out-of-scope boundaries, and stop conditions.
+- [ ] The plan must identify validated platform and ISA prerequisites, optional capabilities, unsupported behavior and required failure/fallback behavior; it must not rely on success-returning placeholders or claim unperformed validation.
+- [ ] The proposed task dependencies are acyclic and make clear which tasks are prerequisites versus tracking references.
+- [ ] This assignment changes planning documentation only. Real boot, user execution, trap/ECALL, isolation, multicore wake and TLB tests are acceptance criteria for the corresponding future implementation tasks, not for this planning gate.
 
 These are later epics, not fully decomposed implementation tickets. Split into one architecture/backend or operation patch before assigning to a small agent.
 

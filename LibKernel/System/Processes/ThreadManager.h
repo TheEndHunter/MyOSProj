@@ -100,7 +100,7 @@ namespace Kernel::System::Processes
 		// Carries process identity to a privileged kernel callback; this neither creates user entry nor grants capabilities.
 		static ThreadManagerStatus CreateKernelThreadForProcess(ProcessId processId,
 			KernelThreadEntry entry, VOID_PTR argument, KernelThreadId* threadId);
-		// Cooperatively dispatches ready threads and idles while threads are blocked on x64.
+		// Dispatches ready threads and idles while threads are blocked on x64 and ARM64.
 		static ThreadManagerStatus Run();
 		static ThreadManagerStatus Yield();
 		static ThreadManagerStatus BlockCurrent();

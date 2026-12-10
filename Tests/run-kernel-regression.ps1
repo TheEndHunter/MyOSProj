@@ -21,6 +21,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$persistentExecutionDiagnostic = '[KTEST] persistent kernel idle and worker execution: PASS'
 
 function Read-SerialText {
     param([Parameter(Mandatory)][string]$Path)
@@ -171,7 +172,8 @@ function Wait-QemuOutput {
         [Parameter(Mandatory)][string]$SerialPath,
         [Parameter(Mandatory)][int]$Timeout,
         [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex,
-        [string]$SuiteName = 'x64 kernel diagnostic suite'
+        [string]$SuiteName = 'x64 kernel diagnostic suite',
+        [string[]]$RequiredDiagnostics = @()
     )
 
     $deadline = [DateTime]::UtcNow.AddSeconds($Timeout)
@@ -182,7 +184,12 @@ function Wait-QemuOutput {
             return [pscustomobject]@{ Reason = 'ExpectedFatal'; Text = $text }
         }
         if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, $suiteMarkerPattern)) {
-            return [pscustomobject]@{ Reason = 'SuiteComplete'; Text = $text }
+            $missingDiagnostics = @($RequiredDiagnostics | Where-Object {
+                -not [regex]::IsMatch($text, '(?m)^' + [regex]::Escape($_))
+            })
+            if ($missingDiagnostics.Count -eq 0) {
+                return [pscustomobject]@{ Reason = 'PersistentExecutionComplete'; Text = $text }
+            }
         }
         if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, '(?m)^\[KTEST\].*:\s*.*\bFAIL\b')) {
             return [pscustomobject]@{ Reason = 'KTestFailure'; Text = $text }
@@ -255,7 +262,8 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 exception frame preserves GPR, SP, PSTATE and FP/SIMD state: PASS',
     '[KTEST] ARM64 virtual timer IRQ delivery: PASS',
     '[KTEST] ARM64 timer-preemption diagnostics: PASS',
-    '[KTEST] ARM64 context and thread diagnostic coverage: PASS'
+    '[KTEST] ARM64 context and thread diagnostic coverage: PASS',
+    $persistentExecutionDiagnostic
 )
 
 function Invoke-Arm64RegressionCapture {
@@ -401,7 +409,8 @@ function Invoke-Arm64RegressionCapture {
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $waitResult = Wait-QemuOutput -Process $process -SerialPath (Join-Path $runDirectory 'serial.log') `
             -Timeout $TimeoutSeconds -ExpectedFatalRegex $ExpectedFatalRegex `
-            -SuiteName 'ARM64 kernel diagnostic suite'
+            -SuiteName 'ARM64 kernel diagnostic suite' `
+            -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
     }
     finally {
         if ($processStarted) {
@@ -468,8 +477,8 @@ function Invoke-Arm64RegressionCapture {
     if ($waitResult.Reason -eq 'Timeout') {
         $message = "QemuRunner exceeded the $TimeoutSeconds-second timeout without the required completion marker."
     }
-    elseif ($null -eq $ExpectedFatalRegex -and $waitResult.Reason -ne 'SuiteComplete') {
-        $message = "QemuRunner ended before suite completion ($($waitResult.Reason)): $message"
+    elseif ($null -eq $ExpectedFatalRegex -and $waitResult.Reason -ne 'PersistentExecutionComplete') {
+        $message = "QemuRunner ended before persistent execution was observed ($($waitResult.Reason)): $message"
     }
     elseif ($null -ne $ExpectedFatalRegex -and $waitResult.Reason -ne 'ExpectedFatal') {
         $message = "QemuRunner ended before the expected fatal diagnostic ($($waitResult.Reason)): $message"
@@ -482,7 +491,7 @@ function Invoke-Arm64RegressionCapture {
     $harnessHash = (Get-FileHash -LiteralPath $harnessPath -Algorithm SHA256).Hash
     $result = [pscustomobject]@{
         Success = $report.Success -and
-            $(if ($null -eq $ExpectedFatalRegex) { $waitResult.Reason -eq 'SuiteComplete' } else { $waitResult.Reason -eq 'ExpectedFatal' }) -and
+            $(if ($null -eq $ExpectedFatalRegex) { $waitResult.Reason -eq 'PersistentExecutionComplete' } else { $waitResult.Reason -eq 'ExpectedFatal' }) -and
             $profileErrors.Count -eq 0
         Architecture = 'ARM64'
         Profile = $Profile
@@ -527,6 +536,8 @@ function Invoke-Arm64RegressionCapture {
         UnexpectedSkipLines = $report.UnexpectedSkipLines
         FailCount = $report.FailCount
         SuiteMarker = $report.SuiteMarker
+        PersistentExecutionMarkerObserved = $serialText.Contains($persistentExecutionDiagnostic)
+        ControlledStopAfterPersistentExecution = $waitResult.Reason -eq 'PersistentExecutionComplete'
         ExpectedFatalObserved = $report.ExpectedFatalObserved
         GuardFatalCapturePassed = $guardFatalCapturePassed
         MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
@@ -554,6 +565,7 @@ function Invoke-Arm64RegressionCapture {
 function Invoke-SelfTest {
     $validSkipLog = @'
 [KTEST] synthetic diagnostic: PASS
+[KTEST] persistent kernel idle and worker execution: PASS
 [KTEST] AVX YMM state: SKIP (unsupported CPU)
 [KTEST] invariant TSC: SKIP (reliable HPET source)
 [KTEST] x64 kernel diagnostic suite: PASS
@@ -561,16 +573,18 @@ function Invoke-SelfTest {
     $validReport = Get-KTestReport -Text $validSkipLog `
         -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b')
     Assert-Condition $validReport.Success 'A complete x64 suite with supported-feature skips should pass.'
-    Assert-Condition ($validReport.PassCount -eq 1 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
+    Assert-Condition ($validReport.PassCount -eq 2 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
     Assert-Condition ($validReport.UnsupportedSkipCount -eq 2 -and $validReport.OtherSkipCount -eq 0) 'AVX/TSC skips must be identified separately.'
 
     $arm64PassLog = @'
 [KTEST] boot handoff validation: PASS
+[KTEST] persistent kernel idle and worker execution: PASS
 [KTEST] AHCI completion interrupt: SKIP (AHCI not active)
 [KTEST] ARM64 kernel diagnostic suite: PASS
 '@
     $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics @('[KTEST] boot handoff validation: PASS')
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics @(
+            '[KTEST] boot handoff validation: PASS', $persistentExecutionDiagnostic)
     Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
@@ -588,9 +602,9 @@ function Invoke-SelfTest {
     Assert-Condition (-not $unexpectedSkipReport.Success -and $unexpectedSkipReport.UnexpectedSkipCount -eq 1) `
         'An unclassified ARM64 SKIP must fail the harness.'
     $missingDiagnosticReport = Get-KTestReport -Text "[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
-        -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @('[KTEST] boot handoff validation: PASS')
+        -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
     Assert-Condition (-not $missingDiagnosticReport.Success -and $missingDiagnosticReport.MissingRequiredDiagnostics.Count -eq 1) `
-        'A missing required ARM64 diagnostic must fail the harness.'
+        'A missing persistent-execution diagnostic must fail the harness.'
 
     $fatalRegex = [regex]::new('EXPECTED_FATAL_DIAGNOSTIC')
     $fatalReport = Get-KTestReport -Text '[FATAL] EXPECTED_FATAL_DIAGNOSTIC' -ExpectedFatalRegex $fatalRegex
@@ -629,6 +643,7 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
     $probe = [System.Diagnostics.Process]::new()
     $probe.StartInfo = $startInfo
     $probeLog = Join-Path ([System.IO.Path]::GetTempPath()) ("MyOS-KTest-timeout-{0}.log" -f [guid]::NewGuid().ToString('N'))
+    [System.IO.File]::WriteAllText($probeLog, "[KTEST] ARM64 kernel diagnostic suite: PASS`n")
     $stdoutTask = $null
     $stderrTask = $null
     try {
@@ -636,10 +651,17 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
         $stdoutTask = $probe.StandardOutput.ReadToEndAsync()
         $stderrTask = $probe.StandardError.ReadToEndAsync()
         $timeoutResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
-            -SuiteName 'ARM64 kernel diagnostic suite'
-        Assert-Condition ($timeoutResult.Reason -eq 'Timeout') 'A silent ARM64 process must be classified as a timeout.'
-        $timeoutReport = Get-KTestReport -Text $timeoutResult.Text -SuiteName 'ARM64 kernel diagnostic suite'
+            -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
+        Assert-Condition ($timeoutResult.Reason -eq 'Timeout') `
+            'A suite marker without persistent-worker evidence must be classified as a timeout.'
+        $timeoutReport = Get-KTestReport -Text $timeoutResult.Text -SuiteName 'ARM64 kernel diagnostic suite' `
+            -RequiredDiagnostics @($persistentExecutionDiagnostic)
         Assert-Condition (-not $timeoutReport.Success) 'A timed-out ARM64 run must fail the harness.'
+        [System.IO.File]::AppendAllText($probeLog, "$persistentExecutionDiagnostic`n")
+        $persistentResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
+            -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
+        Assert-Condition ($persistentResult.Reason -eq 'PersistentExecutionComplete') `
+            'A suite marker followed by persistent-worker evidence must be accepted before controlled stop.'
     }
     finally {
         Stop-OwnedProcess -Process $probe
@@ -805,7 +827,8 @@ foreach ($cpuModel in $CpuModels) {
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $waitResult = Wait-QemuOutput -Process $process -SerialPath $serialPath -Timeout $TimeoutSeconds `
-            -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite'
+            -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite' `
+            -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
     }
     finally {
         if ($processStarted) {
@@ -820,10 +843,11 @@ foreach ($cpuModel in $CpuModels) {
 
     $serialText = Read-SerialText -Path $serialPath
     $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex `
-        -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips
+        -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
+        -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
     if ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false
-        $report.Message = "QEMU exceeded the $TimeoutSeconds-second timeout without the required completion marker."
+        $report.Message = "QEMU exceeded the $TimeoutSeconds-second timeout without suite completion and persistent-worker evidence."
     }
     elseif ($waitResult.Reason -eq 'ProcessExited' -and -not $report.Success) {
         $report.Message = "QEMU exited before the required diagnostic result: $($report.Message)"
@@ -844,6 +868,8 @@ foreach ($cpuModel in $CpuModels) {
         UnexpectedSkipLines = $report.UnexpectedSkipLines
         FailCount = $report.FailCount
         SuiteMarker = $report.SuiteMarker
+        PersistentExecutionMarkerObserved = $serialText.Contains($persistentExecutionDiagnostic)
+        ControlledStopAfterPersistentExecution = $waitResult.Reason -eq 'PersistentExecutionComplete'
         ExpectedFatalObserved = $report.ExpectedFatalObserved
         ExitCode = if ($process.HasExited) { $process.ExitCode } else { $null }
         TimeoutSeconds = $TimeoutSeconds
