@@ -12,6 +12,7 @@ extern "C" UINT32 CDECL SaveAndDisableCpuInterrupts();
 extern "C" void CDECL RestoreCpuInterrupts(UINT32 flags);
 extern "C" void CDECL Arm64EnableCpuInterrupts();
 extern "C" UINT32 CDECL Arm64EnableGicSystemRegisters();
+extern "C" UINT32 CDECL Arm64ReadIccIar1El1();
 extern "C" UINT64 CDECL Arm64ReadMpidr();
 extern "C" void CDECL Arm64SetIccPriorityMask(UINT64 mask);
 extern "C" void CDECL Arm64EnableIccGroup1();
@@ -20,6 +21,7 @@ extern "C" void CDECL VmmArm64DataMemoryBarrier();
 extern "C" void CDECL Arm64DisableVirtualTimer();
 extern "C" void CDECL Arm64WriteIccEoir1El1(UINT64 interruptId);
 extern "C" void CDECL Arm64InstallExceptionVectorTable();
+extern "C" void CDECL Arm64SetExceptionStackTop(UINT64 stackTop);
 #endif
 
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
@@ -167,6 +169,7 @@ namespace
 {
 	constexpr UINT32 Arm64VirtualTimerPpi = 27;
 	constexpr UINT32 Arm64TimerVector = Kernel::System::Interrupts::LocalTimerInterruptVector;
+	constexpr UINTN Arm64BspExceptionStackSize = 16 * 1024;
 	constexpr UINT64 GicRedistributorFrameSize = 0x20000;
 	constexpr UINT64 GicRedistributorWakerOffset = 0x14;
 	constexpr UINT64 GicRedistributorSgiGroupOffset = 0x10080;
@@ -179,6 +182,17 @@ namespace
 	constexpr UINT64 GicDistributorTypeOffset = 0x4;
 	constexpr UINT64 GicDistributorDisableSpiOffset = 0x180;
 	constexpr UINT64 GicDistributorPeripheralId2Offset = 0xFFE8;
+	constexpr UINT64 GicV2DistributorGroupOffset = 0x80;
+	constexpr UINT64 GicV2DistributorEnableOffset = 0x100;
+	constexpr UINT64 GicV2DistributorDisableOffset = 0x180;
+	constexpr UINT64 GicV2DistributorPendingClearOffset = 0x280;
+	constexpr UINT64 GicV2DistributorPriorityOffset = 0x400;
+	constexpr UINT64 GicV2CpuInterfaceControlOffset = 0x0;
+	constexpr UINT32 GicV2CpuInterfaceAckControl = 1u << 2;
+	constexpr UINT64 GicV2CpuInterfacePriorityMaskOffset = 0x4;
+	constexpr UINT64 GicV2CpuInterfaceBinaryPointOffset = 0x8;
+	constexpr UINT64 GicV2CpuInterfaceAcknowledgeOffset = 0xC;
+	constexpr UINT64 GicV2CpuInterfaceEndOfInterruptOffset = 0x10;
 	constexpr UINT32 GicDistributorEnableGroups = 0x7;
 	constexpr UINT32 GicDistributorEnableGroup1NonSecure = 1u << 1;
 	constexpr UINT32 GicDistributorAffinityRoutingNonSecure = 1u << 5;
@@ -190,11 +204,28 @@ namespace
 	BOOLEAN Initialized = FALSE;
 	volatile UINT32* GicDistributor = nullptr;
 	volatile UINT32* GicRedistributor = nullptr;
+	volatile UINT32* GicCpuInterface = nullptr;
+	Kernel::System::Interrupts::InterruptControllerType Arm64ControllerType =
+		Kernel::System::Interrupts::InterruptControllerType::Unknown;
+	Kernel::Memory::KernelStack Arm64BspExceptionStack;
+	BOOLEAN Arm64BspExceptionStackReady = FALSE;
 	volatile UINT64 LocalTimerTicks = 0;
 	UINT64 LocalTimerIntervalCounts = 0;
 	BOOLEAN LocalTimerRunning = FALSE;
 	Kernel::System::Interrupts::LocalTimerCallback TimerCallback = nullptr;
 	VOID_PTR LocalTimerCallbackContext = nullptr;
+
+	struct Arm64GicRegion
+	{
+		Kernel::System::Interrupts::InterruptControllerType Type;
+		UINT64 DistributorBase;
+		UINT64 DistributorSize;
+		UINT64 CpuInterfaceBase;
+		UINT64 CpuInterfaceSize;
+		UINT64 RedistributorBase;
+		UINT64 RedistributorSize;
+		const CHAR8* DiscoverySource;
+	};
 
 	extern "C" UINT64 CDECL CpuReadArm64CounterFrequency();
 
@@ -223,6 +254,61 @@ namespace
 		if (startAddress > static_cast<UINT64>(-1) - (size - 1))
 			return FALSE;
 		return IsIdentityMapped(startAddress) && IsIdentityMapped(startAddress + size - 1);
+	}
+
+	BOOLEAN ValidateBspExceptionStack()
+	{
+		if (!Arm64BspExceptionStack.IsAllocated() ||
+			Arm64BspExceptionStack.GetMappedSize() != Arm64BspExceptionStackSize ||
+			Arm64BspExceptionStack.GetExecutionContextReferenceCount() != 1 ||
+			(Arm64BspExceptionStack.GetTopAddress() & 0xF) != 0)
+			return FALSE;
+
+		UINT64 translatedAddress = 0;
+		if (Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+			Arm64BspExceptionStack.GetLowerGuardAddress(), &translatedAddress) !=
+				Kernel::Memory::VirtualMemoryStatus::AddressNotMapped ||
+			Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				Arm64BspExceptionStack.GetUpperGuardAddress(), &translatedAddress) !=
+				Kernel::Memory::VirtualMemoryStatus::AddressNotMapped)
+			return FALSE;
+
+		for (UINT64 address = Arm64BspExceptionStack.GetUsableBaseAddress();
+			address < Arm64BspExceptionStack.GetTopAddress(); address +=
+				Kernel::Memory::VirtualMemoryPageSize)
+		{
+			Kernel::Memory::PagePermissions permissions = Kernel::Memory::PagePermissions::None;
+			if (Kernel::Memory::VirtualMemoryManager::GetKernelPagePermissions(address, &permissions) !=
+				Kernel::Memory::VirtualMemoryStatus::Success ||
+				permissions != Kernel::Memory::PagePermissions::Writable)
+				return FALSE;
+		}
+		return TRUE;
+	}
+
+	BOOLEAN InitializeBspExceptionStack()
+	{
+		if (Arm64BspExceptionStackReady)
+			return ValidateBspExceptionStack();
+		if (Arm64BspExceptionStack.Allocate(Arm64BspExceptionStackSize, 16) !=
+			Kernel::Memory::KernelStackStatus::Success)
+			return FALSE;
+		if (Arm64BspExceptionStack.RetainForExecutionContext() !=
+			Kernel::Memory::KernelStackStatus::Success)
+		{
+			Arm64BspExceptionStack.Release();
+			return FALSE;
+		}
+		if (!ValidateBspExceptionStack())
+		{
+			Arm64BspExceptionStack.ReleaseExecutionContextReference();
+			Arm64BspExceptionStack.Release();
+			return FALSE;
+		}
+		Arm64SetExceptionStackTop(Arm64BspExceptionStack.GetTopAddress());
+		Arm64InstallExceptionVectorTable();
+		Arm64BspExceptionStackReady = TRUE;
+		return TRUE;
 	}
 
 	void Arm64LocalTimerInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
@@ -326,194 +412,320 @@ namespace Kernel::System::Interrupts
 		if (bootInformation == nullptr)
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 
-		Kernel::System::Boot::DeviceTreeGicV3Region gicRegion{};
-		BOOLEAN foundController = bootInformation->DeviceTreeAddress != 0 &&
-			Kernel::System::Boot::FindDeviceTreeGicV3Region(
-				bootInformation->DeviceTreeAddress, &gicRegion);
-		if (!foundController)
-		{
-			Kernel::System::Boot::AcpiGicV3Region acpiRegion{};
-			const auto acpiStatus = Kernel::System::Boot::FindAcpiGicV3Region(
-				bootInformation, &acpiRegion);
-			if (acpiStatus != Kernel::System::Boot::AcpiMadtStatus::Success)
-			{
-				const CHAR8* diagnostic = acpiStatus == Kernel::System::Boot::AcpiMadtStatus::AcpiUnavailable
-					? u8"[ARM64 GIC] ACPI root unavailable and no usable FDT controller\r\n"
-					: acpiStatus == Kernel::System::Boot::AcpiMadtStatus::InvalidTable
-					? u8"[ARM64 GIC] ACPI MADT validation failed\r\n"
-					: u8"[ARM64 GIC] GICv3 GICD/GICR entries not found in ACPI MADT\r\n";
-				WriteArm64GicInitializationDiagnostic(diagnostic);
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
-			}
-			gicRegion = { acpiRegion.DistributorBase, acpiRegion.DistributorSize,
-				acpiRegion.RedistributorBase, acpiRegion.RedistributorSize };
-			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] using ACPI MADT GICD/GICR\r\n");
-		}
-		if (!IsIdentityMappedRange(gicRegion.DistributorBaseAddress, gicRegion.DistributorSize,
-			GicDistributorControlOffset, 0x10000) ||
-			!IsIdentityMappedRange(gicRegion.RedistributorBaseAddress, gicRegion.RedistributorSize,
-			0, GicRedistributorFrameSize))
-			return InterruptArchitectureStatus::LoadFailed;
+		Kernel::System::Boot::DeviceTreeGicRegion fdtRegion{};
+		const BOOLEAN foundFdtRegion = bootInformation->DeviceTreeAddress != 0 &&
+			Kernel::System::Boot::FindDeviceTreeGicRegion(bootInformation->DeviceTreeAddress, &fdtRegion);
+		Kernel::System::Boot::AcpiGicRegion acpiRegion{};
+		const auto acpiStatus = Kernel::System::Boot::FindAcpiGicRegion(bootInformation, &acpiRegion);
+		const BOOLEAN foundAcpiRegion = acpiStatus == Kernel::System::Boot::AcpiMadtStatus::Success;
 
-		const UINT32 flags = SaveAndDisableCpuInterrupts();
-		Arm64DisableVirtualTimer();
-		Arm64InstallExceptionVectorTable();
-		GicDistributor = reinterpret_cast<volatile UINT32*>(
-			static_cast<UINTN>(gicRegion.DistributorBaseAddress));
-		const UINT32 gicArchitectureRevision =
-			(GicDistributor[GicDistributorPeripheralId2Offset / sizeof(UINT32)] >> 4) & 0xF;
-		if (gicArchitectureRevision != 3 && gicArchitectureRevision != 4)
+		Arm64GicRegion gicV2Region{};
+		Arm64GicRegion gicV3Region{};
+		BOOLEAN foundGicV2 = FALSE;
+		BOOLEAN foundGicV3 = FALSE;
+		if (foundFdtRegion)
 		{
-			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] unsupported distributor architecture revision\r\n");
-			GicDistributor = nullptr;
-			RestoreCpuInterrupts(flags);
+			Arm64GicRegion candidate{ fdtRegion.Version == Kernel::System::Boot::DeviceTreeGicVersion::V2
+				? InterruptControllerType::ArmGicV2 : InterruptControllerType::ArmGicV3,
+				fdtRegion.DistributorBaseAddress, fdtRegion.DistributorSize,
+				fdtRegion.CpuInterfaceBaseAddress, fdtRegion.CpuInterfaceSize,
+				fdtRegion.RedistributorBaseAddress, fdtRegion.RedistributorSize, u8"FDT" };
+			if (candidate.Type == InterruptControllerType::ArmGicV2)
+			{
+				gicV2Region = candidate;
+				foundGicV2 = TRUE;
+			}
+			else
+			{
+				gicV3Region = candidate;
+				foundGicV3 = TRUE;
+			}
+		}
+		if (foundAcpiRegion)
+		{
+			Arm64GicRegion candidate{ acpiRegion.Version == Kernel::System::Boot::AcpiGicVersion::V2
+				? InterruptControllerType::ArmGicV2 : InterruptControllerType::ArmGicV3,
+				acpiRegion.DistributorBase, acpiRegion.DistributorSize,
+				acpiRegion.CpuInterfaceBase, acpiRegion.CpuInterfaceSize,
+				acpiRegion.RedistributorBase, acpiRegion.RedistributorSize, u8"ACPI MADT" };
+			if (candidate.Type == InterruptControllerType::ArmGicV2)
+			{
+				if (!foundGicV2)
+				{
+					gicV2Region = candidate;
+					foundGicV2 = TRUE;
+				}
+			}
+			else if (!foundGicV3)
+			{
+				gicV3Region = candidate;
+				foundGicV3 = TRUE;
+			}
+		}
+
+		if (!foundGicV2 && !foundGicV3)
+		{
+			const CHAR8* diagnostic = acpiStatus == Kernel::System::Boot::AcpiMadtStatus::AcpiUnavailable
+				? u8"[ARM64 GIC] no usable FDT controller and ACPI root unavailable\r\n"
+				: acpiStatus == Kernel::System::Boot::AcpiMadtStatus::InvalidTable
+				? u8"[ARM64 GIC] ACPI MADT validation failed and no usable FDT controller\r\n"
+				: u8"[ARM64 GIC] supported GICv2/v3 firmware regions not found\r\n";
+			WriteArm64GicInitializationDiagnostic(diagnostic);
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		}
 
-		const UINT64 mpidr = Arm64ReadMpidr();
-		const UINT32 processorAffinity = static_cast<UINT32>(
-			(((mpidr >> 8) & 0xFF000000ULL) | (mpidr & 0x00FFFFFFULL)));
-		UINT64 redistributorOffset = 0;
-		BOOLEAN foundRedistributor = FALSE;
-		while (redistributorOffset <= gicRegion.RedistributorSize - GicRedistributorFrameSize)
+		Arm64GicRegion selectedRegion = foundGicV3 ? gicV3Region : gicV2Region;
+		const UINT32 flags = SaveAndDisableCpuInterrupts();
+		Arm64DisableVirtualTimer();
+		if (!InitializeBspExceptionStack())
 		{
-			if (!IsIdentityMappedRange(gicRegion.RedistributorBaseAddress,
-				gicRegion.RedistributorSize, redistributorOffset + 8, sizeof(UINT64)))
+			WriteArm64GicInitializationDiagnostic(u8"[ARM64 EXCEPTION] guarded BSP exception stack setup failed\r\n");
+			RestoreCpuInterrupts(flags);
+			return InterruptArchitectureStatus::LoadFailed;
+		}
+
+		if (selectedRegion.Type == InterruptControllerType::ArmGicV3)
+		{
+			if (!IsIdentityMappedRange(selectedRegion.DistributorBase, selectedRegion.DistributorSize,
+				GicDistributorControlOffset, 0x10000) ||
+				!IsIdentityMappedRange(selectedRegion.RedistributorBase, selectedRegion.RedistributorSize,
+					0, GicRedistributorFrameSize))
 			{
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+			GicDistributor = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(selectedRegion.DistributorBase));
+			const UINT32 architectureRevision =
+				(GicDistributor[GicDistributorPeripheralId2Offset / sizeof(UINT32)] >> 4) & 0xF;
+			if ((architectureRevision != 3 && architectureRevision != 4) ||
+				Arm64EnableGicSystemRegisters() == 0)
+			{
+				GicDistributor = nullptr;
+				if (!foundGicV2)
+				{
+					WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] GICv3 is unsupported and no GICv2 fallback is available\r\n");
+					RestoreCpuInterrupts(flags);
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				}
+				WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] GICv3 unsupported; selecting validated GICv2 fallback\r\n");
+				selectedRegion = gicV2Region;
+			}
+		}
+
+		GicDistributor = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(selectedRegion.DistributorBase));
+		if (selectedRegion.Type == InterruptControllerType::ArmGicV2)
+		{
+			if (selectedRegion.CpuInterfaceBase == 0 ||
+				!IsIdentityMappedRange(selectedRegion.DistributorBase, selectedRegion.DistributorSize,
+					GicDistributorControlOffset, 0x10000) ||
+				!IsIdentityMappedRange(selectedRegion.CpuInterfaceBase, selectedRegion.CpuInterfaceSize,
+					GicV2CpuInterfaceEndOfInterruptOffset, sizeof(UINT32)))
+			{
+				WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] validated GICv2 distributor or CPU interface is unavailable\r\n");
 				GicDistributor = nullptr;
 				RestoreCpuInterrupts(flags);
 				return InterruptArchitectureStatus::LoadFailed;
 			}
-			const UINT64 redistributorAddress = gicRegion.RedistributorBaseAddress + redistributorOffset;
-			const UINT64 typer = *reinterpret_cast<volatile UINT64*>(
-				static_cast<UINTN>(redistributorAddress + 8));
-			const UINT32 affinity = static_cast<UINT32>(typer >> 32);
-			if (affinity == processorAffinity)
+			GicCpuInterface = reinterpret_cast<volatile UINT32*>(
+				static_cast<UINTN>(selectedRegion.CpuInterfaceBase));
+			GicRedistributor = nullptr;
+			const UINT32 distributorType = GicDistributor[GicDistributorTypeOffset / sizeof(UINT32)];
+			const UINT32 distributorLineBlocks = (distributorType & 0x1F) + 1;
+			if (distributorLineBlocks == 0 || distributorLineBlocks > 32)
 			{
-				GicRedistributor = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(redistributorAddress));
-				foundRedistributor = TRUE;
-				break;
+				GicDistributor = nullptr;
+				GicCpuInterface = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
 			}
-			if ((typer & (1ULL << 4)) != 0)
-				break;
-			const UINT64 stride = (typer & (1ULL << 1)) != 0 ? 0x40000 : GicRedistributorFrameSize;
-			if (redistributorOffset > static_cast<UINT64>(-1) - stride)
-				break;
-			redistributorOffset += stride;
+			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = 0;
+			for (UINT32 block = 0; block < distributorLineBlocks; ++block)
+				GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
+			GicCpuInterface[GicV2CpuInterfaceControlOffset / sizeof(UINT32)] = 0;
+			const UINT32 timerPpiMask = 1u << Arm64VirtualTimerPpi;
+			const BOOLEAN hasSecurityExtensions = (distributorType & (1u << 10)) != 0;
+			GicDistributor[GicV2DistributorGroupOffset / sizeof(UINT32)] |= timerPpiMask;
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(selectedRegion.DistributorBase +
+				GicV2DistributorPriorityOffset + Arm64VirtualTimerPpi)) = 0x80;
+			GicDistributor[(GicV2DistributorPendingClearOffset / sizeof(UINT32))] = timerPpiMask;
+			GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32))] = timerPpiMask;
+			GicCpuInterface[GicV2CpuInterfacePriorityMaskOffset / sizeof(UINT32)] = 0xFF;
+			GicCpuInterface[GicV2CpuInterfaceBinaryPointOffset / sizeof(UINT32)] = 0;
+			const UINT32 group1EnableMask = hasSecurityExtensions ? 1u : (1u << 1);
+			const UINT32 cpuInterfaceControlMask = group1EnableMask |
+				(hasSecurityExtensions ? 0u : GicV2CpuInterfaceAckControl);
+			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = group1EnableMask;
+			GicCpuInterface[GicV2CpuInterfaceControlOffset / sizeof(UINT32)] = cpuInterfaceControlMask;
+			VmmArm64DataMemoryBarrier();
+			if ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] & group1EnableMask) == 0 ||
+				(GicCpuInterface[GicV2CpuInterfaceControlOffset / sizeof(UINT32)] & cpuInterfaceControlMask) !=
+					cpuInterfaceControlMask ||
+				(GicDistributor[GicV2DistributorGroupOffset / sizeof(UINT32)] & timerPpiMask) == 0 ||
+				(GicDistributor[GicV2DistributorEnableOffset / sizeof(UINT32)] & timerPpiMask) == 0)
+			{
+				WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] GICv2 timer PPI configuration did not read back\r\n");
+				GicDistributor = nullptr;
+				GicCpuInterface = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+			Arm64ControllerType = InterruptControllerType::ArmGicV2;
 		}
-		if (!foundRedistributor ||
-			!IsIdentityMappedRange(gicRegion.RedistributorBaseAddress, gicRegion.RedistributorSize,
-				redistributorOffset, GicRedistributorFrameSize) ||
-			!IsIdentityMappedRange(gicRegion.RedistributorBaseAddress, gicRegion.RedistributorSize,
-				redistributorOffset + GicRedistributorWakerOffset, sizeof(UINT32)) ||
-			!IsIdentityMappedRange(gicRegion.RedistributorBaseAddress, gicRegion.RedistributorSize,
-				redistributorOffset + GicRedistributorSgiPriorityOffset + Arm64VirtualTimerPpi,
-				sizeof(UINT8)))
+		else
 		{
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::LoadFailed;
+			const UINT32 architectureRevision =
+				(GicDistributor[GicDistributorPeripheralId2Offset / sizeof(UINT32)] >> 4) & 0xF;
+			if (architectureRevision != 3 && architectureRevision != 4)
+			{
+				WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] selected GICv3 distributor revision changed during setup\r\n");
+				GicDistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			}
+			const UINT64 mpidr = Arm64ReadMpidr();
+			const UINT32 processorAffinity = static_cast<UINT32>(
+				(((mpidr >> 8) & 0xFF000000ULL) | (mpidr & 0x00FFFFFFULL)));
+			UINT64 redistributorOffset = 0;
+			BOOLEAN foundRedistributor = FALSE;
+			while (redistributorOffset <= selectedRegion.RedistributorSize - GicRedistributorFrameSize)
+			{
+				if (!IsIdentityMappedRange(selectedRegion.RedistributorBase, selectedRegion.RedistributorSize,
+					redistributorOffset + 8, sizeof(UINT64)))
+				{
+					GicDistributor = nullptr;
+					RestoreCpuInterrupts(flags);
+					return InterruptArchitectureStatus::LoadFailed;
+				}
+				const UINT64 redistributorAddress = selectedRegion.RedistributorBase + redistributorOffset;
+				const UINT64 typer = *reinterpret_cast<volatile UINT64*>(
+					static_cast<UINTN>(redistributorAddress + 8));
+				if (static_cast<UINT32>(typer >> 32) == processorAffinity)
+				{
+					GicRedistributor = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(redistributorAddress));
+					foundRedistributor = TRUE;
+					break;
+				}
+				if ((typer & (1ULL << 4)) != 0)
+					break;
+				const UINT64 stride = (typer & (1ULL << 1)) != 0 ? 0x40000 : GicRedistributorFrameSize;
+				if (redistributorOffset > static_cast<UINT64>(-1) - stride)
+					break;
+				redistributorOffset += stride;
+			}
+			if (!foundRedistributor ||
+				!IsIdentityMappedRange(selectedRegion.RedistributorBase, selectedRegion.RedistributorSize,
+					redistributorOffset, GicRedistributorFrameSize) ||
+				!IsIdentityMappedRange(selectedRegion.RedistributorBase, selectedRegion.RedistributorSize,
+					redistributorOffset + GicRedistributorWakerOffset, sizeof(UINT32)) ||
+				!IsIdentityMappedRange(selectedRegion.RedistributorBase, selectedRegion.RedistributorSize,
+					redistributorOffset + GicRedistributorSgiPriorityOffset + Arm64VirtualTimerPpi,
+					sizeof(UINT8)))
+			{
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+			volatile UINT32* redistributorWaker = reinterpret_cast<volatile UINT32*>(
+				static_cast<UINTN>(selectedRegion.RedistributorBase + redistributorOffset +
+					GicRedistributorWakerOffset));
+			*redistributorWaker &= ~GicRedistributorProcessorSleep;
+			VmmArm64DataMemoryBarrier();
+			UINT32 wakePolls = 0;
+			while ((*redistributorWaker & GicRedistributorChildrenAsleep) != 0 && wakePolls < 1000000)
+				++wakePolls;
+			if ((*redistributorWaker & GicRedistributorChildrenAsleep) != 0)
+			{
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+
+			volatile UINT32* redistributorSgi = reinterpret_cast<volatile UINT32*>(
+				static_cast<UINTN>(selectedRegion.RedistributorBase + redistributorOffset));
+			const UINT32 timerPpiMask = 1u << Arm64VirtualTimerPpi;
+			redistributorSgi[GicRedistributorSgiGroupOffset / sizeof(UINT32)] |= timerPpiMask;
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(selectedRegion.RedistributorBase +
+				redistributorOffset + GicRedistributorSgiPriorityOffset + Arm64VirtualTimerPpi)) = 0x80;
+			redistributorSgi[GicRedistributorSgiDisableOffset / sizeof(UINT32)] = 0xFFFFFFFF;
+			redistributorSgi[GicRedistributorSgiPendingClearOffset / sizeof(UINT32)] = timerPpiMask;
+			redistributorSgi[GicRedistributorSgiEnableOffset / sizeof(UINT32)] = timerPpiMask;
+			VmmArm64DataMemoryBarrier();
+			volatile UINT32* redistributorControl = reinterpret_cast<volatile UINT32*>(
+				static_cast<UINTN>(selectedRegion.RedistributorBase + redistributorOffset +
+					GicRedistributorControlOffset));
+			UINT32 redistributorPolls = 0;
+			while ((*redistributorControl & GicRedistributorRegisterWritePending) != 0 &&
+				redistributorPolls < 1000000)
+				++redistributorPolls;
+			if ((*redistributorControl & GicRedistributorRegisterWritePending) != 0)
+			{
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+
+			const UINT32 distributorType = GicDistributor[GicDistributorTypeOffset / sizeof(UINT32)];
+			const UINT32 distributorLineBlocks = (distributorType & 0x1F) + 1;
+			if (distributorLineBlocks > 32)
+			{
+				WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] unsupported distributor interrupt count\r\n");
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			}
+			for (UINT32 block = 1; block < distributorLineBlocks; ++block)
+				GicDistributor[(GicDistributorDisableSpiOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
+
+			UINT32 distributorControl = GicDistributor[GicDistributorControlOffset / sizeof(UINT32)];
+			distributorControl &= ~GicDistributorEnableGroups;
+			distributorControl |= GicDistributorAffinityRoutingNonSecure;
+			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = distributorControl;
+			VmmArm64DataMemoryBarrier();
+			UINT32 distributorPolls = 0;
+			while ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+				GicDistributorRegisterWritePending) != 0 && distributorPolls < 1000000)
+				++distributorPolls;
+			if ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+				GicDistributorRegisterWritePending) != 0)
+			{
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] =
+				distributorControl | GicDistributorEnableGroup1NonSecure;
+			VmmArm64DataMemoryBarrier();
+			distributorPolls = 0;
+			while ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+				GicDistributorRegisterWritePending) != 0 && distributorPolls < 1000000)
+				++distributorPolls;
+			if ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+				GicDistributorRegisterWritePending) != 0)
+			{
+				GicDistributor = nullptr;
+				GicRedistributor = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::LoadFailed;
+			}
+			Arm64SetIccPriorityMask(0xFF);
+			Arm64EnableIccGroup1();
+			VmmArm64DataMemoryBarrier();
+			Arm64ControllerType = InterruptControllerType::ArmGicV3;
 		}
 
-		volatile UINT32* redistributorWaker = reinterpret_cast<volatile UINT32*>(
-			static_cast<UINTN>(gicRegion.RedistributorBaseAddress + redistributorOffset +
-				GicRedistributorWakerOffset));
-		*redistributorWaker &= ~GicRedistributorProcessorSleep;
-		VmmArm64DataMemoryBarrier();
-		UINT32 wakePolls = 0;
-		while ((*redistributorWaker & GicRedistributorChildrenAsleep) != 0 && wakePolls < 1000000)
-			++wakePolls;
-		if ((*redistributorWaker & GicRedistributorChildrenAsleep) != 0)
-		{
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
-
-		volatile UINT32* redistributorSgi = reinterpret_cast<volatile UINT32*>(
-			static_cast<UINTN>(gicRegion.RedistributorBaseAddress + redistributorOffset));
-		const UINT32 timerPpiMask = 1u << Arm64VirtualTimerPpi;
-		redistributorSgi[GicRedistributorSgiGroupOffset / sizeof(UINT32)] |= timerPpiMask;
-		*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(gicRegion.RedistributorBaseAddress +
-			redistributorOffset + GicRedistributorSgiPriorityOffset + Arm64VirtualTimerPpi)) = 0x80;
-		redistributorSgi[GicRedistributorSgiDisableOffset / sizeof(UINT32)] = 0xFFFFFFFF;
-		redistributorSgi[GicRedistributorSgiPendingClearOffset / sizeof(UINT32)] = timerPpiMask;
-		redistributorSgi[GicRedistributorSgiEnableOffset / sizeof(UINT32)] = timerPpiMask;
-		VmmArm64DataMemoryBarrier();
-		volatile UINT32* redistributorControl = reinterpret_cast<volatile UINT32*>(
-			static_cast<UINTN>(gicRegion.RedistributorBaseAddress + redistributorOffset +
-				GicRedistributorControlOffset));
-		UINT32 redistributorPolls = 0;
-		while ((*redistributorControl & GicRedistributorRegisterWritePending) != 0 &&
-			redistributorPolls < 1000000)
-			++redistributorPolls;
-		if ((*redistributorControl & GicRedistributorRegisterWritePending) != 0)
-		{
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
-
-		const UINT32 distributorType = GicDistributor[GicDistributorTypeOffset / sizeof(UINT32)];
-		const UINT32 distributorLineBlocks = (distributorType & 0x1F) + 1;
-		if (distributorLineBlocks > 32)
-		{
-			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] unsupported distributor interrupt count\r\n");
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
-		}
-		for (UINT32 block = 1; block < distributorLineBlocks; ++block)
-			GicDistributor[(GicDistributorDisableSpiOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
-
-		UINT32 distributorControl = GicDistributor[GicDistributorControlOffset / sizeof(UINT32)];
-		distributorControl &= ~GicDistributorEnableGroups;
-		distributorControl |= GicDistributorAffinityRoutingNonSecure;
-		GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = distributorControl;
-		VmmArm64DataMemoryBarrier();
-		UINT32 distributorPolls = 0;
-		while ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
-			GicDistributorRegisterWritePending) != 0 && distributorPolls < 1000000)
-			++distributorPolls;
-		if ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
-			GicDistributorRegisterWritePending) != 0)
-		{
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
-		GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] =
-			distributorControl | GicDistributorEnableGroup1NonSecure;
-		VmmArm64DataMemoryBarrier();
-		distributorPolls = 0;
-		while ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
-			GicDistributorRegisterWritePending) != 0 && distributorPolls < 1000000)
-			++distributorPolls;
-		if ((GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
-			GicDistributorRegisterWritePending) != 0)
-		{
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
-
-		if (Arm64EnableGicSystemRegisters() == 0)
-		{
-			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] ICC system-register interface unavailable\r\n");
-			GicDistributor = nullptr;
-			GicRedistributor = nullptr;
-			RestoreCpuInterrupts(flags);
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
-		}
-		Arm64SetIccPriorityMask(0xFF);
-		Arm64EnableIccGroup1();
-		VmmArm64DataMemoryBarrier();
+		const CHAR8* selectedMessage = Arm64ControllerType == InterruptControllerType::ArmGicV2
+			? u8"[ARM64 GIC] selected GICv2 backend via "
+			: u8"[ARM64 GIC] selected GICv3 backend via ";
+		WriteArm64GicInitializationDiagnostic(selectedMessage);
+		WriteArm64GicInitializationDiagnostic(selectedRegion.DiscoverySource);
+		WriteArm64GicInitializationDiagnostic(u8"\r\n");
+		if (selectedRegion.DiscoverySource[0] == u8'A' && selectedRegion.Type == InterruptControllerType::ArmGicV3)
+			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] using ACPI MADT GICD/GICR\r\n");
 		Initialized = TRUE;
 		// Keep IRQs masked until the caller registers its timer handler and enables them.
 		return InterruptArchitectureStatus::Success;
@@ -593,7 +805,8 @@ namespace Kernel::System::Interrupts
 		RestoreCpuInterrupts(interruptFlags);
 		return InterruptArchitectureStatus::Success;
 #elif defined(KERNEL_ARCH_ARM64)
-		if (!Initialized || GicRedistributor == nullptr)
+		if (!Initialized || (Arm64ControllerType == InterruptControllerType::ArmGicV2
+			? GicCpuInterface == nullptr : GicRedistributor == nullptr))
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		if (LocalTimerRunning)
 			return InterruptArchitectureStatus::TimerAlreadyRunning;
@@ -753,17 +966,70 @@ namespace Kernel::System::Interrupts
 #endif
 	}
 
-	VOID InterruptArchitecture::AcknowledgeInterrupt(UINT32 interruptId)
+	VOID InterruptArchitecture::AcknowledgeInterrupt(UINT32 interruptId, UINT32 acknowledgeToken)
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 		(void)interruptId;
+		(void)acknowledgeToken;
 		if (X2Apic) WriteModelSpecificRegister(0x80B, 0);
 		else if (LocalApic != nullptr) LocalApic[0xB0 / sizeof(UINT32)] = 0;
 #elif defined(KERNEL_ARCH_ARM64)
-		if (Initialized && interruptId < 1020)
-			Arm64WriteIccEoir1El1(interruptId);
+		if (Initialized && interruptId < 1020 &&
+			Arm64ControllerType == InterruptControllerType::ArmGicV2 && GicCpuInterface != nullptr)
+			GicCpuInterface[GicV2CpuInterfaceEndOfInterruptOffset / sizeof(UINT32)] = acknowledgeToken;
+		else if (Initialized && interruptId < 1020 &&
+			Arm64ControllerType == InterruptControllerType::ArmGicV3)
+			Arm64WriteIccEoir1El1(acknowledgeToken);
 #else
 		(void)interruptId;
+		(void)acknowledgeToken;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::ReadPendingInterrupt(UINT32* interruptId,
+		UINT32* acknowledgeToken)
+	{
+		if (interruptId == nullptr || acknowledgeToken == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2 && GicCpuInterface != nullptr)
+		{
+			const UINT32 token = GicCpuInterface[
+				GicV2CpuInterfaceAcknowledgeOffset / sizeof(UINT32)];
+			*acknowledgeToken = token;
+			*interruptId = token & 0x3FF;
+			return InterruptArchitectureStatus::Success;
+		}
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
+			const UINT32 token = Arm64ReadIccIar1El1();
+			*acknowledgeToken = token;
+			*interruptId = token & 0xFFFFFF;
+			return InterruptArchitectureStatus::Success;
+		}
+#endif
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+	}
+
+	InterruptControllerType InterruptArchitecture::GetControllerType()
+	{
+#if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+		return Initialized ? InterruptControllerType::Apic : InterruptControllerType::Unknown;
+#elif defined(KERNEL_ARCH_ARM64)
+		return Initialized ? Arm64ControllerType : InterruptControllerType::Unknown;
+#else
+		return InterruptControllerType::Unknown;
+#endif
+	}
+
+	BOOLEAN InterruptArchitecture::VerifyBspExceptionStack()
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		return Arm64BspExceptionStackReady && ValidateBspExceptionStack();
+#else
+		return FALSE;
 #endif
 	}
 

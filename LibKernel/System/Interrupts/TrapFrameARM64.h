@@ -25,4 +25,6 @@ namespace Kernel::System::Interrupts
 	static_assert(offsetof(TrapFrameARM64, ExceptionVector) == 288);
 	static_assert(offsetof(TrapFrameARM64, VectorState) == 320);
 	static_assert(sizeof(TrapFrameARM64) == 832);
+
+	BOOLEAN ValidateArm64DiagnosticFrame(const TrapFrameARM64& frame);
 }

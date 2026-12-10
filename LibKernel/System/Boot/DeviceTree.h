@@ -27,6 +27,23 @@ namespace Kernel::System::Boot
 		UINT64 RedistributorSize;
 	};
 
+	enum class DeviceTreeGicVersion : UINT8
+	{
+		V2 = 2,
+		V3 = 3
+	};
+
+	struct DeviceTreeGicRegion
+	{
+		DeviceTreeGicVersion Version;
+		UINT64 DistributorBaseAddress;
+		UINT64 DistributorSize;
+		UINT64 CpuInterfaceBaseAddress;
+		UINT64 CpuInterfaceSize;
+		UINT64 RedistributorBaseAddress;
+		UINT64 RedistributorSize;
+	};
+
 	BOOLEAN FindDeviceTreePciEcamRegions(
 		UINT64 deviceTreeAddress,
 		DeviceTreePciEcamRegion* regions,
@@ -38,4 +55,5 @@ namespace Kernel::System::Boot
 	BOOLEAN FindDeviceTreeGicV3Region(
 		UINT64 deviceTreeAddress,
 		DeviceTreeGicV3Region* region);
+	BOOLEAN FindDeviceTreeGicRegion(UINT64 deviceTreeAddress, DeviceTreeGicRegion* region);
 }

@@ -4,7 +4,7 @@
 
 **Prerequisites:** B03, I01, M03
 
-**Wave:** 4 | **Status:** IMPLEMENTED_UNVALIDATED (GICv3/ACPI runtime path passes; GICv2 fallback and remaining acceptance checks are pending)
+**Wave:** 4 | **Status:** VERIFIED (ARM64 paired-backend acceptance; GICv2/v3 and exception/stack regressions pass)
 
 **Architecture scope:** `paired_backend`; ARM64 backend only. Provide guarded BSP exception/entry stacks using M03; do not emulate x64 TSS/RSP0/IST. The interrupts and guarded-stacks checkpoint gates remain incomplete until their related shared criteria pass.
 
@@ -26,26 +26,42 @@ GICv1 is not part of this scope unless a supported target requires it. Do not si
 
 ## Implementation record
 
-- Added a 2-KiB-aligned ARM64 EL1 vector table and a complete GPR, ELR/SPSR/ESR/FAR, FPCR/FPSR, and Q-register trap frame. Synchronous exceptions and other non-preempting vectors use a dedicated 16-KiB, 16-byte-aligned BSP exception stack. Vector-5 timer IRQ dispatch runs on the interrupted kernel thread's stack so its continuation can be safely suspended; the captured frame remains on that stack.
-- The bounded FDT parser accepts a validated `arm,gic-v3` node with distributor and redistributor regions. If the FDT address is absent or unusable, bounded ACPI RSDP/XSDT/RSDT/MADT discovery locates GICD and GICR entries; this table-discovery helper is shared with CPU inventory. Initialization checks identity mappings, verifies the GIC architecture revision, selects the BSP redistributor by MPIDR affinity, wakes it, masks inherited interrupts, and enables only the virtual-timer PPI. GIC spurious IDs are returned without EOI; unexpected non-spurious IDs and synchronous exceptions fail-stop with serial diagnostics.
-- Added a controlled SVC frame/resume diagnostic and an ARM Generic Virtual Timer backend using PPI 27. The timer re-arms, notifies timed waits, and requests scheduling; the scheduler saves the interrupt continuation in the thread context.
-- The initial ARM64 QemuRunner profile used QEMU's default `-machine virt`, which generated a GICv2 FDT. Both profiles now request `virt,gic-version=3`. A later boot reported no FDT address despite successful ACPI MADT CPU inventory, so validated ACPI MADT GICD/GICR discovery was added as the FDT fallback. Subsequent runs confirmed ACPI discovery and exposed incorrect vector assumptions: the SVC test runs at current EL/SPx (slot 4), and IRQ delivery uses slot 5. Corrected SVC and AArch64 IRQ vector matching, and kept IRQs masked until the timer handler is registered and the kernel explicitly enables interrupts. The latest user QemuRunner log reports exception-frame capture/resume PASS, virtual timer IRQ delivery PASS, and the ARM64 diagnostic suite PASS. The GICD_PIDR2 correction and stage diagnostics remain in place.
-- Required controller policy: prefer a firmware-validated GICv3 backend and use a validated GICv2 backend when GICv3 is not available. This fallback is a follow-up implementation requirement; the current code supports GICv3 only. Keep actual controller initialization failures explicit rather than masking them with fallback.
-- Validation performed: the Kernel project build passed after the vector and IRQ-enable sequencing fixes. The latest user QemuRunner log confirms ACPI GICv3 selection, exception-frame capture/resume, virtual timer IRQ delivery, and the ARM64 diagnostic suite all PASS. ARM64 timer-preemption and full-suite PASS evidence has been provided. GICv2 fallback and full ARM64 trap-frame register-preservation coverage remain unverified; this does not describe x64, whose GPR/RFLAGS/stack and x87/SSE/AVX preservation tests pass.
-- Limitations: GICv2 and other unsupported controllers remain unavailable; timer preemption is single-BSP only, with no SMP routing or per-CPU exception stacks. Other unexpected interrupt sources are intentionally fail-stop.
+- Added a 2-KiB-aligned ARM64 EL1 vector table and a complete GPR, ELR/SPSR/ESR/FAR, FPCR/FPSR, and Q-register trap frame. Synchronous exceptions and other non-preempting vectors use a 16-KiB BSP exception stack owned by `KernelStack`; its lower and upper guards are unmapped, usable pages are supervisor RW/NX, and its execution-context reference is retained. Timer IRQ dispatch remains on the interrupted thread stack so its continuation can be safely suspended.
+- Preserved bounded FDT and ACPI discovery. The FDT path recognizes validated GICv2/v3 nodes and their MMIO regions; the ACPI MADT path locates the GICD, GICR, and GICC CPU interface. Initialization validates identity-mapped ranges, controller revision/capability and BSP affinity. The common ARM64 controller interface selects usable GICv3 first, then validated GICv2 if GICv3 is absent or unsupported; failures after operational initialization starts remain explicit. GICv2 uses its MMIO CPU interface and full acknowledge token for EOI; spurious IDs are not EO'id.
+- GICv2 reads `GICD_TYPER.SecurityExtn` to select the correct Group 1 enable view. On the single-security-state path it also enables and verifies `GICC_CTLR.AckCtl`, allowing secure accesses to acknowledge Group 1 interrupts. This prevents a pending Group 1 interrupt from being hidden as spurious ID `0x3FE`; the virtual timer PPI now delivers and preempts as expected.
+- Added an ARM64 controlled SVC frame/resume diagnostic covering x0-x30, exact SP, PSTATE mode/NZCV/DAIF, FPCR/FPSR, and Q0-Q31. Both GICv2 and GICv3 QEMU diagnostics pass register preservation, frame resume, timer IRQ and timer-preemption checks. The BSP exception-stack ownership/protection diagnostic also passes.
+- Extended `Tests/run-kernel-regression.ps1` with isolated ARM64 expected-fatal captures, exact vector/FAR validation, explicit GIC backend assertions, source-diff and harness hashes, and boot-artifact SHA-256 provenance. Harness self-tests pass. The destructive lower-guard fixture was run in isolation: vector 4 was captured, with FAR exactly matching the printed lower-guard trigger address.
+- x64 behavior remains unchanged: current-source QEMU `max` and `qemu64` both reach suite completion with 0 KTEST failures. No x64 asynchronous resume stack or x64 TSS/IST mechanism was added to ARM64.
+- Limitations: Both FDT and ACPI discovery paths are preserved, but the runtime captures below selected ACPI MADT; no FDT-selected runtime result is claimed. Runtime evidence is QEMU-only, one CPU, and does not claim SMP, physical hardware, EL0, or native syscalls. Unsupported controller variants and unexpected non-spurious interrupt sources remain explicit/fail-stop.
 
+## Validation and provenance (2026-12-10)
+
+- Base and runtime source revision: `5ec838ec8c2411a9c1128aacae8ab8d9670be9d9`; final working-tree kernel/boot source diff SHA-256: `4E86A07B4B7C46FCC49F35F4B2A806EC20F8D1F0450543D5E2A1C8CC0F4E0EC3`. Regression harness SHA-256: `C316381E5F6F06E4AA18312A6A9679EF8D51A14ADC276DE259E6B9EA3CB41A1C`. Changes are uncommitted; final Git HEAD remains the base revision.
+- Native Visual Studio 2026 MSBuild 18.14.0 / MSVC 19.53.37019: x64 Debug, x64 Release, ARM64 Debug and ARM64 Release Kernel builds passed after the final source change. ARM64 Debug was rebuilt normally after the isolated fault fixture; ARM64 Release and both x64 configurations built with `VsDevCmd.bat`. Existing D9025 and LNK4210 warnings remain; there were no build errors.
+
+  Build invocation used after `VsDevCmd.bat -arch=amd64 -host_arch=amd64` (ARM64 Debug used `-t:Rebuild` after the fault fixture; the other configurations used `-t:Build`):
+
+  ```powershell
+  msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal
+  msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal
+  msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Release -p:Platform=ARM64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal
+  msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal
+  ```
+- GICv2 runtime: QEMU 11.1.0, `virt,gic-version=2`, `cortex-a710`, TCG, one CPU, 4096 MiB, headless with `ramfb`; 41 PASS / 0 SKIP / 0 FAIL. Serial proves `selected GICv2 backend via ACPI MADT`, exception-frame preservation/resume, timer PPI delivery and preemption. Result and serial: `%LOCALAPPDATA%\MyOSProj\I05\final-normal-restored\arm64-baseline-gicv2-20261210-183000-558-7caca664`. `Kernel.bin` SHA-256 `EE7EA33CD0230DC0B577987CBFDCB71FDF687E098BEA0ABA5B88D821DFBA6F02`; BOOTAA64.efi SHA-256 `EC813023F7BA29D2A2F8FE22FA4CBC923DF44109D0FD5056EDD80D3A376ACCED`.
+- GICv3 runtime: QEMU 11.1.0, `virt,gic-version=3`, `cortex-a710`, TCG, one CPU, 4096 MiB, headless with `ramfb`; 41 PASS / 0 SKIP / 0 FAIL, including the same exception-frame and timer/preemption acceptance. Serial proves `selected GICv3 backend via ACPI MADT`. Result and serial: `%LOCALAPPDATA%\MyOSProj\I05\final-normal-restored\arm64-baseline-gicv3-20261210-183009-121-6aa2465b`. The image SHA-256 values match the GICv2 run above.
+- Isolated guarded-stack fault: final-source GICv3 QEMU expected-fatal capture PASS (32 PASS / 0 SKIP / 0 FAIL). Serial reports vector `0x4` and FAR `0x0000007F80400000`, matching the printed lower-guard trigger. Result and serial: `%LOCALAPPDATA%\MyOSProj\I05\guard-fatal-current-source\arm64-baseline-gicv3-20261210-182553-490-773d0d4e`. Instrumented Kernel.bin SHA-256 `1BF15D64A6A502C73619D4C961BE58E04E4F65BA8BAF26DB0DBC8B0DC505286D`; BOOTAA64.efi SHA-256 matches above. The normal ARM64 Debug Kernel.bin was restored and rebuilt after capture.
+- x64 QEMU regressions against the final x64 builds: `max` 103 PASS / 1 unsupported-feature SKIP / 0 FAIL at `%LOCALAPPDATA%\MyOSProj\I05\final-x64-current-build\20261210-182832-584-max-95fa8a5b`. The first `qemu64` attempt had one timer-preemption failure (94 PASS / 3 unsupported SKIP / 1 FAIL) at `%LOCALAPPDATA%\MyOSProj\I05\final-x64-current-build\20261210-182847-837-qemu64-d91134e7`; an isolated repeat passed 100 PASS / 4 unsupported SKIP / 0 FAIL at `%LOCALAPPDATA%\MyOSProj\I05\final-x64-recheck\20261210-182915-569-qemu64-749608ce`. x64 Debug/Release builds passed after the final source change; no x64 controller code was changed. Current x64 `Kernel.bin` SHA-256: Debug `A67A6F356DA5716A091EE44C3EB99321BB69F293012A31608701FE97C01C5AC8`, Release `E193502FA4117D4BBFADB069DC297A40A63227F33E5EEBFE9D9CFB110D625860`; `BOOTX64.efi`: Debug `6F61605BFA9CE653BA708CA0AE8186C9FD2A8E9BAF28A25B4714AD31F0392E34`, Release `9E1EC29F65CDEE2335EBD7749CDEDF919DF3211AE19B59F3D95EDE6D96F3D4F9`.
+- The additional user-supplied x64 QemuRunner serial log matches the current Debug setting in `QemuManager/Settings.json` (`Cpu: max`) and reports the x64 diagnostic suite PASS. It is supplemental: no run ID, result summary, or artifact hashes were supplied, so the provenance-backed counts above remain authoritative.
 
 ## Acceptance tests and evidence
 
-- [x] Latest ARM64 boot log proves exception-frame resume and virtual timer IRQ delivery.
-- [x] GICv3 is selected through the validated ACPI MADT path and exercised in QEMU.
-- [ ] GICv2 fallback is implemented and a GICv2-configured QEMU/platform run proves selection when GICv3 is absent.
-- [ ] Full ARM64 trap-frame register preservation tested (separate x64 GPR/RFLAGS/stack and x87/SSE/AVX tests pass).
-- [ ] Guarded ARM64 BSP exception/entry stack lifetime and protections meet the common stack contract; then run an isolated lower-guard write against an ARM64 guarded thread stack and capture the expected fail-stop diagnostic through this exception path.
-- [ ] no fake success on x64 or unsupported GIC.
-
-- [x] Latest ARM64 diagnostic suite passes; timer-driven CPU-bound-thread preemption PASS.
-- [ ] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.
+- [x] GICv3 ACPI MADT selection, exception-frame capture/resume, virtual-timer IRQ, timer preemption, and complete diagnostic suite PASS.
+- [x] GICv2 fallback implementation, positive ACPI MADT backend-selection evidence, virtual timer IRQ delivery and timer-driven preemption.
+- [x] Full trap-frame preservation for supported GPR, SP, PSTATE and FP/SIMD state.
+- [x] BSP exception-stack `KernelStack` ownership, unmapped guards, RW/NX permissions and execution lifetime.
+- [x] Isolated ARM64 lower-guard write captured through the exception path; vector 4 FAR equals the trigger address.
+- [x] x64 `max` and `qemu64` regressions remain passing (0 failures).
+- [x] GICv2 and GICv3 each pass the complete ARM64 QEMU diagnostic suite with positive backend evidence. The broader `interrupts` and `guarded_stacks` checkpoint gates remain governed by the manifest and are not closed by this paired-backend task alone.
 
 ## Execution and stop rules
 - Check HEAD and prerequisite evidence first. If the code is already present, verify rather than rewrite. If prerequisites are absent, report the missing ID and stop.

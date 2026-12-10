@@ -9,7 +9,10 @@
 #include <System/Interrupts/TrapFrameARM64.h>
 #include <System/IO/KernelSerial.h>
 extern "C" [[noreturn]] void CDECL CpuHaltForever();
-extern "C" UINT64 CDECL Arm64ReadIccIar1El1();
+extern "C" UINT64 Arm64ExceptionDiagnosticExpectedStackPointer;
+extern "C" UINT64 Arm64ExceptionDiagnosticExpectedDaif;
+extern "C" UINT64 Arm64ExceptionDiagnosticDispatchPassed;
+extern "C" const UINT64 Arm64ExceptionDiagnosticVectorState[64];
 #endif
 
 namespace
@@ -32,6 +35,24 @@ namespace
 namespace Kernel::System::Interrupts
 {
 	using namespace Kernel::System::Synchronization;
+
+#if defined(KERNEL_ARCH_ARM64)
+	BOOLEAN ValidateArm64DiagnosticFrame(const TrapFrameARM64& frame)
+	{
+		if (frame.StackPointer != Arm64ExceptionDiagnosticExpectedStackPointer ||
+			frame.FloatingPointControl != 0x01000000 || frame.FloatingPointStatus != 0x08000000 ||
+			(frame.SavedProgramStatus & 0xF00003DF) !=
+				(0x60000005 | (Arm64ExceptionDiagnosticExpectedDaif & 0x3C0)))
+			return FALSE;
+		for (UINTN index = 0; index < 31; ++index)
+			if (frame.X[index] != 0x500 + index)
+				return FALSE;
+		for (UINTN index = 0; index < 64; ++index)
+			if (frame.VectorState[index] != Arm64ExceptionDiagnosticVectorState[index])
+				return FALSE;
+		return TRUE;
+	}
+#endif
 
 	InterruptStatus InterruptDispatcher::Initialize()
 	{
@@ -215,8 +236,11 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 	if (frame->ExceptionVector == 1 || frame->ExceptionVector == 5 ||
 		frame->ExceptionVector == 9)
 	{
-		const UINT64 acknowledgeValue = Arm64ReadIccIar1El1();
-		const UINT32 interruptId = static_cast<UINT32>(acknowledgeValue & 0xFFFFFF);
+		UINT32 interruptId = 0;
+		UINT32 acknowledgeToken = 0;
+		if (InterruptArchitecture::ReadPendingInterrupt(&interruptId, &acknowledgeToken) !=
+			InterruptArchitectureStatus::Success)
+			PanicUnhandledArm64Interrupt(0xFFFFFFFF);
 		if (interruptId >= 1020)
 			return;
 
@@ -224,7 +248,7 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 			? LocalTimerInterruptVector
 			: static_cast<UINTN>(interruptId);
 		const InterruptStatus status = InterruptDispatcher::Dispatch(dispatchVector, frame);
-		InterruptArchitecture::AcknowledgeInterrupt(static_cast<UINT32>(acknowledgeValue));
+		InterruptArchitecture::AcknowledgeInterrupt(interruptId, acknowledgeToken);
 		if (status != InterruptStatus::Success)
 			PanicUnhandledArm64Interrupt(interruptId);
 		if (dispatchVector == LocalTimerInterruptVector)
@@ -235,10 +259,9 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 	if (frame->ExceptionVector == 4 &&
 		((frame->ExceptionSyndrome >> 26) & 0x3F) == 0x15 &&
 		(frame->ExceptionSyndrome & 0xFFFF) == 0x51 &&
-		frame->X[0] == 0xA51F && frame->X[19] == 0x1357 && frame->X[20] == 0x2468 &&
-		(frame->StackPointer & 0xF) == 0)
+		Kernel::System::Interrupts::ValidateArm64DiagnosticFrame(*frame))
 	{
-		frame->X[0] = 1;
+			Arm64ExceptionDiagnosticDispatchPassed = 1;
 		return;
 	}
 

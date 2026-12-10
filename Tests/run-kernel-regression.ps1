@@ -106,10 +106,11 @@ function Get-KTestReport {
     $expectedFatalObserved = $null -ne $ExpectedFatalRegex -and $ExpectedFatalRegex.IsMatch($Text)
 
     if ($null -ne $ExpectedFatalRegex) {
-        $success = $expectedFatalObserved -and $failCount -eq 0
+        $success = $expectedFatalObserved -and $failCount -eq 0 -and $missingRequiredDiagnostics.Count -eq 0
         $mode = 'ExpectedFatal'
-        $message = if ($success) { 'Expected fatal diagnostic observed.' } else { 'Expected fatal diagnostic was not observed, or a KTEST failure occurred.' }
+        $message = if ($success) { 'Expected fatal diagnostic observed.' } else { 'Expected fatal diagnostic, required evidence, or zero-failure condition was not satisfied.' }
     }
+
     else {
         $success = $suiteMarker -and $failCount -eq 0 -and
             $unexpectedSkipLines.Count -eq 0 -and $missingRequiredDiagnostics.Count -eq 0
@@ -117,6 +118,7 @@ function Get-KTestReport {
         if ($failCount -gt 0) {
             $message = 'One or more KTEST cases failed.'
         }
+
         elseif ($unexpectedSkipLines.Count -gt 0) {
             $message = 'One or more KTEST skips were not classified as expected.'
         }
@@ -149,6 +151,18 @@ function Get-KTestReport {
         SkipLines = $skipLines
         FailureLines = $failureLines
     }
+}
+
+function Test-Arm64GuardFatalCapture {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $guardMatch = [regex]::Match($Text,
+        '(?m)^\[M03\] ARM64 lower-guard address=(0x[0-9A-Fa-f]{16}); triggering isolated lower thread-stack guard fault\.\r?$')
+    $exceptionMatch = [regex]::Match($Text,
+        '(?m)^MYOS ARM64 EXCEPTION vector=0x0{15}4 .*\bFAR=(0x[0-9A-Fa-f]{16})\b')
+    return $guardMatch.Success -and $exceptionMatch.Success -and
+        $guardMatch.Groups[1].Value.Equals($exceptionMatch.Groups[1].Value,
+            [System.StringComparison]::OrdinalIgnoreCase)
 }
 
 function Wait-QemuOutput {
@@ -230,6 +244,7 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] FAT12 mount rejects invalid cluster geometry: PASS',
     '[KTEST] Ext2 mount, path lookup, range read, and EOF bounds: PASS',
     '[KTEST] exFAT boot-region mount and checksum rejection: PASS',
+    '[KTEST] ARM64 BSP exception stack has guarded ownership and RW/NX mappings: PASS',
     '[KTEST] ARM64 context suspend/resume and execution stack: PASS',
     '[KTEST] ARM64 failed stack allocation rolls back thread state: PASS',
     '[KTEST] ARM64 failed context initialization releases guarded stack: PASS',
@@ -237,6 +252,7 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 thread stacks released after context quiescence: PASS',
     '[KTEST] ARM64 cooperative thread create/yield/reap: PASS',
     '[KTEST] ARM64 exception frame capture and resume: PASS',
+    '[KTEST] ARM64 exception frame preserves GPR, SP, PSTATE and FP/SIMD state: PASS',
     '[KTEST] ARM64 virtual timer IRQ delivery: PASS',
     '[KTEST] ARM64 timer-preemption diagnostics: PASS',
     '[KTEST] ARM64 context and thread diagnostic coverage: PASS'
@@ -251,7 +267,8 @@ function Invoke-Arm64RegressionCapture {
         [Parameter(Mandatory)][string]$ResultsDirectory,
         [Parameter(Mandatory)][string]$BuildCommand,
         [Parameter(Mandatory)][string]$SourceRevision,
-        [Parameter(Mandatory)][int]$TimeoutSeconds
+        [Parameter(Mandatory)][int]$TimeoutSeconds,
+        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex
     )
 
     $runName = 'arm64-{0}-gicv{1}-{2}-{3}' -f $Profile, $GicVersion,
@@ -383,7 +400,8 @@ function Invoke-Arm64RegressionCapture {
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $waitResult = Wait-QemuOutput -Process $process -SerialPath (Join-Path $runDirectory 'serial.log') `
-            -Timeout $TimeoutSeconds -SuiteName 'ARM64 kernel diagnostic suite'
+            -Timeout $TimeoutSeconds -ExpectedFatalRegex $ExpectedFatalRegex `
+            -SuiteName 'ARM64 kernel diagnostic suite'
     }
     finally {
         if ($processStarted) {
@@ -398,8 +416,16 @@ function Invoke-Arm64RegressionCapture {
 
     $serialPath = Join-Path $runDirectory 'serial.log'
     $serialText = Read-SerialText -Path $serialPath
+    $requiredDiagnostics = if ($null -ne $ExpectedFatalRegex) {
+        @('[KTEST] ARM64 BSP exception stack has guarded ownership and RW/NX mappings: PASS',
+            '[M03] ARM64 lower-guard address=')
+    }
+    else {
+        @($arm64RequiredDiagnostics) + @("[KTEST] ARM64 GICv$GicVersion backend selected: PASS")
+    }
     $report = Get-KTestReport -Text $serialText -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics $arm64RequiredDiagnostics
+        -ExpectedFatalRegex $ExpectedFatalRegex -ExpectedSkipPatterns @('(?i)\bAHCI\b') `
+        -RequiredDiagnostics $requiredDiagnostics
     $profileErrors = @()
     $qemuCommandPath = Get-ChildItem -LiteralPath $runDirectory -Filter 'qemu_command_*.txt' -File |
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName
@@ -427,25 +453,40 @@ function Invoke-Arm64RegressionCapture {
     if ($Profile -eq 'baseline' -and $qemuCommand -notmatch '(?i)\-device\s+ramfb') {
         $profileErrors += 'Baseline profile did not retain the Visual Studio ramfb device.'
     }
-    if ($GicVersion -eq '3' -and $serialText -match '(?m)^\[ARM64 GIC\].*(?:unsupported|not found|validation failed)') {
-        $profileErrors += 'ARM64 serial output reports that the configured GICv3 controller is unavailable or invalid.'
+    if ($serialText -notmatch "(?m)^\[ARM64 GIC\] selected GICv$GicVersion backend via (?:FDT|ACPI MADT)\s*$") {
+        $profileErrors += "ARM64 serial output does not prove that the configured GICv$GicVersion backend was selected."
+    }
+    $guardFatalCapturePassed = $null
+    if ($null -ne $ExpectedFatalRegex) {
+        $guardFatalCapturePassed = Test-Arm64GuardFatalCapture -Text $serialText
+        if (-not $guardFatalCapturePassed) {
+            $profileErrors += 'Expected ARM64 fatal capture did not report the guarded thread-stack lower-guard address as FAR for vector 4.'
+        }
     }
 
     $message = $report.Message
     if ($waitResult.Reason -eq 'Timeout') {
         $message = "QemuRunner exceeded the $TimeoutSeconds-second timeout without the required completion marker."
     }
-    elseif ($waitResult.Reason -ne 'SuiteComplete') {
+    elseif ($null -eq $ExpectedFatalRegex -and $waitResult.Reason -ne 'SuiteComplete') {
         $message = "QemuRunner ended before suite completion ($($waitResult.Reason)): $message"
+    }
+    elseif ($null -ne $ExpectedFatalRegex -and $waitResult.Reason -ne 'ExpectedFatal') {
+        $message = "QemuRunner ended before the expected fatal diagnostic ($($waitResult.Reason)): $message"
     }
     if ($profileErrors.Count -gt 0) {
         $message = @($profileErrors + $message) -join ' '
     }
 
+    $harnessPath = Join-Path $PSScriptRoot 'run-kernel-regression.ps1'
+    $harnessHash = (Get-FileHash -LiteralPath $harnessPath -Algorithm SHA256).Hash
     $result = [pscustomobject]@{
-        Success = $report.Success -and $waitResult.Reason -eq 'SuiteComplete' -and $profileErrors.Count -eq 0
+        Success = $report.Success -and
+            $(if ($null -eq $ExpectedFatalRegex) { $waitResult.Reason -eq 'SuiteComplete' } else { $waitResult.Reason -eq 'ExpectedFatal' }) -and
+            $profileErrors.Count -eq 0
         Architecture = 'ARM64'
         Profile = $Profile
+        Mode = $report.Mode
         Machine = "virt,gic-version=$GicVersion"
         GicVersion = $GicVersion
         CpuModel = 'cortex-a710'
@@ -469,7 +510,11 @@ function Invoke-Arm64RegressionCapture {
         }
         RunnerArguments = $runnerArguments
         BuildCommand = $BuildCommand
+        HarnessPath = $harnessPath
+        HarnessSHA256 = $harnessHash
         SourceRevision = $SourceRevision
+        SourceTreeStatus = $script:Arm64SourceTreeStatus
+        SourceDiffSHA256 = $script:Arm64SourceDiffSHA256
         ArtifactHashes = $artifactHashes
         WaitReason = $waitResult.Reason
         Message = $message
@@ -480,9 +525,11 @@ function Invoke-Arm64RegressionCapture {
         ExpectedSkipLines = $report.ExpectedSkipLines
         UnexpectedSkipCount = $report.UnexpectedSkipCount
         UnexpectedSkipLines = $report.UnexpectedSkipLines
-        MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
         FailCount = $report.FailCount
         SuiteMarker = $report.SuiteMarker
+        ExpectedFatalObserved = $report.ExpectedFatalObserved
+        GuardFatalCapturePassed = $guardFatalCapturePassed
+        MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
         TimeoutSeconds = $TimeoutSeconds
         ExitCode = if ($process.HasExited) { $process.ExitCode } else { $null }
         RunDirectory = $runDirectory
@@ -494,8 +541,8 @@ function Invoke-Arm64RegressionCapture {
     }
     $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runDirectory 'result.json') -Encoding utf8
 
-    Write-Host ("ARM64 {0} GICv{1}: {2}; PASS={3} SKIP={4} (unsupported={5}; expected other={6}) FAIL={7}; {8}" -f `
-        $Profile, $GicVersion, $(if ($result.Success) { 'PASS' } else { 'FAIL' }), `
+    Write-Host ("ARM64 {0} GICv{1} {2}: {3}; PASS={4} SKIP={5} (unsupported={6}; expected other={7}) FAIL={8}; {9}" -f `
+        $Profile, $GicVersion, $report.Mode, $(if ($result.Success) { 'PASS' } else { 'FAIL' }), `
         $result.PassCount, $result.SkipCount, $result.UnsupportedSkipCount, $result.OtherSkipCount, `
         $result.FailCount, $result.Message)
     Write-Host "  Serial: $serialPath"
@@ -548,6 +595,25 @@ function Invoke-SelfTest {
     $fatalRegex = [regex]::new('EXPECTED_FATAL_DIAGNOSTIC')
     $fatalReport = Get-KTestReport -Text '[FATAL] EXPECTED_FATAL_DIAGNOSTIC' -ExpectedFatalRegex $fatalRegex
     Assert-Condition ($fatalReport.Success -and $fatalReport.Mode -eq 'ExpectedFatal') 'Expected-fatal mode must retain its separate success condition.'
+
+    $arm64GuardFatalLog = @'
+[KTEST] ARM64 BSP exception stack has guarded ownership and RW/NX mappings: PASS
+[M03] ARM64 lower-guard address=0xFFFF800000010000; triggering isolated lower thread-stack guard fault.
+MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF000000001000 FAR=0xFFFF800000010000 SPSR=0x00000000600003C5 SP=0xFFFF800000020000
+'@
+    $arm64GuardFatalRegex = [regex]::new('(?m)^MYOS ARM64 EXCEPTION vector=0x0000000000000004\b')
+    $arm64GuardFatalReport = Get-KTestReport -Text $arm64GuardFatalLog `
+        -ExpectedFatalRegex $arm64GuardFatalRegex -RequiredDiagnostics @(
+            '[KTEST] ARM64 BSP exception stack has guarded ownership and RW/NX mappings: PASS',
+            '[M03] ARM64 lower-guard address=')
+    Assert-Condition $arm64GuardFatalReport.Success `
+        'An isolated ARM64 fatal capture with its required evidence and expected exception vector should pass.'
+    Assert-Condition (Test-Arm64GuardFatalCapture -Text $arm64GuardFatalLog) `
+        'An isolated ARM64 lower-guard fatal capture must match its trigger address to FAR.'
+    $mismatchedGuardLog = $arm64GuardFatalLog.Replace(
+        'FAR=0xFFFF800000010000', 'FAR=0xFFFF800000020000')
+    Assert-Condition (-not (Test-Arm64GuardFatalCapture -Text $mismatchedGuardLog)) `
+        'An ARM64 fatal capture with a FAR different from the triggered lower guard must be rejected.'
 
     $powershellPath = (Get-Process -Id $PID).Path
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
@@ -610,11 +676,15 @@ if ($Architecture -eq 'ARM64') {
     if ([string]::IsNullOrWhiteSpace($BuildCommand)) {
         throw 'ARM64 captures require -BuildCommand so the current-source build invocation is retained in each result.'
     }
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedFatalPattern)) {
-        throw 'Expected-fatal capture mode is supported only by the existing x64 direct-QEMU path.'
-    }
     if ($Arm64Profiles.Count -eq 0) {
         throw 'At least one ARM64 capture profile is required.'
+    }
+    $arm64ExpectedFatalRegex = $null
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedFatalPattern)) {
+        if ($Arm64Profiles.Count -ne 1) {
+            throw 'Isolated ARM64 expected-fatal captures require exactly one -Arm64Profiles value.'
+        }
+        $arm64ExpectedFatalRegex = [regex]::new($ExpectedFatalPattern)
     }
 
     $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
@@ -627,9 +697,15 @@ if ($Architecture -eq 'ARM64') {
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not verify the source worktree state before ARM64 regression capture.'
     }
-    if ($sourceChanges.Count -gt 0) {
-        throw "ARM64 capture requires a clean kernel/boot source tree; found: $($sourceChanges -join '; ')"
+    $sourceDiffLines = @(& git -C $repoRoot diff --binary HEAD -- Kernel LibKernel LibBoot LibCommon LibCPP Bootloader UEFI)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not fingerprint kernel/boot source changes before ARM64 regression capture.'
     }
+    $sourceDiffText = $sourceDiffLines -join "`n"
+    $script:Arm64SourceTreeStatus = $sourceChanges
+    $script:Arm64SourceDiffSHA256 = [Convert]::ToHexString(
+        [System.Security.Cryptography.SHA256]::HashData(
+            [System.Text.Encoding]::UTF8.GetBytes($sourceDiffText)))
     $sourceRevision = (& git -C $repoRoot rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceRevision)) {
         throw 'Could not resolve the ARM64 image source revision.'
@@ -639,7 +715,8 @@ if ($Architecture -eq 'ARM64') {
     foreach ($profile in $Arm64Profiles) {
         $arm64Results += Invoke-Arm64RegressionCapture -Profile $profile -GicVersion $GicVersion `
             -RunnerDirectory $RunnerDirectory -ImageDirectory $ImageDirectory -ResultsDirectory $ResultsDirectory `
-            -BuildCommand $BuildCommand -SourceRevision $sourceRevision -TimeoutSeconds $TimeoutSeconds
+            -BuildCommand $BuildCommand -SourceRevision $sourceRevision -TimeoutSeconds $TimeoutSeconds `
+            -ExpectedFatalRegex $arm64ExpectedFatalRegex
     }
     if (@($arm64Results | Where-Object { -not $_.Success }).Count -gt 0) {
         exit 1
@@ -651,7 +728,7 @@ if ([string]::IsNullOrWhiteSpace($ImageDirectory)) {
     $ImageDirectory = Join-Path $repoRoot 'bin\x64\Debug'
 }
 if ([string]::IsNullOrWhiteSpace($OvmfDirectory)) {
-    $OvmfDirectory = Join-Path $repoRoot 'Tools\x64\QemuRunner\OVMF_BIN\Latest\x64\debug'
+    $OvmfDirectory = Join-Path $repoRoot 'Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug'
 }
 $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
 $OvmfDirectory = (Resolve-Path -LiteralPath $OvmfDirectory).Path

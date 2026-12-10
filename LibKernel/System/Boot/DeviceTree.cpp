@@ -113,6 +113,7 @@ namespace
 		UINT8 EndBus;
 		BOOLEAN IsPciHost;
 		BOOLEAN IsPl011Uart;
+		BOOLEAN IsGicV2;
 		BOOLEAN IsGicV3;
 		BOOLEAN HasRegister;
 		BOOLEAN HasValidRegisterSequence;
@@ -132,7 +133,7 @@ namespace Kernel::System::Boot
 		UINTN* regionCount,
 		DeviceTreePl011UartRegion* uartRegion,
 		BOOLEAN requireUart,
-		DeviceTreeGicV3Region* gicRegion,
+		DeviceTreeGicRegion* gicRegion,
 		BOOLEAN requireGic)
 	{
 		if (regionCount == nullptr) return FALSE;
@@ -219,17 +220,32 @@ namespace Kernel::System::Boot
 					*uartRegion = { node.BaseAddress, node.Size };
 					foundUart = TRUE;
 				}
-				if (requireGic && node.IsGicV3)
+				if (requireGic && (node.IsGicV2 || node.IsGicV3))
 				{
 					if (depth != 2 || !node.HasRegister || !node.HasValidRegisterSequence ||
 						node.RegisterCount < 2 || !node.HasSecondRegister || node.BaseAddress == 0 ||
 						node.Size < 0x10000 || (node.BaseAddress & 0xFFFF) != 0 ||
-						node.BaseAddress > static_cast<UINT64>(-1) - node.Size ||
-						node.SecondBaseAddress == 0 || node.SecondSize < 0x20000 ||
-						(node.SecondBaseAddress & 0x1FFFF) != 0 ||
-						node.SecondBaseAddress > static_cast<UINT64>(-1) - node.SecondSize || foundGic)
+						node.BaseAddress > static_cast<UINT64>(-1) - node.Size || foundGic)
 						return FALSE;
-					*gicRegion = { node.BaseAddress, node.Size, node.SecondBaseAddress, node.SecondSize };
+
+					if (node.IsGicV3)
+					{
+						if (node.SecondBaseAddress == 0 || node.SecondSize < 0x20000 ||
+							(node.SecondBaseAddress & 0x1FFFF) != 0 ||
+							node.SecondBaseAddress > static_cast<UINT64>(-1) - node.SecondSize)
+							return FALSE;
+						*gicRegion = { DeviceTreeGicVersion::V3, node.BaseAddress, node.Size,
+							0, 0, node.SecondBaseAddress, node.SecondSize };
+					}
+					else
+					{
+						if (node.SecondBaseAddress == 0 || node.SecondSize < 0x1000 ||
+							(node.SecondBaseAddress & 0xFFF) != 0 ||
+							node.SecondBaseAddress > static_cast<UINT64>(-1) - node.SecondSize)
+							return FALSE;
+						*gicRegion = { DeviceTreeGicVersion::V2, node.BaseAddress, node.Size,
+							node.SecondBaseAddress, node.SecondSize, 0, 0 };
+					}
 					foundGic = TRUE;
 				}
 				if (!requireUart && !requireGic && node.IsPciHost && node.HasRegister)
@@ -282,6 +298,9 @@ namespace Kernel::System::Boot
 				{
 					node.IsPciHost = HasCompatible(value, length, "pci-host-ecam-generic");
 					node.IsPl011Uart = HasCompatible(value, length, "arm,pl011");
+					node.IsGicV2 = HasCompatible(value, length, "arm,gic-400") ||
+						HasCompatible(value, length, "arm,cortex-a15-gic") ||
+						HasCompatible(value, length, "arm,cortex-a9-gic");
 					node.IsGicV3 = HasCompatible(value, length, "arm,gic-v3");
 				}
 				else if (IsName(name, nameLength, "reg"))
@@ -371,6 +390,20 @@ namespace Kernel::System::Boot
 	BOOLEAN FindDeviceTreeGicV3Region(
 		UINT64 deviceTreeAddress,
 		DeviceTreeGicV3Region* region)
+	{
+		if (region == nullptr)
+			return FALSE;
+		DeviceTreeGicRegion candidate{};
+		UINTN regionCount = 0;
+		if (!ParseDeviceTree(deviceTreeAddress, nullptr, 0, &regionCount, nullptr,
+			FALSE, &candidate, TRUE) || candidate.Version != DeviceTreeGicVersion::V3)
+			return FALSE;
+		*region = { candidate.DistributorBaseAddress, candidate.DistributorSize,
+			candidate.RedistributorBaseAddress, candidate.RedistributorSize };
+		return TRUE;
+	}
+
+	BOOLEAN FindDeviceTreeGicRegion(UINT64 deviceTreeAddress, DeviceTreeGicRegion* region)
 	{
 		UINTN regionCount = 0;
 		return ParseDeviceTree(deviceTreeAddress, nullptr, 0, &regionCount, nullptr,

@@ -21,7 +21,25 @@ namespace Kernel::System::Boot
 		UINT64 RedistributorSize;
 	};
 
+	enum class AcpiGicVersion : UINT8
+	{
+		V2 = 2,
+		V3 = 3
+	};
+
+	struct AcpiGicRegion
+	{
+		AcpiGicVersion Version;
+		UINT64 DistributorBase;
+		UINT64 DistributorSize;
+		UINT64 CpuInterfaceBase;
+		UINT64 CpuInterfaceSize;
+		UINT64 RedistributorBase;
+		UINT64 RedistributorSize;
+	};
+
 	AcpiMadtStatus FindAcpiMadt(const BootInformation* bootInformation, UINT64* madtAddress);
 	AcpiMadtStatus FindAcpiGicV3Region(const BootInformation* bootInformation,
 		AcpiGicV3Region* region);
+	AcpiMadtStatus FindAcpiGicRegion(const BootInformation* bootInformation, AcpiGicRegion* region);
 }

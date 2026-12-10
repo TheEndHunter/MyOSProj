@@ -29,7 +29,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task fi
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |
 | 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | Verify |
 | 4 | [I03 — NMI and fatal exception diagnostics](Tasks/I03-nmi-and-fatal-exception-diagnostics.md) | I01, B02 | Verify |
-| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | IMPLEMENTED_UNVALIDATED (GICv3 runtime PASS; GICv2, full frame/guarded BSP stack validation, and destructive ARM64 guard-fault fixture pending) |
+| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | VERIFIED (GICv2/v3 selection, exception-frame preservation/resume, timer IRQ/preemption, guarded BSP stack and isolated guard-fault acceptance PASS) |
 | 4 | [I06 — Execution-context tracking and dispatch rules](Tasks/I06-execution-context-tracking-and-dispatch-rules.md) | I01 | Verify |
 | 4 | [L04 — Common image mapper and relocations](Tasks/L04-common-image-mapper-and-relocations.md) | L02, L03, M02 | Verify |
 | 4 | [M05 — Refcounted physical backing for shared mappings](Tasks/M05-refcounted-physical-backing-for-shared-mappings.md) | M02 | Verify |

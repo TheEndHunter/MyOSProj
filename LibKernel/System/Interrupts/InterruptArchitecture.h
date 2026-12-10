@@ -22,6 +22,14 @@ namespace Kernel::System::Interrupts
 		TimerCallbackNotRegistered
 	};
 
+	enum class InterruptControllerType : UINT8
+	{
+		Unknown,
+		Apic,
+		ArmGicV2,
+		ArmGicV3
+	};
+
 	using LocalTimerCallback = void (*)(VOID_PTR context);
 
 	enum class ExtendedStateFeature : UINT8
@@ -41,7 +49,11 @@ namespace Kernel::System::Interrupts
 		static InterruptArchitectureStatus GetPciMsiMessage(UINT8 vector, UINT64* messageAddress, UINT32* messageData);
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static VOID EnableInterrupts();
-		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0);
+		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0, UINT32 acknowledgeToken = 0);
+		static InterruptArchitectureStatus ReadPendingInterrupt(UINT32* interruptId,
+			UINT32* acknowledgeToken);
+		static InterruptControllerType GetControllerType();
+		static BOOLEAN VerifyBspExceptionStack();
 		static BOOLEAN IsInitialized();
 		static UINT8 GetExtendedStateFeatureMask();
 		// x64-only, single-CPU boot-time timer; stop it outside interrupt handlers.

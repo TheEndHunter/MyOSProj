@@ -3,6 +3,8 @@
 namespace
 {
 	using Kernel::System::Boot::AcpiGicV3Region;
+	using Kernel::System::Boot::AcpiGicRegion;
+	using Kernel::System::Boot::AcpiGicVersion;
 	using Kernel::System::Boot::AcpiMadtStatus;
 	using Kernel::System::Boot::BootInformation;
 	using Kernel::System::Boot::MemoryRegion;
@@ -15,6 +17,7 @@ namespace
 	constexpr UINTN MaximumRsdpSize = 4096;
 	constexpr UINT64 MaximumBootMemoryRegions = 65536;
 	constexpr UINT64 GicDistributorSize = 0x10000;
+	constexpr UINT64 GicCpuInterfaceSize = 0x1000;
 	constexpr UINT64 GicRedistributorFrameSize = 0x20000;
 
 	UINT32 ReadLittleEndian32(const UINT8* bytes)
@@ -166,8 +169,8 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiMadt(
 		: AcpiMadtStatus::NotFound;
 }
 
-Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
-	const BootInformation* bootInformation, AcpiGicV3Region* region)
+Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicRegion(
+	const BootInformation* bootInformation, AcpiGicRegion* region)
 {
 	if (region == nullptr)
 		return AcpiMadtStatus::InvalidParameters;
@@ -180,8 +183,9 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
 	const auto* madt = reinterpret_cast<const UINT8*>(static_cast<UINTN>(madtAddress));
 	const UINT32 madtLength = ReadLittleEndian32(madt + 4);
 	BOOLEAN foundDistributor = FALSE;
+	BOOLEAN foundCpuInterface = FALSE;
 	BOOLEAN foundRedistributor = FALSE;
-	AcpiGicV3Region candidate{};
+	AcpiGicRegion candidate{};
 
 	for (UINTN offset = MadtHeaderSize; offset < madtLength;)
 	{
@@ -199,13 +203,32 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
 			const UINT8 gicVersion = madt[offset + 20];
 			const UINT64 baseAddress = ReadLittleEndian64(madt + offset + 8);
 			const UINT64 maximumAddress = static_cast<UINT64>(static_cast<UINTN>(-1));
-			if ((gicVersion != 3 && gicVersion != 4) || baseAddress == 0 ||
+			if ((gicVersion != 2 && gicVersion != 3 && gicVersion != 4) || baseAddress == 0 ||
 				(baseAddress & (GicDistributorSize - 1)) != 0 ||
 				GicDistributorSize > maximumAddress - baseAddress)
 				return AcpiMadtStatus::InvalidTable;
+			candidate.Version = gicVersion == 2 ? AcpiGicVersion::V2 : AcpiGicVersion::V3;
 			candidate.DistributorBase = baseAddress;
 			candidate.DistributorSize = GicDistributorSize;
 			foundDistributor = TRUE;
+		}
+		else if (type == 11)
+		{
+			if (length < 40)
+				return AcpiMadtStatus::InvalidTable;
+			const UINT64 baseAddress = ReadLittleEndian64(madt + offset + 32);
+			const UINT64 maximumAddress = static_cast<UINT64>(static_cast<UINTN>(-1));
+			if (baseAddress != 0)
+			{
+				if ((baseAddress & (GicCpuInterfaceSize - 1)) != 0 ||
+					GicCpuInterfaceSize > maximumAddress - baseAddress)
+					return AcpiMadtStatus::InvalidTable;
+				if (foundCpuInterface && candidate.CpuInterfaceBase != baseAddress)
+					return AcpiMadtStatus::InvalidTable;
+				candidate.CpuInterfaceBase = baseAddress;
+				candidate.CpuInterfaceSize = GicCpuInterfaceSize;
+				foundCpuInterface = TRUE;
+			}
 		}
 		else if (type == 14)
 		{
@@ -226,8 +249,26 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
 		offset += length;
 	}
 
-	if (!foundDistributor || !foundRedistributor)
+	if (!foundDistributor ||
+		(candidate.Version == AcpiGicVersion::V2 && !foundCpuInterface) ||
+		(candidate.Version == AcpiGicVersion::V3 && !foundRedistributor))
 		return AcpiMadtStatus::NotFound;
 	*region = candidate;
+	return AcpiMadtStatus::Success;
+}
+
+Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
+	const BootInformation* bootInformation, AcpiGicV3Region* region)
+{
+	if (region == nullptr)
+		return AcpiMadtStatus::InvalidParameters;
+	AcpiGicRegion candidate{};
+	const AcpiMadtStatus status = FindAcpiGicRegion(bootInformation, &candidate);
+	if (status != AcpiMadtStatus::Success)
+		return status;
+	if (candidate.Version != AcpiGicVersion::V3)
+		return AcpiMadtStatus::NotFound;
+	*region = { candidate.DistributorBase, candidate.DistributorSize,
+		candidate.RedistributorBase, candidate.RedistributorSize };
 	return AcpiMadtStatus::Success;
 }

@@ -107,6 +107,7 @@ namespace
 		Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture;
 #if defined(_DEBUG)
 	BOOLEAN g_arm64ExceptionFrameDiagnosticPassed = FALSE;
+	BOOLEAN g_arm64ExceptionStackDiagnosticPassed = FALSE;
 	BOOLEAN g_arm64TimerInterruptDiagnosticPassed = FALSE;
 #endif
 #endif
@@ -2190,6 +2191,16 @@ namespace
 				stackBounds[1].StackUpperGuardAddress);
 		WriteDiagnosticResult(console, u8"ARM64 thread stacks are distinct, guarded supervisor RW/NX mappings",
 			guardedThreadStacksPassed ? u8"PASS" : u8"FAIL");
+#if defined(MYOS_TEST_ARM64_GUARDED_KERNEL_STACK_FAULT)
+		if (guardedThreadStacksPassed)
+		{
+			WriteDiagnosticText(console, u8"[M03] ARM64 lower-guard address=");
+			WriteDiagnosticHex64(console, stackBounds[0].StackLowerGuardAddress);
+			WriteDiagnosticText(console, u8"; triggering isolated lower thread-stack guard fault.\r\n");
+			*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(stackBounds[0].StackLowerGuardAddress)) = 0xA5;
+			WriteDiagnosticResult(console, u8"ARM64 guarded thread-stack fault probe", u8"FAIL");
+		}
+#endif
 
 		const ThreadManagerStatus runStatus = firstCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::Run() : firstCreateStatus;
@@ -3505,37 +3516,13 @@ namespace kernel
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			{
 #if defined(_DEBUG)
+				g_arm64ExceptionStackDiagnosticPassed =
+					Kernel::System::Interrupts::InterruptArchitecture::VerifyBspExceptionStack();
+				WriteDiagnosticResult(console,
+					u8"ARM64 BSP exception stack has guarded ownership and RW/NX mappings",
+					g_arm64ExceptionStackDiagnosticPassed ? u8"PASS" : u8"FAIL");
 				g_arm64ExceptionFrameDiagnosticPassed = Arm64RunExceptionFrameDiagnostic() != 0;
 #endif
-				g_arm64TimerBackendStatus =
-					Kernel::System::Interrupts::InterruptArchitecture::StartPeriodicLocalTimer(100);
-				if (g_arm64TimerBackendStatus ==
-					Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
-				{
-					Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
-#if defined(_DEBUG)
-					UINT64 startCounter = 0;
-					UINT64 counterFrequency = 0;
-					UINT64 currentCounter = 0;
-					UINT64 timerTicks = 0;
-					const auto counterStatus =
-						Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
-							&startCounter, &counterFrequency);
-					if (counterStatus == Kernel::System::Architecture::CpuArchitectureStatus::Success &&
-						counterFrequency != 0)
-					{
-						while (timerTicks < 2 &&
-							Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&timerTicks) ==
-								Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
-							Kernel::System::Architecture::CpuArchitecture::ReadMonotonicTicks(&currentCounter) ==
-								Kernel::System::Architecture::CpuArchitectureStatus::Success &&
-							currentCounter - startCounter < counterFrequency * 2)
-						{
-						}
-						g_arm64TimerInterruptDiagnosticPassed = timerTicks >= 2;
-					}
-#endif
-				}
 			}
 #endif
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
@@ -3575,6 +3562,42 @@ namespace kernel
 			console.Write(threadManagerFailure, sizeof(threadManagerFailure) - 1);
 			return;
 		}
+#if defined(KERNEL_ARCH_ARM64)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+			g_arm64InterruptBackendStatus ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+		{
+			g_arm64TimerBackendStatus =
+				Kernel::System::Interrupts::InterruptArchitecture::StartPeriodicLocalTimer(100);
+			if (g_arm64TimerBackendStatus ==
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+			{
+				Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
+#if defined(_DEBUG)
+				UINT64 startCounter = 0;
+				UINT64 counterFrequency = 0;
+				UINT64 currentCounter = 0;
+				UINT64 timerTicks = 0;
+				const auto counterStatus =
+					Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
+						&startCounter, &counterFrequency);
+				if (counterStatus == Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+					counterFrequency != 0)
+				{
+					while (timerTicks < 2 &&
+						Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&timerTicks) ==
+							Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
+						Kernel::System::Architecture::CpuArchitecture::ReadMonotonicTicks(&currentCounter) ==
+							Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+						currentCounter - startCounter < counterFrequency * 2)
+					{
+					}
+					g_arm64TimerInterruptDiagnosticPassed = timerTicks >= 2;
+				}
+#endif
+			}
+		}
+#endif
 #if defined(KERNEL_ARCH_X64)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
 			Kernel::System::Processes::SyscallDispatcher::Initialize() !=
@@ -3611,10 +3634,17 @@ namespace kernel
 			const BOOLEAN arm64ContextPassed = RunArm64ContextSwitchDiagnostics(console);
 			const BOOLEAN arm64ThreadPassed = RunArm64CooperativeThreadDiagnostics(console);
 			const BOOLEAN arm64ContextThreadPassed = arm64ContextPassed && arm64ThreadPassed;
+			const auto arm64ControllerType =
+				Kernel::System::Interrupts::InterruptArchitecture::GetControllerType();
+			const BOOLEAN arm64GicV2Selected = arm64ControllerType ==
+				Kernel::System::Interrupts::InterruptControllerType::ArmGicV2;
+			const BOOLEAN arm64GicV3Selected = arm64ControllerType ==
+				Kernel::System::Interrupts::InterruptControllerType::ArmGicV3;
 			const BOOLEAN arm64InterruptBackendPassed =
 				g_arm64InterruptBackendStatus ==
 					Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
-				g_arm64ExceptionFrameDiagnosticPassed;
+				(arm64GicV2Selected || arm64GicV3Selected) &&
+				g_arm64ExceptionFrameDiagnosticPassed && g_arm64ExceptionStackDiagnosticPassed;
 			const BOOLEAN arm64TimerBackendPassed =
 				g_arm64TimerBackendStatus ==
 					Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
@@ -3623,13 +3653,18 @@ namespace kernel
 			const CHAR8* arm64InterruptResult =
 				g_arm64InterruptBackendStatus ==
 					Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
-					? u8"SKIP (GICv3 unavailable)"
+					? u8"SKIP (GICv2/v3 unavailable)"
 					: arm64InterruptBackendPassed ? u8"PASS" : u8"FAIL (exception frame or GIC setup)";
 			const CHAR8* arm64TimerResult =
 				g_arm64TimerBackendStatus ==
 					Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
-					? u8"SKIP (GICv3 unavailable)"
+					? u8"SKIP (GICv2/v3 unavailable)"
 					: arm64TimerBackendPassed ? u8"PASS" : u8"FAIL (timer IRQ not delivered)";
+			WriteDiagnosticResult(console, u8"ARM64 exception frame preserves GPR, SP, PSTATE and FP/SIMD state",
+				g_arm64ExceptionFrameDiagnosticPassed ? u8"PASS" : u8"FAIL");
+			WriteDiagnosticResult(console, arm64GicV2Selected ? u8"ARM64 GICv2 backend selected" :
+				u8"ARM64 GICv3 backend selected",
+				arm64GicV2Selected || arm64GicV3Selected ? u8"PASS" : u8"FAIL");
 			WriteDiagnosticResult(console, u8"ARM64 exception frame capture and resume", arm64InterruptResult);
 			WriteDiagnosticResult(console, u8"ARM64 virtual timer IRQ delivery", arm64TimerResult);
 			WriteDiagnosticResult(console, u8"ARM64 timer-preemption diagnostics",

@@ -842,7 +842,7 @@
           "implementation": "IMPLEMENTED",
           "build": "PASS",
           "runtime": "PASS",
-          "evidenceNote": "ThreadManager uses guarded KernelStack ownership. Debug/Release builds and current-source QemuRunner GICv3 runtime diagnostics pass, including permissions, unmapped guards, failure rollback, lifetime and non-aliasing. The separately scoped destructive fault fixture is assigned to I05; it does not block M03's common thread-stack acceptance.",
+          "evidenceNote": "ThreadManager uses guarded KernelStack ownership. Debug/Release builds and current-source QemuRunner GICv3 runtime diagnostics pass, including permissions, unmapped guards, failure rollback, lifetime and non-aliasing. The separately scoped destructive ARM64 lower-guard fixture now passes under I05; it does not block M03's common thread-stack acceptance.",
           "evidenceRef": {
             "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
             "document": "Tasks/M03-guarded-kernel-stacks.md",
@@ -1066,7 +1066,7 @@
         "M03"
       ],
       "wave": 4,
-      "status": "IMPLEMENTED_UNVALIDATED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I05",
@@ -1085,14 +1085,14 @@
           "runtime": "NOT_REQUIRED"
         },
         "ARM64": {
-          "implementation": "PARTIAL",
+          "implementation": "IMPLEMENTED",
           "build": "PASS",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Reported GICv3 ACPI, SVC diagnostic, virtual timer IRQ, CPU-bound preemption and suite pass; GICv2 and comprehensive register preservation pending.",
+          "runtime": "PASS",
+          "evidenceNote": "Current-source x64/ARM64 Debug/Release Kernel builds pass. GICv2 and GICv3 ACPI QEMU runs each pass 41/0/0 with positive selected-backend evidence, exception-frame preservation/resume, timer IRQ and timer-driven preemption. The isolated ARM64 lower-guard fixture passes with vector 4 and FAR equal to its trigger address. Runtime details and artifact hashes are in the I05 task record.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "commit": "5ec838ec8c2411a9c1128aacae8ab8d9670be9d9",
             "document": "Tasks/I05-arm64-exception-entry-and-gic.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
@@ -1102,24 +1102,7 @@
         "M08"
       ],
       "parityScopeNote": "Complete GICv2/v3 and ARM64 exception/context testing; provide guarded BSP exception/entry stack equivalent using M03. No x64 TSS emulation.",
-      "parityGaps": [
-        {
-          "architecture": "ARM64",
-          "feature": "GICv2 fallback",
-          "status": "PENDING",
-          "followUpTask": "I05",
-          "acceptanceCriteria": "Validated GICv2 selection and timer/interrupt diagnostic on GICv2 platform; retain GICv3 regression.",
-          "reason": "GICv3-only implementation recorded."
-        },
-        {
-          "architecture": "ARM64",
-          "feature": "Full trap-frame preservation, guarded BSP entry/exception stack, and destructive guarded-thread-stack fault fixture",
-          "status": "UNVALIDATED",
-          "followUpTask": "I05",
-          "acceptanceCriteria": "Validate all supported GPR, SP, PSTATE and FP/SIMD state; verify guarded BSP exception/entry-stack mapping and ownership; then run an isolated lower-guard write against an ARM64 guarded thread stack using the validated exception path and capture the expected fail-stop diagnostic.",
-          "reason": "Existing evidence covers initial exception/timer preemption only; guarded BSP stack acceptance and the destructive thread-stack guard-fault fixture remain unvalidated."
-        }
-      ]
+      "parityGaps": []
     },
     {
       "id": "I06",
