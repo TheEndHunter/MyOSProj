@@ -41,7 +41,7 @@ GICv1 is not part of this scope unless a supported target requires it. Do not si
 - [x] GICv3 is selected through the validated ACPI MADT path and exercised in QEMU.
 - [ ] GICv2 fallback is implemented and a GICv2-configured QEMU/platform run proves selection when GICv3 is absent.
 - [ ] Full ARM64 trap-frame register preservation tested (separate x64 GPR/RFLAGS/stack and x87/SSE/AVX tests pass).
-- [ ] Guarded ARM64 BSP exception/entry stack lifetime and protections meet M03's common contract; record any fault-fixture blocker explicitly.
+- [ ] Guarded ARM64 BSP exception/entry stack lifetime and protections meet the common stack contract; then run an isolated lower-guard write against an ARM64 guarded thread stack and capture the expected fail-stop diagnostic through this exception path.
 - [ ] no fake success on x64 or unsupported GIC.
 
 - [x] Latest ARM64 diagnostic suite passes; timer-driven CPU-bound-thread preemption PASS.

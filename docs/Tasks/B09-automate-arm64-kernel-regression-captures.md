@@ -6,7 +6,7 @@
 
 **Prerequisites:** B02, B03, B04
 
-**Wave:** 3 | **Status:** VERIFICATION_REQUIRED
+**Wave:** 3 | **Status:** VERIFIED
 
 **Architecture scope:** `paired_backend`; ARM64 regression backend only, paired with the x64 scope of B02. The overall integration parity checkpoint remains open until B02, B09 and G01 criteria pass. Read the assigned manifest entry and [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -28,13 +28,52 @@ Provide repeatable, machine-readable ARM64 Debug runtime evidence equivalent to 
 
 ## Acceptance tests and evidence
 
-- [ ] Existing Visual Studio/QemuRunner ARM64 Debug workflow remains usable; automated capture uses that same runner and target output.
-- [ ] ARM64 GICv3 normal and no-framebuffer runs show post-handoff liveness, applicable diagnostics and complete suite PASS on a current-source image.
-- [ ] Synthetic FAIL, missing suite marker and timeout are rejected; unsupported SKIPs are classified separately from PASS.
-- [ ] Each run records exact architecture, machine, CPU model, controller profile, CPU count, build/artifact provenance, command and serial log.
-- [ ] GICv2 and SMP remain explicitly conditional on I05 and P06/P05; no false support or untested claims.
-- [ ] Existing x64 regression capture behavior remains correct, including its max/qemu64 profiles; report actual applicable tests and limitations.
-- [ ] Update task, manifest architectureStatus and parity gaps, task index and roadmap; no generated binaries or private local logs committed.
+- [x] Existing Visual Studio/QemuRunner ARM64 Debug workflow remains usable; automated capture uses that same runner and target output.
+- [x] ARM64 GICv3 normal and no-framebuffer runs show post-handoff liveness, applicable diagnostics and complete suite PASS on a current-source image.
+- [x] Synthetic FAIL, missing suite marker and timeout are rejected; unsupported SKIPs are classified separately from PASS.
+- [x] Each run records exact architecture, machine, CPU model, controller profile, CPU count, build/artifact provenance, command and serial log.
+- [x] GICv2 and SMP remain explicitly conditional on I05 and P06/P05; no false support or untested claims.
+- [x] Existing x64 regression capture behavior remains correct, including its max/qemu64 profiles; report actual applicable tests and limitations.
+- [x] Update task, manifest architectureStatus and parity gaps, task index and roadmap; no generated binaries or private local logs committed.
+
+## Revalidation evidence (2026-12-10)
+
+- Base and tested source revision: `e301765383a459409339907ffa9c26aa344f987b`. Kernel and bootloader source trees were unchanged. ARM64 Debug Kernel, ARM64 Debug Bootloader (including LibBoot/UEFI references), x64 Debug Kernel and Bootloader, and host x64 Debug QemuRunner were rebuilt with native Visual Studio MSBuild 18.14.0; builds succeeded. Existing compiler/linker warnings remain, including ARM64 LibBoot C4715 and the kernel/bootloader D9025/LNK4210 warnings.
+- Exact ARM64 Kernel build command:
+
+  ```powershell
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  ```
+
+- Exact ARM64 Bootloader and QemuRunner build commands:
+
+  ```powershell
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Bootloader\Bootloader.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe QemuManager\QemuRunner.csproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  ```
+
+- Exact x64 compatibility-check build commands:
+
+  ```powershell
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Bootloader\Bootloader.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  ```
+
+- The ARM64 captures used `Tools\x64\Debug\QemuRunner\QemuRunner.exe` with runner arguments `ARM64 debug <isolated image directory>`, QEMU 11.1.0, firmware revision `885fac39b5da199ffa1af661e1917b50d1d8dc7f`, `virt,gic-version=3`, CPU `cortex-a710`, TCG, 4096 MiB, one CPU, `-display none`, and serial-to-file. The baseline retained `-device ramfb`; the no-framebuffer profile omitted it. Each run staged separate EFI/LIBS/SYS directories and writable OVMF variables. The resolved command, isolated settings, serial log and JSON result are retained in each run directory below.
+
+  ```powershell
+  & '.\Tests\run-kernel-regression.ps1' -Architecture ARM64 -BuildCommand $buildCommand -TimeoutSeconds 90
+  ```
+
+  | Profile | Runtime result | Serial evidence | Capture directory |
+  |---|---|---|---|
+  | GICv3 baseline | 38 PASS / 0 SKIP / 0 FAIL; suite marker observed | `[EARLY] Kernel entry after ExitBootServices.`; boot handoff, physical memory and ARM64 VMM PASS; `[ARM64 GIC] using ACPI MADT GICD/GICR`; `[KTEST] ARM64 kernel diagnostic suite: PASS` | `%LOCALAPPDATA%\MyOSProj\KernelRegression\arm64-baseline-gicv3-20261210-165346-578-22ef707b` |
+  | GICv3 no-framebuffer | 37 PASS / 0 SKIP / 0 FAIL; suite marker observed | `No usable GOP framebuffer; continuing without graphics: NOT_FOUND`; post-EBS entry, boot handoff, physical memory and ARM64 VMM PASS; ACPI MADT GICD/GICR; suite PASS | `%LOCALAPPDATA%\MyOSProj\KernelRegression\arm64-no-framebuffer-gicv3-20261210-165348-858-fe6aa84d` |
+
+- Both serial logs report timer-preemption diagnostics and cooperative/timer-preemptive thread coverage PASS. The platform exposed no AHCI functions (five PCI functions total); ATA PIO is unsupported on ARM64. No physical-storage test is claimed. The harness self-test passed for both architectures, covering PASS/FAIL, missing marker, timeout, supported-feature/conditional SKIP classification, unexpected SKIP rejection, required-diagnostic enforcement and expected-fatal mode.
+- Current-source x64 compatibility checks also passed after rebuilding the x64 Debug Kernel and Bootloader: QEMU `max` 103 PASS/1 unsupported SKIP/0 FAIL and `qemu64` 100 PASS/4 unsupported SKIPs/0 FAIL. Captures are `%LOCALAPPDATA%\MyOSProj\KernelRegression\20261210-165346-467-max-7e810c7e` and `%LOCALAPPDATA%\MyOSProj\KernelRegression\20261210-165359-040-qemu64-c346871a`.
+- SHA-256: ARM64 `SYS\Kernel.bin` `4DA5784FC1D5A802A7E6F37A5045394B2B67C3B8FFB54C433B9A7B8F8D658FA1`; `EFI\efi\boot\BOOTAA64.efi` `7D818EBE76F71A73E69BAC4D1A00646ECA5EA2550060BD2EBA1554CA5CE43B74`; host `QemuRunner.exe` `EE59BB93792AA807A4874C0012B189B39E3AFE64B02C1CDA3760487384195E45`. The same ARM64 kernel and EFI hashes are recorded in both result JSON files.
+- GICv2 remains unimplemented and unvalidated under I05; the GIC-version parameter prepares a future capture only. SMP remains out of scope and gated by P06/P05. Native user execution is not claimed. B09 does not close the integration gate (G01 remains) or the shared `guarded_stacks` gate (M08/I05/M09 remain).
 
 ## Execution and stop rules
 

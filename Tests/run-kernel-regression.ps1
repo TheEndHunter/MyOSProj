@@ -1,9 +1,17 @@
 [CmdletBinding()]
 param(
+    [ValidateSet('x64', 'ARM64')]
+    [string]$Architecture = 'x64',
     [string]$QemuPath = 'qemu-system-x86_64',
     [string]$ImageDirectory,
     [string]$OvmfDirectory,
     [string]$ResultsDirectory,
+    [string]$RunnerDirectory,
+    [ValidateSet('2', '3')]
+    [string]$GicVersion = '3',
+    [ValidateSet('baseline', 'no-framebuffer')]
+    [string[]]$Arm64Profiles = @('baseline', 'no-framebuffer'),
+    [string]$BuildCommand,
     [ValidateRange(1, 3600)]
     [int]$TimeoutSeconds = 180,
     [ValidateSet('max', 'qemu64')]
@@ -43,15 +51,20 @@ function Read-SerialText {
 function Get-KTestReport {
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
-        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex
+        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex,
+        [string]$SuiteName = 'x64 kernel diagnostic suite',
+        [string[]]$ExpectedSkipPatterns = @(),
+        [string[]]$RequiredDiagnostics = @()
     )
 
+    $suiteMarkerText = '[KTEST] {0}: PASS' -f $SuiteName
+    $suiteMarkerPattern = '(?m)^' + [regex]::Escape($suiteMarkerText) + '\s*$'
     $statusMatches = [regex]::Matches($Text, '(?m)^\[KTEST\].*:\s*(PASS|FAIL|SKIP)(?=\s|$)')
     $passCount = 0
     $skipCount = 0
     $failCount = 0
     foreach ($match in $statusMatches) {
-        if ($match.Value -match '^\[KTEST\] x64 kernel diagnostic suite: PASS\s*$') {
+        if ($match.Value.Trim() -eq $suiteMarkerText) {
             continue
         }
         switch ($match.Groups[1].Value) {
@@ -63,8 +76,33 @@ function Get-KTestReport {
 
     $skipLines = @([regex]::Matches($Text, '(?m)^\[KTEST\].*:\s*.*\bSKIP\b.*$') | ForEach-Object Value)
     $unsupportedSkipLines = @($skipLines | Where-Object { $_ -match '(?i)\b(AVX|YMM|XSAVE|TSC)\b' })
+    $expectedSkipLines = @($skipLines | Where-Object {
+        $skipLine = $_
+        $isExpected = $false
+        foreach ($pattern in $ExpectedSkipPatterns) {
+            if ($skipLine -match $pattern) {
+                $isExpected = $true
+                break
+            }
+        }
+        $isExpected
+    })
+    $unexpectedSkipLines = @($skipLines | Where-Object {
+        $skipLine = $_
+        $isExpected = $false
+        foreach ($pattern in $ExpectedSkipPatterns) {
+            if ($skipLine -match $pattern) {
+                $isExpected = $true
+                break
+            }
+        }
+        -not $isExpected
+    })
     $failureLines = @([regex]::Matches($Text, '(?m)^\[KTEST\].*:\s*.*\bFAIL\b.*$') | ForEach-Object Value)
-    $suiteMarker = [regex]::IsMatch($Text, '(?m)^\[KTEST\] x64 kernel diagnostic suite: PASS\s*$')
+    $suiteMarker = [regex]::IsMatch($Text, $suiteMarkerPattern)
+    $missingRequiredDiagnostics = @($RequiredDiagnostics | Where-Object {
+        -not [regex]::IsMatch($Text, '(?m)^' + [regex]::Escape($_))
+    })
     $expectedFatalObserved = $null -ne $ExpectedFatalRegex -and $ExpectedFatalRegex.IsMatch($Text)
 
     if ($null -ne $ExpectedFatalRegex) {
@@ -73,9 +111,24 @@ function Get-KTestReport {
         $message = if ($success) { 'Expected fatal diagnostic observed.' } else { 'Expected fatal diagnostic was not observed, or a KTEST failure occurred.' }
     }
     else {
-        $success = $suiteMarker -and $failCount -eq 0
+        $success = $suiteMarker -and $failCount -eq 0 -and
+            $unexpectedSkipLines.Count -eq 0 -and $missingRequiredDiagnostics.Count -eq 0
         $mode = 'Baseline'
-        $message = if ($success) { 'Overall kernel diagnostic suite passed.' } elseif ($failCount -gt 0) { 'One or more KTEST cases failed.' } else { 'Overall kernel diagnostic completion marker is missing.' }
+        if ($failCount -gt 0) {
+            $message = 'One or more KTEST cases failed.'
+        }
+        elseif ($unexpectedSkipLines.Count -gt 0) {
+            $message = 'One or more KTEST skips were not classified as expected.'
+        }
+        elseif ($missingRequiredDiagnostics.Count -gt 0) {
+            $message = 'One or more required KTEST diagnostics are missing or did not pass.'
+        }
+        elseif (-not $suiteMarker) {
+            $message = 'Overall kernel diagnostic completion marker is missing.'
+        }
+        else {
+            $message = 'Overall kernel diagnostic suite passed.'
+        }
     }
 
     [pscustomobject]@{
@@ -86,6 +139,10 @@ function Get-KTestReport {
         SkipCount = $skipCount
         UnsupportedSkipCount = $unsupportedSkipLines.Count
         OtherSkipCount = $skipCount - $unsupportedSkipLines.Count
+        ExpectedSkipLines = $expectedSkipLines
+        UnexpectedSkipCount = $unexpectedSkipLines.Count
+        UnexpectedSkipLines = $unexpectedSkipLines
+        MissingRequiredDiagnostics = $missingRequiredDiagnostics
         FailCount = $failCount
         SuiteMarker = $suiteMarker
         ExpectedFatalObserved = $expectedFatalObserved
@@ -99,16 +156,18 @@ function Wait-QemuOutput {
         [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
         [Parameter(Mandatory)][string]$SerialPath,
         [Parameter(Mandatory)][int]$Timeout,
-        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex
+        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex,
+        [string]$SuiteName = 'x64 kernel diagnostic suite'
     )
 
     $deadline = [DateTime]::UtcNow.AddSeconds($Timeout)
+    $suiteMarkerPattern = '(?m)^' + [regex]::Escape(('[KTEST] {0}: PASS' -f $SuiteName)) + '\s*$'
     while ([DateTime]::UtcNow -lt $deadline) {
         $text = Read-SerialText -Path $SerialPath
         if ($null -ne $ExpectedFatalRegex -and $ExpectedFatalRegex.IsMatch($text)) {
             return [pscustomobject]@{ Reason = 'ExpectedFatal'; Text = $text }
         }
-        if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, '(?m)^\[KTEST\] x64 kernel diagnostic suite: PASS\s*$')) {
+        if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, $suiteMarkerPattern)) {
             return [pscustomobject]@{ Reason = 'SuiteComplete'; Text = $text }
         }
         if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, '(?m)^\[KTEST\].*:\s*.*\bFAIL\b')) {
@@ -128,7 +187,7 @@ function Stop-OwnedProcess {
     param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
 
     if (-not $Process.HasExited) {
-        Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        $Process.Kill($true)
         $Process.WaitForExit()
     }
 }
@@ -144,6 +203,307 @@ function Assert-Condition {
     }
 }
 
+$arm64RequiredDiagnostics = @(
+    '[KTEST] boot handoff validation: PASS',
+    '[KTEST] physical memory initialization: PASS',
+    '[KTEST] ARM64 virtual-memory initialization: PASS',
+    '[KTEST] CRT initializer order and exactly-once lifecycle: PASS',
+    '[KTEST] fixed-width arithmetic boundary cases: PASS',
+    '[KTEST] freestanding memory routines and overlapping moves: PASS',
+    '[KTEST] 40-bit user ranges isolate same-VA mappings: PASS',
+    '[KTEST] shared kernel mapping, translation, and guard pages: PASS',
+    '[KTEST] guarded ARM64 stack permissions and execution lifetime: PASS',
+    '[KTEST] partial guarded stack allocation failure reclaims mappings and pages: PASS',
+    '[KTEST] kernel virtual-range size overflow and boundary rejection: PASS',
+    '[KTEST] adjacent full-slot reservations remain disjoint: PASS',
+    '[KTEST] kernel virtual-range capacity failure rolls back cleanly: PASS',
+    '[KTEST] stale kernel virtual-range handle rejected after slot reuse: PASS',
+    '[KTEST] user memory commit failure retains retryable prefix: PASS',
+    '[KTEST] user memory commit zero-fills pages and records logical size: PASS',
+    '[KTEST] user memory commit and protection reject write+execute: PASS',
+    '[KTEST] user memory decommit and recommit returns zeroed pages: PASS',
+    '[KTEST] user memory range test cleanup: PASS',
+    '[KTEST] partition parser validates MBR entries and capacity: PASS',
+    '[KTEST] partition block device translates and bounds reads: PASS',
+    '[KTEST] partition parser rejects out-of-device extents: PASS',
+    '[KTEST] FAT12 mount, root lookup, and offset reads: PASS',
+    '[KTEST] FAT12 mount rejects invalid cluster geometry: PASS',
+    '[KTEST] Ext2 mount, path lookup, range read, and EOF bounds: PASS',
+    '[KTEST] exFAT boot-region mount and checksum rejection: PASS',
+    '[KTEST] ARM64 context suspend/resume and execution stack: PASS',
+    '[KTEST] ARM64 failed stack allocation rolls back thread state: PASS',
+    '[KTEST] ARM64 failed context initialization releases guarded stack: PASS',
+    '[KTEST] ARM64 thread stacks are distinct, guarded supervisor RW/NX mappings: PASS',
+    '[KTEST] ARM64 thread stacks released after context quiescence: PASS',
+    '[KTEST] ARM64 cooperative thread create/yield/reap: PASS',
+    '[KTEST] ARM64 exception frame capture and resume: PASS',
+    '[KTEST] ARM64 virtual timer IRQ delivery: PASS',
+    '[KTEST] ARM64 timer-preemption diagnostics: PASS',
+    '[KTEST] ARM64 context and thread diagnostic coverage: PASS'
+)
+
+function Invoke-Arm64RegressionCapture {
+    param(
+        [Parameter(Mandatory)][string]$Profile,
+        [Parameter(Mandatory)][string]$GicVersion,
+        [Parameter(Mandatory)][string]$RunnerDirectory,
+        [Parameter(Mandatory)][string]$ImageDirectory,
+        [Parameter(Mandatory)][string]$ResultsDirectory,
+        [Parameter(Mandatory)][string]$BuildCommand,
+        [Parameter(Mandatory)][string]$SourceRevision,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+
+    $runName = 'arm64-{0}-gicv{1}-{2}-{3}' -f $Profile, $GicVersion,
+        (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $runDirectory = Join-Path $ResultsDirectory $runName
+    New-Item -ItemType Directory -Path $runDirectory -Force | Out-Null
+
+    $runnerDirectory = (Resolve-Path -LiteralPath $RunnerDirectory).Path
+    $sourceSettingsPath = Join-Path $runnerDirectory 'Settings.json'
+    $sourceOvmfRoot = Join-Path $runnerDirectory 'OVMF_BIN'
+    $ovmfVersionPath = Join-Path $sourceOvmfRoot 'Version.txt'
+    $sourceFirmwareDirectory = Join-Path $sourceOvmfRoot 'Latest\ARM64\debug'
+    foreach ($requiredPath in @(
+        (Join-Path $runnerDirectory 'QemuRunner.exe'),
+        $sourceSettingsPath,
+        $ovmfVersionPath,
+        (Join-Path $sourceFirmwareDirectory 'OVMF_CODE.fd'),
+        (Join-Path $sourceFirmwareDirectory 'OVMF_VARS.fd')
+    )) {
+        if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+            throw "Required Visual Studio QemuRunner input is missing: $requiredPath"
+        }
+    }
+
+    Get-ChildItem -LiteralPath $runnerDirectory -File | Where-Object {
+        $_.Name -notmatch '^(OVMF_BIN\.zip|ovmf-.*\.log|qemu_.*\.log|qemu_command_.*\.txt)$'
+    } | Copy-Item -Destination $runDirectory
+
+    $settings = Get-Content -LiteralPath $sourceSettingsPath -Raw | ConvertFrom-Json
+    $qemuConfig = $settings.QemuConfig | Where-Object {
+        $_.Architecture -eq 'ARM64' -and $_.Configuration -eq 'debug'
+    } | Select-Object -First 1
+    if ($null -eq $qemuConfig) {
+        throw 'The Visual Studio QemuRunner settings have no ARM64 Debug configuration.'
+    }
+
+    foreach ($propertyName in @('SmpCores', 'SerialFileTemplate', 'DebugConsoleFile')) {
+        if ($qemuConfig.PSObject.Properties.Name -notcontains $propertyName) {
+            $qemuConfig | Add-Member -MemberType NoteProperty -Name $propertyName -Value $null
+        }
+    }
+    $qemuConfig.Machine = "virt,gic-version=$GicVersion"
+    $qemuConfig.Cpu = 'cortex-a710'
+    $qemuConfig.Accel = 'Tcg'
+    $qemuConfig.SmpCores = 1
+    $qemuConfig.Display = 'None'
+    $qemuConfig.HaltOnStart = $false
+    $qemuConfig.Gdb = $null
+    $qemuConfig.EnableLLDB = $false
+    $qemuConfig.SerialTarget = 'File'
+    $qemuConfig.SerialFileTemplate = 'serial.log'
+    $qemuConfig.DebugConsoleFile = $null
+    if ($Profile -eq 'no-framebuffer') {
+        $qemuConfig.Devices = [string[]]@()
+    }
+    else {
+        $qemuConfig.Devices = [string[]]@('ramfb')
+    }
+    [System.IO.File]::WriteAllText(
+        (Join-Path $runDirectory 'Settings.json'),
+        ($settings | ConvertTo-Json -Depth 100),
+        [System.Text.UTF8Encoding]::new($false))
+
+    $ovmfRepo = $settings.OVMFConfig.Repo
+    $ovmfBinPath = $settings.OVMFConfig.OVMFBinPath
+    $stagedOvmfRoot = Join-Path $runDirectory $ovmfRepo
+    $stagedFirmwareDirectory = Join-Path $stagedOvmfRoot (Join-Path $ovmfBinPath 'ARM64\debug')
+    New-Item -ItemType Directory -Path $stagedFirmwareDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $ovmfVersionPath -Destination $stagedOvmfRoot
+    Copy-Item -LiteralPath (Join-Path $sourceFirmwareDirectory 'OVMF_CODE.fd') -Destination $stagedFirmwareDirectory
+    Copy-Item -LiteralPath (Join-Path $sourceFirmwareDirectory 'OVMF_VARS.fd') -Destination $stagedFirmwareDirectory
+
+    $stagedImageDirectory = Join-Path $runDirectory 'image'
+    New-Item -ItemType Directory -Path $stagedImageDirectory -Force | Out-Null
+    foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
+        $sourceVolume = Join-Path $ImageDirectory $volume
+        if (-not (Test-Path -LiteralPath $sourceVolume -PathType Container)) {
+            throw "Required ARM64 image volume is missing: $sourceVolume"
+        }
+        Copy-Item -LiteralPath $sourceVolume -Destination $stagedImageDirectory -Recurse
+    }
+
+    $bootloaderPath = Get-ChildItem -LiteralPath (Join-Path $ImageDirectory 'EFI') -Filter 'BOOTAA64.efi' -File -Recurse |
+        Select-Object -First 1 -ExpandProperty FullName
+    $artifactPaths = @((Join-Path $ImageDirectory 'SYS\Kernel.bin'), $bootloaderPath)
+    $artifactHashes = @()
+    foreach ($artifactPath in $artifactPaths) {
+        if ([string]::IsNullOrWhiteSpace($artifactPath) -or -not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+            throw "Required ARM64 boot artifact is missing: $artifactPath"
+        }
+        $artifact = Get-Item -LiteralPath $artifactPath
+        $artifactHashes += [pscustomobject]@{
+            Path = $artifact.FullName.Substring($ImageDirectory.Length).TrimStart('\')
+            Length = $artifact.Length
+            SHA256 = (Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256).Hash
+        }
+    }
+
+    $runnerExecutable = Join-Path $runDirectory 'QemuRunner.exe'
+    $runnerArguments = @('ARM64', 'debug', $stagedImageDirectory)
+    [System.IO.File]::WriteAllText(
+        (Join-Path $runDirectory 'runner-command.txt'),
+        ('Executable: {0}{1}Arguments: {2}' -f $runnerExecutable, [Environment]::NewLine,
+            (($runnerArguments | ForEach-Object { '"{0}"' -f $_ }) -join ' ')),
+        [System.Text.UTF8Encoding]::new($false))
+
+    $processStartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $processStartInfo.FileName = $runnerExecutable
+    $processStartInfo.WorkingDirectory = $runDirectory
+    $processStartInfo.UseShellExecute = $false
+    $processStartInfo.CreateNoWindow = $true
+    $processStartInfo.RedirectStandardOutput = $true
+    $processStartInfo.RedirectStandardError = $true
+    foreach ($argument in $runnerArguments) {
+        $processStartInfo.ArgumentList.Add($argument)
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $processStartInfo
+    $processStarted = $false
+    $stdoutTask = $null
+    $stderrTask = $null
+    $waitResult = $null
+    try {
+        if (-not $process.Start()) {
+            throw 'Failed to start the Visual Studio QemuRunner process.'
+        }
+        $processStarted = $true
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $waitResult = Wait-QemuOutput -Process $process -SerialPath (Join-Path $runDirectory 'serial.log') `
+            -Timeout $TimeoutSeconds -SuiteName 'ARM64 kernel diagnostic suite'
+    }
+    finally {
+        if ($processStarted) {
+            Stop-OwnedProcess -Process $process
+        }
+    }
+
+    $stdout = if ($null -ne $stdoutTask) { $stdoutTask.GetAwaiter().GetResult() } else { '' }
+    $stderr = if ($null -ne $stderrTask) { $stderrTask.GetAwaiter().GetResult() } else { '' }
+    [System.IO.File]::WriteAllText((Join-Path $runDirectory 'runner.stdout.log'), $stdout, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $runDirectory 'runner.stderr.log'), $stderr, [System.Text.UTF8Encoding]::new($false))
+
+    $serialPath = Join-Path $runDirectory 'serial.log'
+    $serialText = Read-SerialText -Path $serialPath
+    $report = Get-KTestReport -Text $serialText -SuiteName 'ARM64 kernel diagnostic suite' `
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics $arm64RequiredDiagnostics
+    $profileErrors = @()
+    $qemuCommandPath = Get-ChildItem -LiteralPath $runDirectory -Filter 'qemu_command_*.txt' -File |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName
+    $qemuCommand = if ($qemuCommandPath) { Get-Content -LiteralPath $qemuCommandPath -Raw } else { '' }
+    if ([string]::IsNullOrWhiteSpace($qemuCommand)) {
+        $profileErrors += 'QemuRunner did not retain a resolved QEMU command.'
+    }
+    foreach ($requiredArgument in @(
+        "-machine virt,gic-version=$GicVersion",
+        '-cpu cortex-a710',
+        '-accel tcg',
+        '-smp 1',
+        '-display none'
+    )) {
+        if ($qemuCommand -notmatch [regex]::Escape($requiredArgument)) {
+            $profileErrors += "Resolved QEMU command is missing '$requiredArgument'."
+        }
+    }
+    if ($qemuCommand -match '(?m)(^|\s)-S(\s|$)') {
+        $profileErrors += 'Resolved QEMU command unexpectedly starts halted with -S.'
+    }
+    if ($Profile -eq 'no-framebuffer' -and $qemuCommand -match '(?i)\-device\s+ramfb') {
+        $profileErrors += 'No-framebuffer profile unexpectedly includes ramfb.'
+    }
+    if ($Profile -eq 'baseline' -and $qemuCommand -notmatch '(?i)\-device\s+ramfb') {
+        $profileErrors += 'Baseline profile did not retain the Visual Studio ramfb device.'
+    }
+    if ($GicVersion -eq '3' -and $serialText -match '(?m)^\[ARM64 GIC\].*(?:unsupported|not found|validation failed)') {
+        $profileErrors += 'ARM64 serial output reports that the configured GICv3 controller is unavailable or invalid.'
+    }
+
+    $message = $report.Message
+    if ($waitResult.Reason -eq 'Timeout') {
+        $message = "QemuRunner exceeded the $TimeoutSeconds-second timeout without the required completion marker."
+    }
+    elseif ($waitResult.Reason -ne 'SuiteComplete') {
+        $message = "QemuRunner ended before suite completion ($($waitResult.Reason)): $message"
+    }
+    if ($profileErrors.Count -gt 0) {
+        $message = @($profileErrors + $message) -join ' '
+    }
+
+    $result = [pscustomobject]@{
+        Success = $report.Success -and $waitResult.Reason -eq 'SuiteComplete' -and $profileErrors.Count -eq 0
+        Architecture = 'ARM64'
+        Profile = $Profile
+        Machine = "virt,gic-version=$GicVersion"
+        GicVersion = $GicVersion
+        CpuModel = 'cortex-a710'
+        CpuCount = 1
+        Accelerator = 'tcg'
+        Display = 'none'
+        FramebufferDevice = if ($Profile -eq 'baseline') { 'ramfb' } else { 'none' }
+        RunnerExecutable = $runnerExecutable
+        RunnerConfiguration = [pscustomobject]@{
+            Architecture = $qemuConfig.Architecture
+            Configuration = $qemuConfig.Configuration
+            Name = $qemuConfig.Name
+            Machine = $qemuConfig.Machine
+            Cpu = $qemuConfig.Cpu
+            Accel = $qemuConfig.Accel
+            SmpCores = $qemuConfig.SmpCores
+            Display = $qemuConfig.Display
+            Devices = $qemuConfig.Devices
+            SerialTarget = $qemuConfig.SerialTarget
+            HaltOnStart = $qemuConfig.HaltOnStart
+        }
+        RunnerArguments = $runnerArguments
+        BuildCommand = $BuildCommand
+        SourceRevision = $SourceRevision
+        ArtifactHashes = $artifactHashes
+        WaitReason = $waitResult.Reason
+        Message = $message
+        PassCount = $report.PassCount
+        SkipCount = $report.SkipCount
+        UnsupportedSkipCount = $report.UnsupportedSkipCount
+        OtherSkipCount = $report.OtherSkipCount
+        ExpectedSkipLines = $report.ExpectedSkipLines
+        UnexpectedSkipCount = $report.UnexpectedSkipCount
+        UnexpectedSkipLines = $report.UnexpectedSkipLines
+        MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
+        FailCount = $report.FailCount
+        SuiteMarker = $report.SuiteMarker
+        TimeoutSeconds = $TimeoutSeconds
+        ExitCode = if ($process.HasExited) { $process.ExitCode } else { $null }
+        RunDirectory = $runDirectory
+        SerialLog = $serialPath
+        ResolvedQemuCommandPath = $qemuCommandPath
+        ResolvedQemuCommand = $qemuCommand.Trim()
+        ControllerEvidenceLines = @([regex]::Matches($serialText, '(?im)^.*\bGIC\b.*$') | ForEach-Object Value)
+        ProfileErrors = $profileErrors
+    }
+    $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runDirectory 'result.json') -Encoding utf8
+
+    Write-Host ("ARM64 {0} GICv{1}: {2}; PASS={3} SKIP={4} (unsupported={5}; expected other={6}) FAIL={7}; {8}" -f `
+        $Profile, $GicVersion, $(if ($result.Success) { 'PASS' } else { 'FAIL' }), `
+        $result.PassCount, $result.SkipCount, $result.UnsupportedSkipCount, $result.OtherSkipCount, `
+        $result.FailCount, $result.Message)
+    Write-Host "  Serial: $serialPath"
+    Write-Host "  QEMU command: $qemuCommandPath"
+    Write-Host "  Result: $(Join-Path $runDirectory 'result.json')"
+    return $result
+}
+
 function Invoke-SelfTest {
     $validSkipLog = @'
 [KTEST] synthetic diagnostic: PASS
@@ -151,25 +511,51 @@ function Invoke-SelfTest {
 [KTEST] invariant TSC: SKIP (reliable HPET source)
 [KTEST] x64 kernel diagnostic suite: PASS
 '@
-    $validReport = Get-KTestReport -Text $validSkipLog
-    Assert-Condition $validReport.Success 'A complete suite with supported-feature skips should pass.'
+    $validReport = Get-KTestReport -Text $validSkipLog `
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b')
+    Assert-Condition $validReport.Success 'A complete x64 suite with supported-feature skips should pass.'
     Assert-Condition ($validReport.PassCount -eq 1 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
     Assert-Condition ($validReport.UnsupportedSkipCount -eq 2 -and $validReport.OtherSkipCount -eq 0) 'AVX/TSC skips must be identified separately.'
 
-    $failedReport = Get-KTestReport -Text "[KTEST] synthetic diagnostic: FAIL`n[KTEST] x64 kernel diagnostic suite: PASS`n"
-    Assert-Condition (-not $failedReport.Success -and $failedReport.FailCount -eq 1) 'A synthetic KTEST FAIL must fail the harness.'
+    $arm64PassLog = @'
+[KTEST] boot handoff validation: PASS
+[KTEST] AHCI completion interrupt: SKIP (AHCI not active)
+[KTEST] ARM64 kernel diagnostic suite: PASS
+'@
+    $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics @('[KTEST] boot handoff validation: PASS')
+    Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
+    Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
+        'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
 
-    $missingMarkerReport = Get-KTestReport -Text "[KTEST] synthetic diagnostic: PASS`n"
-    Assert-Condition (-not $missingMarkerReport.Success -and -not $missingMarkerReport.SuiteMarker) 'A missing overall marker must fail the harness.'
+    $arm64FailReport = Get-KTestReport -Text "[KTEST] synthetic ARM64 diagnostic: FAIL`n[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
+        -SuiteName 'ARM64 kernel diagnostic suite'
+    Assert-Condition (-not $arm64FailReport.Success -and $arm64FailReport.FailCount -eq 1) `
+        'A synthetic ARM64 KTEST FAIL must fail the harness.'
+    $missingMarkerReport = Get-KTestReport -Text '[KTEST] boot handoff validation: PASS' `
+        -SuiteName 'ARM64 kernel diagnostic suite'
+    Assert-Condition (-not $missingMarkerReport.Success -and -not $missingMarkerReport.SuiteMarker) `
+        'A missing ARM64 suite marker must fail the harness.'
+    $unexpectedSkipReport = Get-KTestReport -Text "[KTEST] unexpected ARM64 diagnostic: SKIP (not classified)`n[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
+        -SuiteName 'ARM64 kernel diagnostic suite'
+    Assert-Condition (-not $unexpectedSkipReport.Success -and $unexpectedSkipReport.UnexpectedSkipCount -eq 1) `
+        'An unclassified ARM64 SKIP must fail the harness.'
+    $missingDiagnosticReport = Get-KTestReport -Text "[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
+        -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @('[KTEST] boot handoff validation: PASS')
+    Assert-Condition (-not $missingDiagnosticReport.Success -and $missingDiagnosticReport.MissingRequiredDiagnostics.Count -eq 1) `
+        'A missing required ARM64 diagnostic must fail the harness.'
 
     $fatalRegex = [regex]::new('EXPECTED_FATAL_DIAGNOSTIC')
     $fatalReport = Get-KTestReport -Text '[FATAL] EXPECTED_FATAL_DIAGNOSTIC' -ExpectedFatalRegex $fatalRegex
-    Assert-Condition ($fatalReport.Success -and $fatalReport.Mode -eq 'ExpectedFatal') 'Expected-fatal diagnostics must use their separate success condition.'
+    Assert-Condition ($fatalReport.Success -and $fatalReport.Mode -eq 'ExpectedFatal') 'Expected-fatal mode must retain its separate success condition.'
 
     $powershellPath = (Get-Process -Id $PID).Path
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $powershellPath
-    $startInfo.Arguments = '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 10"'
+    $startInfo.ArgumentList.Add('-NoProfile')
+    $startInfo.ArgumentList.Add('-NonInteractive')
+    $startInfo.ArgumentList.Add('-Command')
+    $startInfo.ArgumentList.Add('Start-Sleep -Seconds 10')
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
@@ -177,14 +563,17 @@ function Invoke-SelfTest {
     $probe = [System.Diagnostics.Process]::new()
     $probe.StartInfo = $startInfo
     $probeLog = Join-Path ([System.IO.Path]::GetTempPath()) ("MyOS-KTest-timeout-{0}.log" -f [guid]::NewGuid().ToString('N'))
+    $stdoutTask = $null
+    $stderrTask = $null
     try {
         Assert-Condition $probe.Start() 'Could not start the synthetic timeout process.'
         $stdoutTask = $probe.StandardOutput.ReadToEndAsync()
         $stderrTask = $probe.StandardError.ReadToEndAsync()
-        $timeoutResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1
-        Assert-Condition ($timeoutResult.Reason -eq 'Timeout') 'A silent process must be classified as a timeout.'
-        $timeoutReport = Get-KTestReport -Text $timeoutResult.Text
-        Assert-Condition (-not $timeoutReport.Success) 'A timed-out run must fail the harness.'
+        $timeoutResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
+            -SuiteName 'ARM64 kernel diagnostic suite'
+        Assert-Condition ($timeoutResult.Reason -eq 'Timeout') 'A silent ARM64 process must be classified as a timeout.'
+        $timeoutReport = Get-KTestReport -Text $timeoutResult.Text -SuiteName 'ARM64 kernel diagnostic suite'
+        Assert-Condition (-not $timeoutReport.Success) 'A timed-out ARM64 run must fail the harness.'
     }
     finally {
         Stop-OwnedProcess -Process $probe
@@ -194,7 +583,7 @@ function Invoke-SelfTest {
         $probe.Dispose()
     }
 
-    Write-Output 'B02 harness self-tests passed: FAIL, missing marker, timeout, feature SKIP classification, and expected-fatal mode.'
+    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
 }
 
 if ($SelfTest) {
@@ -203,23 +592,69 @@ if ($SelfTest) {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
+    $ResultsDirectory = Join-Path $env:LOCALAPPDATA 'MyOSProj\KernelRegression'
+}
+if (-not (Test-Path -LiteralPath $ResultsDirectory -PathType Container)) {
+    New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
+}
+$ResultsDirectory = (Resolve-Path -LiteralPath $ResultsDirectory).Path
+
+if ($Architecture -eq 'ARM64') {
+    if ([string]::IsNullOrWhiteSpace($ImageDirectory)) {
+        $ImageDirectory = Join-Path $repoRoot 'bin\ARM64\Debug'
+    }
+    if ([string]::IsNullOrWhiteSpace($RunnerDirectory)) {
+        $RunnerDirectory = Join-Path $repoRoot 'Tools\x64\Debug\QemuRunner'
+    }
+    if ([string]::IsNullOrWhiteSpace($BuildCommand)) {
+        throw 'ARM64 captures require -BuildCommand so the current-source build invocation is retained in each result.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedFatalPattern)) {
+        throw 'Expected-fatal capture mode is supported only by the existing x64 direct-QEMU path.'
+    }
+    if ($Arm64Profiles.Count -eq 0) {
+        throw 'At least one ARM64 capture profile is required.'
+    }
+
+    $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
+    foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ImageDirectory $volume) -PathType Container)) {
+            throw "Required ARM64 boot volume directory is missing: $(Join-Path $ImageDirectory $volume)"
+        }
+    }
+    $sourceChanges = @(& git -C $repoRoot status --short -- Kernel LibKernel LibBoot LibCommon LibCPP Bootloader UEFI)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not verify the source worktree state before ARM64 regression capture.'
+    }
+    if ($sourceChanges.Count -gt 0) {
+        throw "ARM64 capture requires a clean kernel/boot source tree; found: $($sourceChanges -join '; ')"
+    }
+    $sourceRevision = (& git -C $repoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceRevision)) {
+        throw 'Could not resolve the ARM64 image source revision.'
+    }
+
+    $arm64Results = @()
+    foreach ($profile in $Arm64Profiles) {
+        $arm64Results += Invoke-Arm64RegressionCapture -Profile $profile -GicVersion $GicVersion `
+            -RunnerDirectory $RunnerDirectory -ImageDirectory $ImageDirectory -ResultsDirectory $ResultsDirectory `
+            -BuildCommand $BuildCommand -SourceRevision $sourceRevision -TimeoutSeconds $TimeoutSeconds
+    }
+    if (@($arm64Results | Where-Object { -not $_.Success }).Count -gt 0) {
+        exit 1
+    }
+    exit 0
+}
+
 if ([string]::IsNullOrWhiteSpace($ImageDirectory)) {
     $ImageDirectory = Join-Path $repoRoot 'bin\x64\Debug'
 }
 if ([string]::IsNullOrWhiteSpace($OvmfDirectory)) {
     $OvmfDirectory = Join-Path $repoRoot 'Tools\x64\QemuRunner\OVMF_BIN\Latest\x64\debug'
 }
-if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
-    $ResultsDirectory = Join-Path $env:LOCALAPPDATA 'MyOSProj\KernelRegression'
-}
-
 $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
 $OvmfDirectory = (Resolve-Path -LiteralPath $OvmfDirectory).Path
-if (-not (Test-Path -LiteralPath $ResultsDirectory -PathType Container)) {
-    New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
-}
-$ResultsDirectory = (Resolve-Path -LiteralPath $ResultsDirectory).Path
-
 foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
     if (-not (Test-Path -LiteralPath (Join-Path $ImageDirectory $volume) -PathType Container)) {
         throw "Required boot volume directory is missing: $(Join-Path $ImageDirectory $volume)"
@@ -243,6 +678,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedFatalPattern)) {
     $expectedFatalRegex = [regex]::new($ExpectedFatalPattern)
 }
 
+$allowedX64Skips = @('(?i)\b(AVX|YMM|XSAVE|TSC)\b', '(?i)\bAHCI\b')
 $allResults = @()
 foreach ($cpuModel in $CpuModels) {
     $runName = '{0}-{1}-{2}' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), $cpuModel, [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -281,16 +717,23 @@ foreach ($cpuModel in $CpuModels) {
 
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
+    $stdoutTask = $null
+    $stderrTask = $null
+    $processStarted = $false
     try {
         if (-not $process.Start()) {
             throw "Failed to start QEMU for CPU model '$cpuModel'."
         }
+        $processStarted = $true
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
-        $waitResult = Wait-QemuOutput -Process $process -SerialPath $serialPath -Timeout $TimeoutSeconds -ExpectedFatalRegex $expectedFatalRegex
+        $waitResult = Wait-QemuOutput -Process $process -SerialPath $serialPath -Timeout $TimeoutSeconds `
+            -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite'
     }
     finally {
-        Stop-OwnedProcess -Process $process
+        if ($processStarted) {
+            Stop-OwnedProcess -Process $process
+        }
     }
 
     $stdout = if ($null -ne $stdoutTask) { $stdoutTask.GetAwaiter().GetResult() } else { '' }
@@ -299,7 +742,8 @@ foreach ($cpuModel in $CpuModels) {
     [System.IO.File]::WriteAllText($stderrPath, $stderr, [System.Text.UTF8Encoding]::new($false))
 
     $serialText = Read-SerialText -Path $serialPath
-    $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex
+    $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex `
+        -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips
     if ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false
         $report.Message = "QEMU exceeded the $TimeoutSeconds-second timeout without the required completion marker."
@@ -318,6 +762,9 @@ foreach ($cpuModel in $CpuModels) {
         SkipCount = $report.SkipCount
         UnsupportedSkipCount = $report.UnsupportedSkipCount
         OtherSkipCount = $report.OtherSkipCount
+        ExpectedSkipLines = $report.ExpectedSkipLines
+        UnexpectedSkipCount = $report.UnexpectedSkipCount
+        UnexpectedSkipLines = $report.UnexpectedSkipLines
         FailCount = $report.FailCount
         SuiteMarker = $report.SuiteMarker
         ExpectedFatalObserved = $report.ExpectedFatalObserved

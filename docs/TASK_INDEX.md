@@ -11,25 +11,25 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task fi
 | 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Verified (ARM64 VMM, context, cooperative scheduler, process and filesystem diagnostics pass in QemuRunner) |
 | 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Verified (ARM64 no-framebuffer and framebuffer boots; x64 regression PASS) |
 | 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | VERIFIED (x64 `max`: 90 PASS/1 unsupported SKIP; `qemu64`: 87 PASS/4 unsupported SKIPs; ARM64 Debug: 25 PASS/0 SKIP) |
-| 2 | [L01 — Common executable image contract](Tasks/L01-common-executable-image-contract.md) | B01 | Verify |
+| 2 | [L01 — Common executable image contract](Tasks/L01-common-executable-image-contract.md) | B01 | Verification required |
 | 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verified (x64/ARM64 builds and runtime acceptance) |
-| 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verify |
+| 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verification required |
 | 3 | [B06 — Abstract virtual machine runner backend](Tasks/B06-abstract-virtual-machine-runner-backend.md) | B02 | Verify |
-| 3 | [B09 — Automate ARM64 kernel regression captures](Tasks/B09-automate-arm64-kernel-regression-captures.md) | B02, B03, B04 | Verify |
+| 3 | [B09 — Automate ARM64 kernel regression captures](Tasks/B09-automate-arm64-kernel-regression-captures.md) | B02, B03, B04 | Verified (ARM64 GICv3 baseline/no-framebuffer: 38/37 PASS; x64 max/qemu64 regressions PASS) |
 | 3 | [F01 — Deterministic disk image and AHCI read validation](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md) | B02 | Verify |
 | 3 | [I01 — Exception and interrupt source catalogue](Tasks/I01-exception-and-interrupt-source-catalogue.md) | B02 | Verified (x64 suite pass; fail-stop path source-reviewed) |
 | 3 | [L02 — PE32 and PE32+ image validation](Tasks/L02-pe32-and-pe32-image-validation.md) | L01 | Verify |
 | 3 | [L03 — ELF32 and ELF64 image validation](Tasks/L03-elf32-and-elf64-image-validation.md) | L01 | Verify |
 | 3 | [L08 — MyOS ABI metadata and toolchain probes](Tasks/L08-myos-abi-metadata-and-toolchain-probes.md) | L01 | Verify |
 | 3 | [M02 — Commit, decommit and protection changes](Tasks/M02-commit-decommit-and-protection-changes.md) | M01 | Verified (x64/ARM64 Debug/Release and runtime acceptance; SMP TLB follow-up: P04/P06) |
-| 3 | [M03 — Guarded kernel stacks](Tasks/M03-guarded-kernel-stacks.md) | M01 | IMPLEMENTED_UNVALIDATED (x64/ARM64 thread-stack diagnostics pass; ARM64 destructive fault fixture blocked by I05) |
+| 3 | [M03 — Guarded kernel stacks](Tasks/M03-guarded-kernel-stacks.md) | M01 | Verified (common x64/ARM64 thread-stack acceptance; destructive ARM64 fault fixture is an I05 criterion; shared gate remains open) |
 | 3 | [S01 — Persistent kernel idle and worker execution](Tasks/S01-persistent-kernel-idle-and-worker-execution.md) | B02 | Verify |
 | 4 | [B07 — Add VirtualBox x64 runner backend](Tasks/B07-add-virtualbox-x64-runner-backend.md) | B06 | Verify |
 | 4 | [B08 — Produce reusable deterministic VM disk images](Tasks/B08-produce-reusable-deterministic-vm-disk-images.md) | B04, F01 | Verify |
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |
 | 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | Verify |
 | 4 | [I03 — NMI and fatal exception diagnostics](Tasks/I03-nmi-and-fatal-exception-diagnostics.md) | I01, B02 | Verify |
-| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | IMPLEMENTED_UNVALIDATED (GICv3 ACPI, exception resume and virtual timer IRQ runtime PASS; GICv2 fallback and remaining acceptance checks pending) |
+| 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | IMPLEMENTED_UNVALIDATED (GICv3 runtime PASS; GICv2, full frame/guarded BSP stack validation, and destructive ARM64 guard-fault fixture pending) |
 | 4 | [I06 — Execution-context tracking and dispatch rules](Tasks/I06-execution-context-tracking-and-dispatch-rules.md) | I01 | Verify |
 | 4 | [L04 — Common image mapper and relocations](Tasks/L04-common-image-mapper-and-relocations.md) | L02, L03, M02 | Verify |
 | 4 | [M05 — Refcounted physical backing for shared mappings](Tasks/M05-refcounted-physical-backing-for-shared-mappings.md) | M02 | Verify |

@@ -4,7 +4,7 @@
 
 **Prerequisites:** M01
 
-**Wave:** 3 | **Status:** IMPLEMENTED_UNVALIDATED (thread-stack contract passes on x64 and ARM64; ARM64 destructive guard-fault fixture is blocked by I05)
+**Wave:** 3 | **Status:** VERIFIED (common thread-stack acceptance passes on x64 and ARM64; the separate ARM64 destructive guard-fault fixture belongs to I05)
 
 **Architecture scope:** `shared`; verify guarded thread-stack implementation and permissions on both x64 and ARM64. Do not make M03 depend on I05; I05 consumes this contract for ARM64 BSP exception/entry stacks. See the manifest gap entry for current ARM64 validation status.
 
@@ -29,8 +29,6 @@ Implement only the behavior specified below. Inspect these source areas first: V
 - [x] Both architectures demonstrate unmapped guards, supervisor permissions and correct stack lifetime. ARM64 destructive fault injection is separately recorded as BLOCKED under I05; the common checks are not weakened.
 - [x] Adjacent thread stacks do not alias.
 - [x] Failure injection releases all resources.
-- [ ] ARM64 destructive guard-fault fixture — BLOCKED by I05 guarded exception/entry-stack validation; follow-up: I05.
-
 - [x] Existing applicable x64 and ARM64 regression tests pass; exact profiles and captures are recorded above.
 - [x] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.
 
@@ -62,7 +60,7 @@ These corrections take precedence over older overlapping steps above; do not exp
   Result: `max` 103 PASS/1 unsupported SKIP/0 FAIL; `qemu64` 100 PASS/4 unsupported SKIPs/0 FAIL. Both reached the suite PASS marker and passed the guarded-stack mapping, permissions, lifetime, non-aliasing and allocation-rollback diagnostics. Captures: `%LOCALAPPDATA%\MyOSProj\M03\x64-debug-clean\20261210-100204-681-max-80df17e5` and `%LOCALAPPDATA%\MyOSProj\M03\x64-debug-clean\20261210-100217-013-qemu64-255480d9`. Both captured x64 `SYS\Kernel.bin` artifacts have SHA-256 `7FB78C60CD4BFE256B270BDBA922815BA22634692F1073242713D201DAA00F0B`. The normal x64 Debug rebuild confirmed the opt-in fault-probe trigger string is absent.
 - The isolated x64 lower-guard probe was built by setting `CL=/DMYOS_TEST_GUARDED_KERNEL_STACK_FAULT` and invoking `msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal` under the same `VsDevCmd.bat` setup. It was run with `& '.\Tests\run-kernel-regression.ps1' -QemuPath 'C:\Program Files\qemu\qemu-system-x86_64.exe' -ImageDirectory '.\bin\x64\Debug' -OvmfDirectory '.\Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug' -ResultsDirectory (Join-Path $env:LOCALAPPDATA 'MyOSProj\M03\x64-guard-fault') -CpuModels @('max') -TimeoutSeconds 180 -ExpectedFatalPattern 'MYOS KERNEL EXCEPTION: Page fault'`. It passed: 87 PASS/1 unsupported SKIP/0 FAIL, expected fatal observed. The serial log records vector 14, error `0x2`, and CR2 `0xFFFF800001400000`. Capture: `%LOCALAPPDATA%\MyOSProj\M03\x64-guard-fault\20261210-095350-222-max-53af4afd\serial.log`; the test image's `Kernel.bin` SHA-256 is `65F45A7CC7AE3B3A33F89A74D9704C406ED2AFE9F6DDB0E662F02FECD182764A`.
 - ARM64 Debug used `Start-Process -FilePath (Join-Path $stage 'QemuRunner.exe') -ArgumentList @('ARM64','debug','A:\Dev\Projects\MyOSProj\bin\ARM64\Debug') -WorkingDirectory $stage`, with `$stage = Join-Path $env:LOCALAPPDATA 'MyOSProj\M03\arm64-debug'`, isolated staging and writable OVMF variables. The QEMU profile was `virt,gic-version=3`, `cortex-a710`, TCG, one CPU, 4096 MiB, headless (`-display none`) with no `ramfb` and `HaltOnStart=false`. Result: 37 PASS/0 SKIP/0 FAIL, aggregate suite PASS; the stack mapping, allocation rollback, thread-context rollback, disjointness and quiescent-release diagnostics all passed. Capture: `%LOCALAPPDATA%\MyOSProj\M03\arm64-debug\qemu_20261210-095103.log`; resolved command: `%LOCALAPPDATA%\MyOSProj\M03\arm64-debug\qemu_command_20261210_095103.txt`; Debug `Kernel.bin` SHA-256: `3C61AD54A3508DEAED33B4EE0062EE633926D7746D78B91CC7589D5A640AC61F`. QemuRunner exited `0xC000013A` after the suite marker was captured, and the QEMU child was stopped by its recorded PID; this is runner teardown, not a KTest failure.
-- The ARM64 destructive guard-fault fixture was not run. I05 still has an unchecked acceptance criterion for guarded BSP exception/entry-stack lifetime and protections; track this specific fixture as BLOCKED under I05. ARM64 non-destructive guard, permission, lifetime, allocation-failure and non-aliasing checks passed. This does not make M03 depend on I05 or close the wider `guarded_stacks` gate, which also includes M08 and M09.
+- The ARM64 destructive guard-fault fixture was not run and is assigned to I05, where it depends on validated guarded BSP exception/entry-stack lifetime and protections. ARM64 non-destructive guard, permission, lifetime, allocation-failure and non-aliasing checks pass the common M03 acceptance. M03 does not depend on I05; the wider `guarded_stacks` gate remains open until M08, I05 and M09 also satisfy their scopes.
 
 ## Execution and stop rules
 - Check HEAD and prerequisite evidence first. If the code is already present, verify rather than rewrite. If prerequisites are absent, report the missing ID and stop.
