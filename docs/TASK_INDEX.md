@@ -10,9 +10,9 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task fi
 | 2 | [B02 — Automate kernel regression captures](Tasks/B02-automate-kernel-regression-captures.md) | B01 | Verified |
 | 2 | [B03 — Fix ARM64 EFI build and boot baseline](Tasks/B03-fix-arm64-efi-build-and-boot-baseline.md) | B01 | Verified (ARM64 VMM, context, cooperative scheduler, process and filesystem diagnostics pass in QemuRunner) |
 | 2 | [B04 — Audit boot handoff and optional resources](Tasks/B04-audit-boot-handoff-and-optional-resources.md) | B01 | Verified (ARM64 no-framebuffer and framebuffer boots; x64 regression PASS) |
-| 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | IMPLEMENTED_UNVALIDATED (x64 and ARM64 suites pass; exact x64 CPU model and qemu64/max evidence pending) |
+| 2 | [B05 — Freestanding CRT and dependency audit](Tasks/B05-freestanding-crt-and-dependency-audit.md) | B01 | VERIFIED (x64 `max`: 90 PASS/1 unsupported SKIP; `qemu64`: 87 PASS/4 unsupported SKIPs; ARM64 Debug: 25 PASS/0 SKIP) |
 | 2 | [L01 — Common executable image contract](Tasks/L01-common-executable-image-contract.md) | B01 | Verify |
-| 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verify |
+| 2 | [M01 — Virtual address range reservation](Tasks/M01-virtual-address-range-reservation.md) | B01 | Verified (x64/ARM64 builds and runtime acceptance) |
 | 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verify |
 | 3 | [B06 — Abstract virtual machine runner backend](Tasks/B06-abstract-virtual-machine-runner-backend.md) | B02 | Verify |
 | 3 | [B09 — Automate ARM64 kernel regression captures](Tasks/B09-automate-arm64-kernel-regression-captures.md) | B02, B03, B04 | Verify |
@@ -21,8 +21,8 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 163 separate task fi
 | 3 | [L02 — PE32 and PE32+ image validation](Tasks/L02-pe32-and-pe32-image-validation.md) | L01 | Verify |
 | 3 | [L03 — ELF32 and ELF64 image validation](Tasks/L03-elf32-and-elf64-image-validation.md) | L01 | Verify |
 | 3 | [L08 — MyOS ABI metadata and toolchain probes](Tasks/L08-myos-abi-metadata-and-toolchain-probes.md) | L01 | Verify |
-| 3 | [M02 — Commit, decommit and protection changes](Tasks/M02-commit-decommit-and-protection-changes.md) | M01 | Verify |
-| 3 | [M03 — Guarded kernel stacks](Tasks/M03-guarded-kernel-stacks.md) | M01 | Verify |
+| 3 | [M02 — Commit, decommit and protection changes](Tasks/M02-commit-decommit-and-protection-changes.md) | M01 | Verified (x64/ARM64 Debug/Release and runtime acceptance; SMP TLB follow-up: P04/P06) |
+| 3 | [M03 — Guarded kernel stacks](Tasks/M03-guarded-kernel-stacks.md) | M01 | IMPLEMENTED_UNVALIDATED (x64/ARM64 thread-stack diagnostics pass; ARM64 destructive fault fixture blocked by I05) |
 | 3 | [S01 — Persistent kernel idle and worker execution](Tasks/S01-persistent-kernel-idle-and-worker-execution.md) | B02 | Verify |
 | 4 | [B07 — Add VirtualBox x64 runner backend](Tasks/B07-add-virtualbox-x64-runner-backend.md) | B06 | Verify |
 | 4 | [B08 — Produce reusable deterministic VM disk images](Tasks/B08-produce-reusable-deterministic-vm-disk-images.md) | B04, F01 | Verify |

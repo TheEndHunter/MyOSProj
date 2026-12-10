@@ -41,13 +41,13 @@ namespace
 
 	constexpr UINTN MaximumKernelThreads = Kernel::System::Processes::ThreadManager::MaximumThreadCount;
 	constexpr UINTN KernelThreadStackPages = 4;
-#if defined(KERNEL_ARCH_X64)
-	constexpr UINTN SchedulerStackPages = 4;
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	using Kernel::Memory::KernelStack;
 	KernelStack KernelThreadStacks[MaximumKernelThreads];
+#endif
+#if defined(KERNEL_ARCH_X64)
+	constexpr UINTN SchedulerStackPages = 4;
 	KernelStack SchedulerStack;
-#else
-	constexpr UINTN KernelThreadAllocationPages = KernelThreadStackPages;
 #endif
 
 	struct KernelThread
@@ -60,7 +60,7 @@ namespace
 		KernelThreadEntry Entry = nullptr;
 		VOID_PTR Argument = nullptr;
 		VOID_PTR Stack = nullptr;
-#if defined(KERNEL_ARCH_X64)
+	#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		BOOLEAN StackContextRetained = FALSE;
 #endif
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
@@ -168,7 +168,7 @@ namespace
 			? ThreadManagerStatus::Success : ThreadManagerStatus::ProcessFailure;
 	}
 
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	KernelStack& GetThreadStackOwner(KernelThread& thread)
 	{
 		const UINTN threadIndex = static_cast<UINTN>(&thread - Threads);
@@ -299,7 +299,7 @@ namespace
 
 	CpuArchitectureStatus InitializeThreadContext(KernelThread& thread)
 	{
-		constexpr UINTN stackSize = KernelThreadStackPages * 4096;
+		constexpr UINTN stackSize = KernelThreadStackPages * Kernel::Memory::VirtualMemoryPageSize;
 		return CpuArchitecture::InitializeContext(&thread.Context, thread.Stack, stackSize,
 			&KernelThreadEntryTrampoline, &thread, &SchedulerContext);
 	}
@@ -409,24 +409,10 @@ namespace Kernel::System::Processes
 		}
 
 		ThreadManagerStatus stackAllocationStatus = ThreadManagerStatus::Success;
-#if defined(KERNEL_ARCH_X64)
 		stackAllocationStatus = injectStackAllocationFailure
 			? ThreadManagerStatus::OutOfMemory : AllocateThreadStackResources(*thread);
-#else
-		thread->Stack = injectStackAllocationFailure
-			? nullptr : PageAllocator::AllocatePagesZeroed(KernelThreadAllocationPages);
-		if (thread->Stack == nullptr)
-		{
-			const Kernel::Memory::Status allocatorStatus = PageAllocator::GetLastStatus();
-			stackAllocationStatus = allocatorStatus == Kernel::Memory::Status::NotInitialized
-				? ThreadManagerStatus::NotInitialized : ThreadManagerStatus::OutOfMemory;
-			if (injectStackAllocationFailure)
-				stackAllocationStatus = ThreadManagerStatus::OutOfMemory;
-		}
-#endif
 		if (stackAllocationStatus != ThreadManagerStatus::Success)
 		{
-#if defined(KERNEL_ARCH_X64)
 			const ThreadManagerStatus cleanupStatus = ReleaseThreadStackResources(*thread);
 			if (cleanupStatus != ThreadManagerStatus::Success)
 			{
@@ -438,7 +424,6 @@ namespace Kernel::System::Processes
 				*threadId = thread->Id;
 				return cleanupStatus;
 			}
-#endif
 			const ProcessStatus referenceStatus = processId == 0
 				? ProcessStatus::Success : ProcessManager::ReleaseThreadReference(processId);
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -458,7 +443,6 @@ namespace Kernel::System::Processes
 			? CpuArchitectureStatus::InvalidParameters : InitializeThreadContext(*thread);
 		if (contextStatus != CpuArchitectureStatus::Success)
 		{
-#if defined(KERNEL_ARCH_X64)
 			const ThreadManagerStatus releaseStatus = ReleaseThreadStackResources(*thread);
 			if (releaseStatus != ThreadManagerStatus::Success)
 			{
@@ -471,20 +455,6 @@ namespace Kernel::System::Processes
 				*threadId = thread->Id;
 				return releaseStatus;
 			}
-#else
-			if (PageAllocator::FreePages(thread->Stack, KernelThreadAllocationPages) != Kernel::Memory::Status::Success)
-			{
-				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-				if (lock.Acquired())
-				{
-					thread->FaultStatus = ThreadManagerStatus::AllocatorFailure;
-					thread->State = KernelThreadState::Faulted;
-				}
-				*threadId = thread->Id;
-				return ThreadManagerStatus::AllocatorFailure;
-			}
-			thread->Stack = nullptr;
-#endif
 			const ProcessStatus referenceStatus = processId == 0
 				? ProcessStatus::Success : ProcessManager::ReleaseThreadReference(processId);
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -875,7 +845,6 @@ namespace Kernel::System::Processes
 
 			if (stackToFree != nullptr)
 			{
-#if defined(KERNEL_ARCH_X64)
 				const ThreadManagerStatus freeStatus = ReleaseThreadStackResources(*nextThread);
 				if (freeStatus != ThreadManagerStatus::Success)
 				{
@@ -888,21 +857,6 @@ namespace Kernel::System::Processes
 					IsSchedulerRunning = FALSE;
 					return freeStatus;
 				}
-#else
-				const Kernel::Memory::Status freeStatus =
-					PageAllocator::FreePages(stackToFree, KernelThreadAllocationPages);
-				if (freeStatus != Kernel::Memory::Status::Success)
-				{
-					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-					if (!lock.Acquired())
-						return ThreadManagerStatus::UnsupportedArchitecture;
-					nextThread->FaultStatus = ThreadManagerStatus::AllocatorFailure;
-					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
-					IsSchedulerRunning = FALSE;
-					return ThreadManagerStatus::AllocatorFailure;
-				}
-#endif
 				const ProcessStatus processStatus = processReferenceToRelease == 0
 					? ProcessStatus::Success
 					: ProcessManager::ReleaseThreadReference(processReferenceToRelease);
@@ -1494,7 +1448,6 @@ namespace Kernel::System::Processes
 			thread->State = KernelThreadState::Reaping;
 		}
 
-#if defined(KERNEL_ARCH_X64)
 		const ThreadManagerStatus stackCleanupStatus = ReleaseThreadStackResources(*thread);
 		if (stackCleanupStatus != ThreadManagerStatus::Success)
 		{
@@ -1505,22 +1458,6 @@ namespace Kernel::System::Processes
 			thread->State = KernelThreadState::Faulted;
 			return stackCleanupStatus;
 		}
-#else
-		if (stack != nullptr)
-		{
-			const Kernel::Memory::Status freeStatus =
-				PageAllocator::FreePages(stack, KernelThreadAllocationPages);
-			if (freeStatus != Kernel::Memory::Status::Success)
-			{
-				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-				if (!lock.Acquired())
-					return ThreadManagerStatus::UnsupportedArchitecture;
-				thread->FaultStatus = ThreadManagerStatus::AllocatorFailure;
-				thread->State = KernelThreadState::Faulted;
-				return ThreadManagerStatus::AllocatorFailure;
-			}
-		}
-#endif
 		const ProcessStatus processStatus = processId == 0
 			? ProcessStatus::Success : ProcessManager::ReleaseThreadReference(processId);
 		Kernel::System::Synchronization::ScopedIrqSpinLock finalizeLock(ThreadLock);
@@ -1608,7 +1545,7 @@ namespace Kernel::System::Processes
 			interruptsExited.InterruptNesting == before.InterruptNesting;
 	}
 
-#if defined(KERNEL_ARCH_X64)
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 	ThreadManagerStatus ThreadManager::GetStackBoundsForTesting(KernelThreadId threadId,
 		KernelThreadStackBoundsForTesting* bounds)
 	{
@@ -1633,6 +1570,7 @@ namespace Kernel::System::Processes
 		return ThreadManagerStatus::Success;
 	}
 
+#if defined(KERNEL_ARCH_X64)
 	ThreadManagerStatus ThreadManager::GetSchedulerStackBoundsForTesting(
 		KernelSchedulerStackBoundsForTesting* bounds)
 	{
@@ -1648,6 +1586,7 @@ namespace Kernel::System::Processes
 		*bounds = LastSchedulerStackBounds;
 		return ThreadManagerStatus::Success;
 	}
+#endif
 #endif
 #endif
 }

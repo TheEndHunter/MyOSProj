@@ -23,6 +23,12 @@ namespace
 	Kernel::System::Synchronization::SpinLock AllocatorLock;
 	BOOLEAN IsInitialized = FALSE;
 	Kernel::Memory::Status LastStatus = Kernel::Memory::Status::NotInitialized;
+#if defined(_DEBUG)
+	UINTN UserPageAllocationFailureCountdown = 0;
+	BOOLEAN UserPageAllocationFailureArmed = FALSE;
+	UINTN PageAllocationFailureCountdown = 0;
+	BOOLEAN PageAllocationFailureArmed = FALSE;
+#endif
 
 	BOOLEAN InsertFreeRange(UINTN start, UINTN pageCount)
 	{
@@ -289,6 +295,13 @@ namespace Kernel::Memory
 			return LastStatus = Status::NotInitialized;
 		if (page.Address != nullptr)
 			return LastStatus = Status::InvalidParameters;
+#if defined(_DEBUG)
+		if (UserPageAllocationFailureArmed && UserPageAllocationFailureCountdown == 0)
+		{
+			UserPageAllocationFailureArmed = FALSE;
+			return LastStatus = Status::OutOfMemory;
+		}
+#endif
 
 		VOID_PTR allocation = AllocatePagesFromFreeList(1, 0, FALSE);
 		if (allocation == nullptr)
@@ -296,8 +309,48 @@ namespace Kernel::Memory
 		for (UINTN index = 0; index < PageSize; ++index)
 			static_cast<UINT8*>(allocation)[index] = 0;
 		page.Address = allocation;
+#if defined(_DEBUG)
+		if (UserPageAllocationFailureArmed)
+			--UserPageAllocationFailureCountdown;
+#endif
 		return LastStatus = Status::Success;
 	}
+
+#if defined(_DEBUG)
+	Status PageAllocator::FailUserPageAllocationAfterForTesting(UINTN successfulAllocationsBeforeFailure)
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		if (!IsInitialized)
+			return LastStatus = Status::NotInitialized;
+		UserPageAllocationFailureCountdown = successfulAllocationsBeforeFailure;
+		UserPageAllocationFailureArmed = TRUE;
+		return LastStatus = Status::Success;
+	}
+
+	VOID PageAllocator::ClearUserPageAllocationFailureForTesting()
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		UserPageAllocationFailureCountdown = 0;
+		UserPageAllocationFailureArmed = FALSE;
+	}
+
+	Status PageAllocator::FailPageAllocationAfterForTesting(UINTN successfulAllocationsBeforeFailure)
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		if (!IsInitialized)
+			return LastStatus = Status::NotInitialized;
+		PageAllocationFailureCountdown = successfulAllocationsBeforeFailure;
+		PageAllocationFailureArmed = TRUE;
+		return LastStatus = Status::Success;
+	}
+
+	VOID PageAllocator::ClearPageAllocationFailureForTesting()
+	{
+		Kernel::System::Synchronization::ScopedLock lock(AllocatorLock);
+		PageAllocationFailureCountdown = 0;
+		PageAllocationFailureArmed = FALSE;
+	}
+#endif
 
 	Status PageAllocator::Initialize(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
@@ -414,8 +467,19 @@ namespace Kernel::Memory
 			return LastStatus = Status::NotInitialized, nullptr;
 		if (pageCount == 0 || pageCount > static_cast<UINTN>(-1) / PageSize)
 			return LastStatus = Status::InvalidParameters, nullptr;
+#if defined(_DEBUG)
+		if (PageAllocationFailureArmed && PageAllocationFailureCountdown == 0)
+		{
+			PageAllocationFailureArmed = FALSE;
+			return LastStatus = Status::OutOfMemory, nullptr;
+		}
+#endif
 		VOID_PTR allocation = AllocatePagesFromFreeList(pageCount, 0, FALSE);
 		LastStatus = allocation == nullptr ? Status::OutOfMemory : Status::Success;
+#if defined(_DEBUG)
+		if (allocation != nullptr && PageAllocationFailureArmed)
+			--PageAllocationFailureCountdown;
+#endif
 		return allocation;
 	}
 

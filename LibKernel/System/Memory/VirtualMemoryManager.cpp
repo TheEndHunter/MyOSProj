@@ -60,6 +60,7 @@ namespace
 	UINT64 KernelRootPhysicalAddress = 0;
 	UINT64 PhysicalAddressMask = 0;
 	UINT8 UserPml4Index = 0;
+	UINT64 NextAddressSpaceGeneration = 1;
 	BOOLEAN IsInitialized = FALSE;
 
 	UINT64* GetPageTable(UINT64 physicalAddress)
@@ -795,6 +796,9 @@ namespace Kernel::Memory
 		addressSpace.UserPml4Index = UserPml4Index;
 		addressSpace.UserAddressBase = static_cast<UINT64>(UserPml4Index) * Pml4EntrySpan;
 		addressSpace.UserAddressSize = Pml4EntrySpan;
+		addressSpace.Generation = NextAddressSpaceGeneration++;
+		if (NextAddressSpaceGeneration == 0)
+			NextAddressSpaceGeneration = 1;
 		addressSpace.IsValid = TRUE;
 		return VirtualMemoryStatus::Success;
 #else
@@ -826,6 +830,7 @@ namespace Kernel::Memory
 		addressSpace.UserAddressBase = 0;
 		addressSpace.UserAddressSize = 0;
 		addressSpace.UserPml4Index = 0;
+		addressSpace.Generation = 0;
 		addressSpace.IsValid = FALSE;
 		return VirtualMemoryStatus::Success;
 #else
@@ -932,6 +937,107 @@ namespace Kernel::Memory
 #else
 		(void)addressSpace;
 		(void)virtualAddress;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::GetUserPagePermissions(const AddressSpace& addressSpace,
+		UINT64 virtualAddress, PagePermissions* permissions)
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (permissions == nullptr)
+			return VirtualMemoryStatus::InvalidParameters;
+		*permissions = PagePermissions::None;
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if (!IsValidUserAddressSpace(addressSpace) || (virtualAddress & PageOffsetMask) != 0)
+			return VirtualMemoryStatus::InvalidParameters;
+		if (virtualAddress < addressSpace.UserAddressBase ||
+			virtualAddress - addressSpace.UserAddressBase >= addressSpace.UserAddressSize)
+			return VirtualMemoryStatus::AddressOutOfRange;
+
+		VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+		const UINT64* pageEntry = GetUserPageTable(addressSpace, virtualAddress, FALSE, &tableStatus);
+		if (pageEntry == nullptr)
+			return tableStatus;
+		if ((*pageEntry & PageTablePresent) == 0)
+			return VirtualMemoryStatus::AddressNotMapped;
+		if ((*pageEntry & (PageTableUser | PageTableOwnedUserPage)) !=
+			(PageTableUser | PageTableOwnedUserPage))
+			return VirtualMemoryStatus::InvalidParameters;
+
+		UINT8 permissionBits = 0;
+		if ((*pageEntry & PageTableWritable) != 0)
+			permissionBits |= static_cast<UINT8>(PagePermissions::Writable);
+		if ((*pageEntry & PageTableNoExecute) == 0)
+			permissionBits |= static_cast<UINT8>(PagePermissions::Executable);
+		*permissions = static_cast<PagePermissions>(permissionBits);
+		return VirtualMemoryStatus::Success;
+#else
+		(void)addressSpace;
+		(void)virtualAddress;
+		(void)permissions;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::ProtectUserPageRange(AddressSpace& addressSpace,
+		UINT64 baseAddress, UINTN pageCount, PagePermissions permissions)
+	{
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		const UINT8 permissionBits = static_cast<UINT8>(permissions);
+		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable) |
+			static_cast<UINT8>(PagePermissions::Executable);
+		if (!IsValidUserAddressSpace(addressSpace) || pageCount == 0 ||
+			(baseAddress & PageOffsetMask) != 0 || pageCount > static_cast<UINTN>(-1) / PageSize ||
+			(permissionBits & ~SupportedPermissionBits) != 0 ||
+			(permissionBits & SupportedPermissionBits) == SupportedPermissionBits)
+			return VirtualMemoryStatus::InvalidParameters;
+		const UINT64 rangeSize = static_cast<UINT64>(pageCount) * PageSize;
+		if (baseAddress < addressSpace.UserAddressBase ||
+			baseAddress - addressSpace.UserAddressBase >= addressSpace.UserAddressSize ||
+			rangeSize > addressSpace.UserAddressSize - (baseAddress - addressSpace.UserAddressBase))
+			return VirtualMemoryStatus::AddressOutOfRange;
+
+		for (UINTN pageIndex = 0; pageIndex < pageCount; ++pageIndex)
+		{
+			VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+			const UINT64* pageEntry = GetUserPageTable(addressSpace,
+				baseAddress + static_cast<UINT64>(pageIndex) * PageSize, FALSE, &tableStatus);
+			if (pageEntry == nullptr)
+				return tableStatus;
+			if ((*pageEntry & PageTablePresent) == 0)
+				return VirtualMemoryStatus::AddressNotMapped;
+			if ((*pageEntry & (PageTableUser | PageTableOwnedUserPage)) !=
+				(PageTableUser | PageTableOwnedUserPage))
+				return VirtualMemoryStatus::InvalidParameters;
+		}
+
+		const BOOLEAN isActive = GetCurrentRoot() == addressSpace.PageTableRoot;
+		for (UINTN pageIndex = 0; pageIndex < pageCount; ++pageIndex)
+		{
+			const UINT64 virtualAddress = baseAddress + static_cast<UINT64>(pageIndex) * PageSize;
+			VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+			UINT64* pageEntry = GetUserPageTable(addressSpace, virtualAddress, FALSE, &tableStatus);
+			UINT64 updatedEntry = *pageEntry & ~(PageTableWritable | PageTableNoExecute);
+			if ((permissionBits & static_cast<UINT8>(PagePermissions::Writable)) != 0)
+				updatedEntry |= PageTableWritable;
+			if ((permissionBits & static_cast<UINT8>(PagePermissions::Executable)) == 0)
+				updatedEntry |= PageTableNoExecute;
+			*pageEntry = updatedEntry;
+			if (isActive)
+				__invlpg(reinterpret_cast<VOID_PTR>(static_cast<UINTN>(virtualAddress)));
+		}
+		return VirtualMemoryStatus::Success;
+#else
+		(void)addressSpace;
+		(void)baseAddress;
+		(void)pageCount;
+		(void)permissions;
 		return VirtualMemoryStatus::UnsupportedArchitecture;
 #endif
 	}
@@ -1063,6 +1169,40 @@ namespace Kernel::Memory
 		return VirtualMemoryStatus::Success;
 #else
 		(void)virtualAddress;
+		return VirtualMemoryStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	VirtualMemoryStatus VirtualMemoryManager::GetKernelPagePermissions(UINT64 virtualAddress,
+		PagePermissions* permissions)
+	{
+#if defined(KERNEL_ARCH_X64)
+		if (permissions == nullptr)
+			return VirtualMemoryStatus::InvalidParameters;
+		*permissions = PagePermissions::None;
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return VirtualMemoryStatus::NotInitialized;
+		if ((virtualAddress & PageOffsetMask) != 0)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		VirtualMemoryStatus tableStatus = VirtualMemoryStatus::Success;
+		const UINT64* pageEntry = GetKernelPageTableEntry(virtualAddress, FALSE, &tableStatus);
+		if (pageEntry == nullptr)
+			return tableStatus;
+		if ((*pageEntry & (PageTablePresent | PageTableUser)) != PageTablePresent)
+			return VirtualMemoryStatus::AddressNotMapped;
+
+		UINT8 permissionBits = 0;
+		if ((*pageEntry & PageTableWritable) != 0)
+			permissionBits |= static_cast<UINT8>(PagePermissions::Writable);
+		if ((*pageEntry & PageTableNoExecute) == 0)
+			permissionBits |= static_cast<UINT8>(PagePermissions::Executable);
+		*permissions = static_cast<PagePermissions>(permissionBits);
+		return VirtualMemoryStatus::Success;
+#else
+		(void)virtualAddress;
+		(void)permissions;
 		return VirtualMemoryStatus::UnsupportedArchitecture;
 #endif
 	}

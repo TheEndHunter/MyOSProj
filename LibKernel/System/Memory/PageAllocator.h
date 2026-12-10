@@ -96,5 +96,11 @@ namespace Kernel::Memory
 		static VOID_PTR AllocatePagesZeroedBelow(UINTN pageCount, UINT64 addressLimitExclusive);
 		static Status FreePages(VOID_PTR address, UINTN pageCount);
 		static Status GetLastStatus();
+#if defined(_DEBUG)
+		static Status FailUserPageAllocationAfterForTesting(UINTN successfulAllocationsBeforeFailure);
+		static VOID ClearUserPageAllocationFailureForTesting();
+		static Status FailPageAllocationAfterForTesting(UINTN successfulAllocationsBeforeFailure);
+		static VOID ClearPageAllocationFailureForTesting();
+#endif
 	};
 }

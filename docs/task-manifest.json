@@ -156,7 +156,7 @@
       "file": "Tasks/B01-restore-reproducible-build-matrix.md",
       "prerequisites": [],
       "wave": 1,
-      "status": "VERIFIED",
+      "status": "IMPLEMENTED_UNVALIDATED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B01",
@@ -344,7 +344,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "IMPLEMENTED_UNVALIDATED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#B05"
@@ -359,23 +359,23 @@
         "x64": {
           "implementation": "IMPLEMENTED",
           "build": "PASS",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Post-fix suite reported, CPU model unidentified; both max/qemu64 current-source captures outstanding.",
+          "runtime": "PASS",
+          "evidenceNote": "Current-source Debug max: 90 PASS/1 unsupported SKIP/0 FAIL; qemu64: 87 PASS/4 unsupported SKIPs/0 FAIL. Both completed the suite on tested commit 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
             "document": "Tasks/B05-freestanding-crt-and-dependency-audit.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "type": "CURRENT_SOURCE_RUN"
           }
         },
         "ARM64": {
           "implementation": "IMPLEMENTED",
           "build": "PASS",
           "runtime": "PASS",
-          "evidenceNote": "Reported Debug CRT and scheduler diagnostics passed; build matrix recorded; not an independent rerun.",
+          "evidenceNote": "Fresh Debug build and QemuRunner runtime on tested commit 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4: 25 PASS/0 SKIP/0 FAIL, including CRT exactly-once and context/thread diagnostics.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
             "document": "Tasks/B05-freestanding-crt-and-dependency-audit.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
@@ -384,10 +384,10 @@
         {
           "architecture": "x64",
           "feature": "Current-source CPU-model regression captures",
-          "status": "UNVALIDATED",
+          "status": "RESOLVED",
           "followUpTask": "B05",
           "acceptanceCriteria": "Fresh x64 Debug max and qemu64 suite completion, capacity/preemption checks and serial logs.",
-          "reason": "Post-fix reported CPU model unidentified; stale captures excluded."
+          "reason": "Current-source max and qemu64 captures completed with suite markers and zero failures."
         }
       ]
     },
@@ -399,7 +399,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
@@ -432,7 +432,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M01"
@@ -446,24 +446,24 @@
       "architectureStatus": {
         "x64": {
           "implementation": "IMPLEMENTED",
-          "build": "NOT_ASSESSED",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Previously recorded kernel virtual range and stack tests; full M01 acceptance not reassessed.",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native x64 Debug/Release builds PASS. Current working-tree Debug max: 95 PASS/1 unsupported SKIP/0 FAIL; qemu64: 92 PASS/4 unsupported SKIPs/0 FAIL, both with suite markers. M01 reservation diagnostics PASS; tested source is based on 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4 and includes uncommitted Kernel.cpp changes.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M01-virtual-address-range-reservation.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         },
         "ARM64": {
           "implementation": "IMPLEMENTED",
-          "build": "NOT_ASSESSED",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Previously recorded shared kernel mapping and guarded stack tests; full M01 acceptance not reassessed.",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native ARM64 Debug/Release builds PASS. Current working-tree Debug QemuRunner GICv3: 28 PASS/0 SKIP/0 FAIL with aggregate suite PASS; M01 reservation, mapped-release, boundary and older-clone checks PASS. Tested source is based on 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4 and includes uncommitted Kernel.cpp changes.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M01-virtual-address-range-reservation.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
@@ -478,7 +478,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O01"
@@ -762,7 +762,7 @@
         "M01"
       ],
       "wave": 3,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M02"
@@ -775,16 +775,29 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native x64 Debug/Release builds PASS. Current-source Debug QEMU max: 100 PASS/1 unsupported SKIP/0 FAIL; qemu64: 97 PASS/4 unsupported SKIPs/0 FAIL, both with suite markers. All M02 diagnostics PASS. Tested source is based on 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4 and includes uncommitted M02 changes.",
+          "evidenceRef": {
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M02-commit-decommit-and-protection-changes.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native ARM64 Debug/Release builds PASS. Current-source Debug QemuRunner GICv3: 33 PASS/0 SKIP/0 FAIL with aggregate suite PASS; all M02 diagnostics PASS. Tested source is based on 8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4 and includes uncommitted M02 changes.",
+          "evidenceRef": {
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M02-commit-decommit-and-protection-changes.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
+      "parityScopeNote": "Shared commit/decommit/protection semantics and diagnostics pass on x64 and ARM64. SMP remote TLB shootdown/address-space quiescence remains outside M02 and is tracked by P04 (x64) and P06 (ARM64).",
       "parityGaps": []
     },
     {
@@ -795,7 +808,7 @@
         "M01"
       ],
       "wave": 3,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "IMPLEMENTED_UNVALIDATED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#M03",
@@ -810,24 +823,24 @@
       "architectureStatus": {
         "x64": {
           "implementation": "IMPLEMENTED",
-          "build": "NOT_ASSESSED",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Guarded thread stacks present; current continuation-based preemption removed separate resume stacks. Verify current task criteria.",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "ThreadManager uses guarded KernelStack ownership. Debug/Release builds pass; QEMU max and qemu64 pass all guarded-stack diagnostics. The isolated lower-guard probe reports the expected x64 page fault. Current-source captures and artifact hashes are in the M03 task record.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M03-guarded-kernel-stacks.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         },
         "ARM64": {
-          "implementation": "PARTIAL",
-          "build": "NOT_ASSESSED",
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
           "runtime": "PARTIAL",
-          "evidenceNote": "Guarded stack allocator tested; actual scheduler/thread stack integration remains to verify or complete.",
+          "evidenceNote": "ThreadManager uses guarded KernelStack ownership. Debug/Release builds and current-source QemuRunner GICv3 runtime diagnostics pass, including permissions, unmapped guards, failure rollback, lifetime and non-aliasing. The destructive guard-fault fixture remains blocked by unverified I05 guarded exception/entry-stack acceptance.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "8506c1d4b5a7aeeb0d452d2c93bbfe29c45320c4",
+            "document": "Tasks/M03-guarded-kernel-stacks.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
@@ -835,11 +848,11 @@
       "parityGaps": [
         {
           "architecture": "ARM64",
-          "feature": "Guarded kernel thread stack integration",
-          "status": "UNVALIDATED",
-          "followUpTask": "M03",
-          "acceptanceCriteria": "Verify or migrate actual thread stacks to guarded supervisor NX mappings and retain until context quiescence.",
-          "reason": "Allocator exists; equivalent thread integration not established."
+          "feature": "Destructive guarded-thread-stack fault fixture",
+          "status": "BLOCKED",
+          "followUpTask": "I05",
+          "acceptanceCriteria": "After I05 validates guarded ARM64 BSP exception/entry-stack lifetime and protections, run an isolated lower-guard write against an ARM64 thread stack and capture the expected fail-stop diagnostic.",
+          "reason": "ARM64 non-destructive thread-stack guard, permission, lifetime, rollback and non-aliasing diagnostics pass. The fault fixture was not run because I05's guarded exception/entry-stack acceptance remains unchecked."
         }
       ]
     },
