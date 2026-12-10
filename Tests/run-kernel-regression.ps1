@@ -23,6 +23,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $persistentExecutionDiagnostic = '[KTEST] persistent kernel idle and worker execution: PASS'
 
+function Remove-KTestAnsi {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    [regex]::Replace($Text, '\x1b\[[0-?]*[ -/]*[@-~]', '')
+}
+
 function Read-SerialText {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -38,7 +44,7 @@ function Read-SerialText {
     try {
         $reader = [System.IO.StreamReader]::new($stream)
         try {
-            return $reader.ReadToEnd()
+            return Remove-KTestAnsi -Text $reader.ReadToEnd()
         }
         finally {
             $reader.Dispose()
@@ -58,6 +64,7 @@ function Get-KTestReport {
         [string[]]$RequiredDiagnostics = @()
     )
 
+    $Text = Remove-KTestAnsi -Text $Text
     $suiteMarkerText = '[KTEST] {0}: PASS' -f $SuiteName
     $suiteMarkerPattern = '(?m)^' + [regex]::Escape($suiteMarkerText) + '\s*$'
     $statusMatches = [regex]::Matches($Text, '(?m)^\[KTEST\].*:\s*(PASS|FAIL|SKIP)(?=\s|$)')
@@ -576,6 +583,12 @@ function Invoke-SelfTest {
     Assert-Condition ($validReport.PassCount -eq 2 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
     Assert-Condition ($validReport.UnsupportedSkipCount -eq 2 -and $validReport.OtherSkipCount -eq 0) 'AVX/TSC skips must be identified separately.'
 
+    $escape = [char]27
+    $coloredLog = "${escape}[32m[KTEST] colored diagnostic: PASS${escape}[0m`n${escape}[33m[KTEST] colored skip: SKIP (optional)${escape}[0m`n${escape}[32m[KTEST] x64 kernel diagnostic suite: PASS${escape}[0m`n"
+    $coloredReport = Get-KTestReport -Text $coloredLog -ExpectedSkipPatterns @('optional')
+    Assert-Condition ($coloredReport.Success -and $coloredReport.PassCount -eq 1 -and $coloredReport.SkipCount -eq 1) `
+        'ANSI-colored PASS/SKIP statuses must remain parseable by the x64 harness.'
+
     $arm64PassLog = @'
 [KTEST] boot handoff validation: PASS
 [KTEST] persistent kernel idle and worker execution: PASS
@@ -589,7 +602,7 @@ function Invoke-SelfTest {
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
 
-    $arm64FailReport = Get-KTestReport -Text "[KTEST] synthetic ARM64 diagnostic: FAIL`n[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
+    $arm64FailReport = Get-KTestReport -Text "[KTEST] synthetic ARM64 diagnostic: ${escape}[31mFAIL${escape}[0m`n[KTEST] ARM64 kernel diagnostic suite: ${escape}[32mPASS${escape}[0m`n" `
         -SuiteName 'ARM64 kernel diagnostic suite'
     Assert-Condition (-not $arm64FailReport.Success -and $arm64FailReport.FailCount -eq 1) `
         'A synthetic ARM64 KTEST FAIL must fail the harness.'

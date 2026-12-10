@@ -204,9 +204,10 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Diagnostics\StorageDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
+    <ClCompile Include="KTest\KTest.cpp" />
   </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\LibCPP\LibCPP.vcxproj">
       <Project>{30033BC1-4C5F-45C5-932E-C667F58138DA}</Project>
@@ -218,6 +219,8 @@
   <ItemGroup>
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="Allocators.h" />
+    <ClInclude Include="Kernel.h" />
+    <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

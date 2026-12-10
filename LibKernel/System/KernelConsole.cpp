@@ -529,9 +529,9 @@ namespace Kernel::System
 		_background = _defaultBackground;
 		if (_renderContext != nullptr)
 		{
-			_renderContext->SetBackgroundColour(Graphics::Colour::FromRGBA(_defaultBackground));
-			_renderContext->SetForeground1Colour(Graphics::Colour::FromRGBA(_defaultForeground));
-			_renderContext->SetTextColour(Graphics::Colour::FromRGBA(_defaultForeground));
+			_renderContext->SetBackgroundColour(Graphics::Colour::FromARGB(_defaultBackground));
+			_renderContext->SetForeground1Colour(Graphics::Colour::FromARGB(_defaultForeground));
+			_renderContext->SetTextColour(Graphics::Colour::FromARGB(_defaultForeground));
 		}
 		return Status::Success;
 	}
