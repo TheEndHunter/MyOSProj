@@ -78,6 +78,13 @@ namespace Kernel::System::MemoryManagement::GDT
 	{
 		return Architecture::X64::IsLoadedForCpu(cpuId);
 	}
+
+#if defined(_DEBUG)
+	BOOLEAN MatchesStackTopsForTesting(const UINTN* stackTops, UINTN stackCount)
+	{
+		return Architecture::X64::MatchesStackTopsForTesting(stackTops, stackCount);
+	}
+#endif
 #elif defined(KERNEL_ARCH_X86)
 	GDTStatus Initialize()
 	{

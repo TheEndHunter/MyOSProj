@@ -168,7 +168,6 @@ namespace
 namespace
 {
 	constexpr UINT32 Arm64VirtualTimerPpi = 27;
-	constexpr UINT32 Arm64TimerVector = Kernel::System::Interrupts::LocalTimerInterruptVector;
 	constexpr UINTN Arm64BspExceptionStackSize = 16 * 1024;
 	constexpr UINT64 GicRedistributorFrameSize = 0x20000;
 	constexpr UINT64 GicRedistributorWakerOffset = 0x14;
@@ -187,6 +186,7 @@ namespace
 	constexpr UINT64 GicV2DistributorDisableOffset = 0x180;
 	constexpr UINT64 GicV2DistributorPendingClearOffset = 0x280;
 	constexpr UINT64 GicV2DistributorPriorityOffset = 0x400;
+	constexpr UINT64 GicDistributorConfigurationOffset = 0xC00;
 	constexpr UINT64 GicV2CpuInterfaceControlOffset = 0x0;
 	constexpr UINT32 GicV2CpuInterfaceAckControl = 1u << 2;
 	constexpr UINT64 GicV2CpuInterfacePriorityMaskOffset = 0x4;
@@ -205,6 +205,7 @@ namespace
 	volatile UINT32* GicDistributor = nullptr;
 	volatile UINT32* GicRedistributor = nullptr;
 	volatile UINT32* GicCpuInterface = nullptr;
+	UINT32 GicInterruptCount = 0;
 	Kernel::System::Interrupts::InterruptControllerType Arm64ControllerType =
 		Kernel::System::Interrupts::InterruptControllerType::Unknown;
 	Kernel::Memory::KernelStack Arm64BspExceptionStack;
@@ -538,6 +539,7 @@ namespace Kernel::System::Interrupts
 				RestoreCpuInterrupts(flags);
 				return InterruptArchitectureStatus::UnsupportedArchitecture;
 			}
+			GicInterruptCount = distributorLineBlocks * 32;
 			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = 0;
 			for (UINT32 block = 0; block < distributorLineBlocks; ++block)
 				GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
@@ -677,6 +679,7 @@ namespace Kernel::System::Interrupts
 				RestoreCpuInterrupts(flags);
 				return InterruptArchitectureStatus::UnsupportedArchitecture;
 			}
+			GicInterruptCount = distributorLineBlocks * 32;
 			for (UINT32 block = 1; block < distributorLineBlocks; ++block)
 				GicDistributor[(GicDistributorDisableSpiOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
 
@@ -730,6 +733,151 @@ namespace Kernel::System::Interrupts
 		// Keep IRQs masked until the caller registers its timer handler and enables them.
 		return InterruptArchitectureStatus::Success;
 #else
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::UnmaskInterruptSource(UINT32 interruptId)
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized || GicDistributor == nullptr || interruptId >= GicInterruptCount ||
+			interruptId == Arm64VirtualTimerPpi)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 registerIndex = interruptId / 32;
+		const UINT32 bitMask = 1U << (interruptId % 32);
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+			GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] = bitMask;
+		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
+			if (interruptId < 32)
+			{
+				if (GicRedistributor == nullptr)
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				GicRedistributor[GicRedistributorSgiEnableOffset / sizeof(UINT32)] = bitMask;
+			}
+			else
+				GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] = bitMask;
+		}
+		else
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		VmmArm64DataMemoryBarrier();
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)interruptId;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::ConfigureInterruptSource(
+		const InterruptSourceDescriptor& source)
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized || GicDistributor == nullptr || source.Controller != Arm64ControllerType ||
+			source.HardwareId < 32 || source.HardwareId >= GicInterruptCount ||
+			source.Polarity != InterruptPolarity::ActiveHigh)
+			return InterruptArchitectureStatus::InvalidParameters;
+		BOOLEAN enabled = FALSE;
+		if (QueryInterruptSource(source.HardwareId, &enabled) != InterruptArchitectureStatus::Success || enabled)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 registerIndex = source.HardwareId / 16;
+		const UINT32 shift = (source.HardwareId % 16) * 2 + 1;
+		const UINT32 bitMask = 1U << shift;
+		volatile UINT32& configuration = GicDistributor[
+			(GicDistributorConfigurationOffset / sizeof(UINT32)) + registerIndex];
+		const UINT32 current = configuration;
+		configuration = source.Trigger == InterruptTriggerMode::Edge
+			? current | bitMask
+			: current & ~bitMask;
+		VmmArm64DataMemoryBarrier();
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)source;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::QueryInterruptSource(UINT32 interruptId,
+		BOOLEAN* enabled)
+	{
+		if (enabled == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized || GicDistributor == nullptr || interruptId >= GicInterruptCount)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 registerIndex = interruptId / 32;
+		const UINT32 bitMask = 1U << (interruptId % 32);
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+			*enabled = (GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] &
+				bitMask) != 0;
+		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
+			if (interruptId < 32)
+			{
+				if (GicRedistributor == nullptr)
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				*enabled = (GicRedistributor[GicRedistributorSgiEnableOffset / sizeof(UINT32)] & bitMask) != 0;
+			}
+			else
+				*enabled = (GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] &
+					bitMask) != 0;
+		}
+		else
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)interruptId;
+		(void)enabled;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	BOOLEAN InterruptArchitecture::IsInterruptInService(UINT32 vector)
+	{
+#if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+		if (!Initialized || vector >= InterruptDispatcher::VectorCount || (!X2Apic && LocalApic == nullptr))
+			return FALSE;
+		const UINT32 registerIndex = vector / 32;
+		const UINT32 registerBit = vector % 32;
+		const UINT32 inService = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x810 + registerIndex))
+			: ReadApicRegister(0x100 + registerIndex * 0x10);
+		return (inService & (1U << registerBit)) != 0;
+#else
+		(void)vector;
+		return FALSE;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::MaskInterruptSource(UINT32 interruptId)
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized || GicDistributor == nullptr || interruptId >= GicInterruptCount ||
+			interruptId == Arm64VirtualTimerPpi)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 registerIndex = interruptId / 32;
+		const UINT32 bitMask = 1U << (interruptId % 32);
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+			GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + registerIndex] = bitMask;
+		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
+			if (interruptId < 32)
+			{
+				if (GicRedistributor == nullptr)
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				GicRedistributor[GicRedistributorSgiDisableOffset / sizeof(UINT32)] = bitMask;
+			}
+			else
+				GicDistributor[(GicDistributorDisableSpiOffset / sizeof(UINT32)) + registerIndex] = bitMask;
+		}
+		else
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		VmmArm64DataMemoryBarrier();
+		return InterruptArchitectureStatus::Success;
+#elif defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+		(void)interruptId;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#else
+		(void)interruptId;
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif
 	}
@@ -790,13 +938,6 @@ namespace Kernel::System::Interrupts
 			return InterruptArchitectureStatus::InvalidTimerFrequency;
 		}
 
-		if (InterruptDispatcher::RegisterHandler(LocalTimerVector, LocalTimerInterruptHandler, nullptr) !=
-			InterruptStatus::Success)
-		{
-			RestoreCpuInterrupts(interruptFlags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
-
 		LocalTimerTicks = 0;
 		WriteApicRegister(0x320, (1U << 16) | (1U << 17) | static_cast<UINT32>(LocalTimerVector));
 		WriteApicRegister(0x380, static_cast<UINT32>(initialCount));
@@ -819,12 +960,6 @@ namespace Kernel::System::Interrupts
 			return InterruptArchitectureStatus::TimerCalibrationFailed;
 
 		const UINT32 interruptFlags = SaveAndDisableCpuInterrupts();
-		if (InterruptDispatcher::RegisterHandler(Arm64TimerVector,
-			Arm64LocalTimerInterruptHandler, nullptr) != InterruptStatus::Success)
-		{
-			RestoreCpuInterrupts(interruptFlags);
-			return InterruptArchitectureStatus::LoadFailed;
-		}
 		LocalTimerTicks = 0;
 		LocalTimerIntervalCounts = intervalCounts;
 		LocalTimerRunning = TRUE;
@@ -847,12 +982,9 @@ namespace Kernel::System::Interrupts
 		LocalTimerCallbackContext = nullptr;
 		WriteApicRegister(0x320, (1U << 16) | static_cast<UINT32>(LocalTimerVector));
 		WriteApicRegister(0x380, 0);
-		const InterruptStatus status = InterruptDispatcher::UnregisterHandler(LocalTimerVector);
 		LocalTimerRunning = FALSE;
 		RestoreCpuInterrupts(interruptFlags);
-		return status == InterruptStatus::Success
-			? InterruptArchitectureStatus::Success
-			: InterruptArchitectureStatus::LoadFailed;
+		return InterruptArchitectureStatus::Success;
 #elif defined(KERNEL_ARCH_ARM64)
 		if (!LocalTimerRunning)
 			return InterruptArchitectureStatus::TimerNotRunning;
@@ -862,13 +994,25 @@ namespace Kernel::System::Interrupts
 		LocalTimerCallbackContext = nullptr;
 		LocalTimerRunning = FALSE;
 		LocalTimerIntervalCounts = 0;
-		const InterruptStatus status = InterruptDispatcher::UnregisterHandler(Arm64TimerVector);
 		RestoreCpuInterrupts(interruptFlags);
-		return status == InterruptStatus::Success
-			? InterruptArchitectureStatus::Success
-			: InterruptArchitectureStatus::LoadFailed;
+		return InterruptArchitectureStatus::Success;
 #else
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	BOOLEAN InterruptArchitecture::DispatchLocalTimerInterrupt()
+	{
+		if (!LocalTimerRunning)
+			return FALSE;
+#if defined(KERNEL_ARCH_X64)
+		LocalTimerInterruptHandler(0, nullptr, nullptr);
+		return TRUE;
+#elif defined(KERNEL_ARCH_ARM64)
+		Arm64LocalTimerInterruptHandler(0, nullptr, nullptr);
+		return TRUE;
+#else
+		return FALSE;
 #endif
 	}
 
@@ -963,6 +1107,16 @@ namespace Kernel::System::Interrupts
 		if (Initialized) EnableCpuInterrupts();
 #elif defined(KERNEL_ARCH_ARM64)
 		if (Initialized) Arm64EnableCpuInterrupts();
+#endif
+	}
+
+	BOOLEAN InterruptArchitecture::IsLocalTimerInterrupt(UINT32 interruptId)
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		return interruptId == Arm64VirtualTimerPpi;
+#else
+		(void)interruptId;
+		return FALSE;
 #endif
 	}
 

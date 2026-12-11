@@ -44,7 +44,8 @@ namespace Kernel::System::Processes
 		InterruptContext,
 		ClockUnavailable,
 		TimerUnavailable,
-		TimedOut
+		TimedOut,
+		InvalidExecutionContext
 	};
 
 	struct KernelThreadInformation
@@ -63,7 +64,7 @@ namespace Kernel::System::Processes
 		UINTN StackExecutionContextReferences = 0;
 	};
 
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	struct KernelSchedulerStackBoundsForTesting
 	{
 		UINT64 StackLowerGuardAddress = 0;
@@ -71,6 +72,11 @@ namespace Kernel::System::Processes
 		UINT64 StackTopAddress = 0;
 		UINT64 StackUpperGuardAddress = 0;
 		UINT64 ObservedStackAddress = 0;
+		UINTN StackExecutionContextReferences = 0;
+		BOOLEAN LowerGuardUnmapped = FALSE;
+		BOOLEAN UpperGuardUnmapped = FALSE;
+		BOOLEAN SupervisorWritableNx = FALSE;
+		BOOLEAN ReleasedAfterReturn = FALSE;
 	};
 #endif
 #endif
@@ -127,14 +133,16 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus Release(KernelThreadId threadId);
 #if defined(_DEBUG)
 		static ThreadManagerStatus FailNextStackAllocationForTesting();
+		static ThreadManagerStatus FailNextSchedulerStackAllocationForTesting();
 		static ThreadManagerStatus FailNextContextInitializationForTesting();
 		static ThreadManagerStatus RunWithSpinLockForTesting(KernelThreadEntry callback, VOID_PTR argument);
 		static BOOLEAN VerifyPreemptionAccountingForTesting();
+		static BOOLEAN VerifyExecutionContextForTesting();
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		static ThreadManagerStatus GetStackBoundsForTesting(KernelThreadId threadId,
 			KernelThreadStackBoundsForTesting* bounds);
 #endif
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		static ThreadManagerStatus GetSchedulerStackBoundsForTesting(
 			KernelSchedulerStackBoundsForTesting* bounds);
 #endif

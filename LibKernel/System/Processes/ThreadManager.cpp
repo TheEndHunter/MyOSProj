@@ -6,6 +6,7 @@
 #include <System/Synchronization/Preemption.h>
 #include <System/Time/KernelClock.h>
 #include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/InterruptDispatcher.h>
 #if defined(KERNEL_ARCH_X64)
 #include <System/Interrupts/TrapFrameX64.h>
 #elif defined(KERNEL_ARCH_ARM64)
@@ -45,7 +46,7 @@ namespace
 	using Kernel::Memory::KernelStack;
 	KernelStack KernelThreadStacks[MaximumKernelThreads];
 #endif
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	constexpr UINTN SchedulerStackPages = 4;
 	KernelStack SchedulerStack;
 #endif
@@ -85,15 +86,52 @@ namespace
 	BOOLEAN IsInitialized = FALSE;
 	BOOLEAN IsSchedulerRunning = FALSE;
 	KernelThread* CurrentThread = nullptr;
-#if defined(KERNEL_ARCH_X64)
 	BOOLEAN SchedulerStackEntryActive = FALSE;
 	ThreadManagerStatus SchedulerRunResult = ThreadManagerStatus::ContextFailure;
 #if defined(_DEBUG)
 	Kernel::System::Processes::KernelSchedulerStackBoundsForTesting LastSchedulerStackBounds{};
-#endif
+	struct ExecutionContextDiagnosticProbe
+	{
+		BOOLEAN CanBlock = TRUE;
+		BOOLEAN CanAllocate = TRUE;
+		BOOLEAN CanSchedule = TRUE;
+		ThreadManagerStatus BlockStatus = ThreadManagerStatus::Success;
+		Kernel::System::Interrupts::InterruptStatus RegisterStatus =
+			Kernel::System::Interrupts::InterruptStatus::Success;
+	};
+	struct PassiveContextDiagnosticProbe
+	{
+		BOOLEAN CanBlock = FALSE;
+		BOOLEAN CanAllocate = FALSE;
+		BOOLEAN CanSchedule = FALSE;
+	};
+
+	void ExecutionContextDiagnosticThread(VOID_PTR argument)
+	{
+		auto* probe = static_cast<PassiveContextDiagnosticProbe*>(argument);
+		if (probe == nullptr)
+			return;
+		probe->CanBlock = Preemption::CanBlock();
+		probe->CanAllocate = Preemption::CanAllocate();
+		probe->CanSchedule = Preemption::CanSchedule();
+	}
+
+	void ExecutionContextDiagnosticInterruptHandler(UINTN vector, VOID_PTR, VOID_PTR context)
+	{
+		auto* probe = static_cast<ExecutionContextDiagnosticProbe*>(context);
+		if (probe == nullptr)
+			return;
+		probe->CanBlock = Preemption::CanBlock();
+		probe->CanAllocate = Preemption::CanAllocate();
+		probe->CanSchedule = Preemption::CanSchedule();
+		probe->BlockStatus = Kernel::System::Processes::ThreadManager::BlockCurrent();
+		probe->RegisterStatus = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
+			vector + 1, &ExecutionContextDiagnosticInterruptHandler, context);
+	}
 #endif
 #if defined(_DEBUG)
 	BOOLEAN FailNextStackAllocation = FALSE;
+	BOOLEAN FailNextSchedulerStackAllocation = FALSE;
 	BOOLEAN FailNextContextInitialization = FALSE;
 #endif
 
@@ -102,6 +140,7 @@ namespace
 	Kernel::System::Architecture::CpuContextX64 SchedulerCallerContext{};
 #elif defined(KERNEL_ARCH_ARM64)
 	Kernel::System::Architecture::CpuContextARM64 SchedulerContext{};
+	Kernel::System::Architecture::CpuContextARM64 SchedulerCallerContext{};
 #endif
 
 	KernelThread* FindThread(KernelThreadId threadId)
@@ -112,12 +151,10 @@ namespace
 		return nullptr;
 	}
 
-#if defined(KERNEL_ARCH_X64)
 	void GuardedSchedulerEntry(VOID_PTR)
 	{
 		SchedulerRunResult = Kernel::System::Processes::ThreadManager::Run();
 	}
-#endif
 
 	void WakeJoiner(KernelThread& target)
 	{
@@ -139,8 +176,32 @@ namespace
 			return ThreadManagerStatus::InvalidState;
 		if (state.InterruptNesting != 0)
 			return ThreadManagerStatus::InterruptContext;
-		return state.DisableDepth == 0
-			? ThreadManagerStatus::Success : ThreadManagerStatus::PreemptionDisabled;
+		if (state.DisableDepth != 0)
+			return ThreadManagerStatus::PreemptionDisabled;
+		return Preemption::CanSchedule(state)
+			? ThreadManagerStatus::Success : ThreadManagerStatus::InvalidExecutionContext;
+	}
+
+	ThreadManagerStatus GetBlockingStatus()
+	{
+		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
+		if (schedulingStatus != ThreadManagerStatus::Success)
+			return schedulingStatus;
+		return Preemption::CanBlock()
+			? ThreadManagerStatus::Success : ThreadManagerStatus::InvalidExecutionContext;
+	}
+
+	ThreadManagerStatus GetAllocationStatus()
+	{
+		const auto state = Preemption::GetState();
+		if (!state.AccountingValid)
+			return ThreadManagerStatus::InvalidState;
+		if (state.InterruptNesting != 0)
+			return ThreadManagerStatus::InterruptContext;
+		if (state.DisableDepth != 0)
+			return ThreadManagerStatus::PreemptionDisabled;
+		return Preemption::CanAllocate(state)
+			? ThreadManagerStatus::Success : ThreadManagerStatus::InvalidExecutionContext;
 	}
 
 	KernelThread* FindUnusedThread()
@@ -369,6 +430,9 @@ namespace Kernel::System::Processes
 		*threadId = 0;
 		if (entry == nullptr)
 			return ThreadManagerStatus::InvalidParameters;
+		const ThreadManagerStatus allocationStatus = GetAllocationStatus();
+		if (allocationStatus != ThreadManagerStatus::Success)
+			return allocationStatus;
 
 		KernelThread* thread = nullptr;
 		{
@@ -486,7 +550,7 @@ namespace Kernel::System::Processes
 #if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
-	#if defined(KERNEL_ARCH_X64)
+	#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		if (!SchedulerStackEntryActive)
 		{
 			const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
@@ -498,6 +562,7 @@ namespace Kernel::System::Processes
 			InterruptStateRestore restoreCallerInterrupts(callerInterruptState);
 			if (CpuArchitecture::RestoreInterrupts(callerInterruptState) != CpuArchitectureStatus::Success)
 				return ThreadManagerStatus::UnsupportedArchitecture;
+			BOOLEAN injectSchedulerStackAllocationFailure = FALSE;
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 				if (!lock.Acquired())
@@ -507,6 +572,10 @@ namespace Kernel::System::Processes
 				if (IsSchedulerRunning || CurrentThread != nullptr)
 					return ThreadManagerStatus::InvalidState;
 				IsSchedulerRunning = TRUE;
+#if defined(_DEBUG)
+				injectSchedulerStackAllocationFailure = FailNextSchedulerStackAllocation;
+				FailNextSchedulerStackAllocation = FALSE;
+#endif
 			}
 			if (ProcessManager::SwitchThreadAddressSpace(0) != ProcessStatus::Success)
 			{
@@ -517,8 +586,10 @@ namespace Kernel::System::Processes
 				return ThreadManagerStatus::KernelAddressSpaceFailure;
 			}
 
-			const auto stackStatus = SchedulerStack.Allocate(
-				SchedulerStackPages * Kernel::Memory::VirtualMemoryPageSize, 16);
+			const auto stackStatus = injectSchedulerStackAllocationFailure
+				? Kernel::Memory::KernelStackStatus::OutOfMemory
+				: SchedulerStack.Allocate(
+					SchedulerStackPages * Kernel::Memory::VirtualMemoryPageSize, 16);
 			if (stackStatus != Kernel::Memory::KernelStackStatus::Success)
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -539,6 +610,7 @@ namespace Kernel::System::Processes
 					? TranslateKernelStackStatus(retainStatus) : TranslateKernelStackStatus(releaseStatus);
 			}
 
+			SchedulerContext = {};
 			SchedulerCallerContext = {};
 #if defined(_DEBUG)
 			LastSchedulerStackBounds.StackLowerGuardAddress = SchedulerStack.GetLowerGuardAddress();
@@ -546,6 +618,11 @@ namespace Kernel::System::Processes
 			LastSchedulerStackBounds.StackTopAddress = SchedulerStack.GetTopAddress();
 			LastSchedulerStackBounds.StackUpperGuardAddress = SchedulerStack.GetUpperGuardAddress();
 			LastSchedulerStackBounds.ObservedStackAddress = 0;
+			LastSchedulerStackBounds.StackExecutionContextReferences = 0;
+			LastSchedulerStackBounds.LowerGuardUnmapped = FALSE;
+			LastSchedulerStackBounds.UpperGuardUnmapped = FALSE;
+			LastSchedulerStackBounds.SupervisorWritableNx = FALSE;
+			LastSchedulerStackBounds.ReleasedAfterReturn = FALSE;
 #endif
 			const auto contextStatus = CpuArchitecture::InitializeContext(&SchedulerContext,
 				reinterpret_cast<VOID_PTR>(static_cast<UINTN>(SchedulerStack.GetUsableBaseAddress())),
@@ -572,6 +649,10 @@ namespace Kernel::System::Processes
 			const auto referenceStatus = SchedulerStack.ReleaseExecutionContextReference();
 			const auto releaseStatus = referenceStatus == Kernel::Memory::KernelStackStatus::Success
 				? SchedulerStack.Release() : referenceStatus;
+#if defined(_DEBUG)
+			LastSchedulerStackBounds.ReleasedAfterReturn =
+				releaseStatus == Kernel::Memory::KernelStackStatus::Success && !SchedulerStack.HasResources();
+#endif
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 				if (!lock.Acquired())
@@ -583,42 +664,39 @@ namespace Kernel::System::Processes
 			return switchStatus == CpuArchitectureStatus::Success
 				? SchedulerRunResult : ThreadManagerStatus::ContextFailure;
 		}
-	#else
-		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
-		if (schedulingStatus != ThreadManagerStatus::Success)
-			return schedulingStatus;
-		CpuInterruptState callerInterruptState{};
-		if (CpuArchitecture::SaveAndDisableInterrupts(&callerInterruptState) != CpuArchitectureStatus::Success)
-			return ThreadManagerStatus::UnsupportedArchitecture;
-		InterruptStateRestore restoreCallerInterrupts(callerInterruptState);
-		if (CpuArchitecture::RestoreInterrupts(callerInterruptState) != CpuArchitectureStatus::Success)
-			return ThreadManagerStatus::UnsupportedArchitecture;
-		{
-			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-			if (!lock.Acquired())
-				return ThreadManagerStatus::UnsupportedArchitecture;
-			if (!IsInitialized)
-				return ThreadManagerStatus::NotInitialized;
-			if (IsSchedulerRunning || CurrentThread != nullptr)
-				return ThreadManagerStatus::InvalidState;
-			IsSchedulerRunning = TRUE;
-		}
-		if (ProcessManager::SwitchThreadAddressSpace(0) != ProcessStatus::Success)
-		{
-			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
-			if (lock.Acquired())
-				IsSchedulerRunning = FALSE;
-			return ThreadManagerStatus::KernelAddressSpaceFailure;
-		}
-		SchedulerContext = {};
 	#endif
 
-#if defined(KERNEL_ARCH_X64)
+	#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		SchedulerStackEntryActive = FALSE;
 #endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+#if (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)) && defined(_DEBUG)
 		volatile UINT8 schedulerStackMarker = 0;
 		LastSchedulerStackBounds.ObservedStackAddress = reinterpret_cast<UINTN>(&schedulerStackMarker);
+		LastSchedulerStackBounds.StackExecutionContextReferences =
+			SchedulerStack.GetExecutionContextReferenceCount();
+		UINT64 translatedGuardAddress = 0;
+		LastSchedulerStackBounds.LowerGuardUnmapped =
+			Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				SchedulerStack.GetLowerGuardAddress(), &translatedGuardAddress) ==
+			Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		LastSchedulerStackBounds.UpperGuardUnmapped =
+			Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
+				SchedulerStack.GetUpperGuardAddress(), &translatedGuardAddress) ==
+			Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
+		LastSchedulerStackBounds.SupervisorWritableNx = TRUE;
+		for (UINTN pageOffset = 0; pageOffset < SchedulerStack.GetMappedSize();
+			pageOffset += Kernel::Memory::VirtualMemoryPageSize)
+		{
+			Kernel::Memory::PagePermissions permissions = Kernel::Memory::PagePermissions::None;
+			if (Kernel::Memory::VirtualMemoryManager::GetKernelPagePermissions(
+				SchedulerStack.GetUsableBaseAddress() + pageOffset, &permissions) !=
+				Kernel::Memory::VirtualMemoryStatus::Success ||
+				permissions != Kernel::Memory::PagePermissions::Writable)
+			{
+				LastSchedulerStackBounds.SupervisorWritableNx = FALSE;
+				break;
+			}
+		}
 #endif
 		for (;;)
 		{
@@ -935,9 +1013,9 @@ namespace Kernel::System::Processes
 #if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
-		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
-		if (schedulingStatus != ThreadManagerStatus::Success)
-			return schedulingStatus;
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
 		KernelThread* blockedThread = nullptr;
 		{
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -1008,9 +1086,9 @@ namespace Kernel::System::Processes
 		(void)event;
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
-		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
-		if (schedulingStatus != ThreadManagerStatus::Success)
-			return schedulingStatus;
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
 		KernelThread* waitingThread = nullptr;
 		{
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -1062,9 +1140,9 @@ namespace Kernel::System::Processes
 		(void)hasDeadline;
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
-		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
-		if (schedulingStatus != ThreadManagerStatus::Success)
-			return schedulingStatus;
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
 		KernelThread* waitingThread = nullptr;
 		{
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -1185,7 +1263,8 @@ namespace Kernel::System::Processes
 		const Preemption::State preemptionState = Preemption::GetState();
 		if (interruptFrame == nullptr ||
 			!preemptionState.AccountingValid || preemptionState.DisableDepth != 0 ||
-			preemptionState.InterruptNesting != 0 || !preemptionState.ReschedulePending)
+			preemptionState.InterruptNesting != 0 || !Preemption::CanSchedule(preemptionState) ||
+			!preemptionState.ReschedulePending)
 			return;
 
 #if defined(KERNEL_ARCH_X64)
@@ -1290,9 +1369,9 @@ namespace Kernel::System::Processes
 #if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
-		const ThreadManagerStatus schedulingStatus = GetSchedulingStatus();
-		if (schedulingStatus != ThreadManagerStatus::Success)
-			return schedulingStatus;
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
 		KernelThread* joiningThread = nullptr;
 		KernelThread* targetThread = nullptr;
 		{
@@ -1421,6 +1500,9 @@ namespace Kernel::System::Processes
 #if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
 		return ThreadManagerStatus::UnsupportedArchitecture;
 #else
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
 		KernelThread* thread = nullptr;
 		VOID_PTR stack = nullptr;
 		ProcessId processId = 0;
@@ -1497,6 +1579,19 @@ namespace Kernel::System::Processes
 		return ThreadManagerStatus::Success;
 	}
 
+	ThreadManagerStatus ThreadManager::FailNextSchedulerStackAllocationForTesting()
+	{
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+		if (!lock.Acquired())
+			return ThreadManagerStatus::UnsupportedArchitecture;
+		if (!IsInitialized)
+			return ThreadManagerStatus::NotInitialized;
+		if (FailNextSchedulerStackAllocation || IsSchedulerRunning)
+			return ThreadManagerStatus::InvalidState;
+		FailNextSchedulerStackAllocation = TRUE;
+		return ThreadManagerStatus::Success;
+	}
+
 	ThreadManagerStatus ThreadManager::FailNextContextInitializationForTesting()
 	{
 		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -1551,6 +1646,157 @@ namespace Kernel::System::Processes
 			interruptsExited.InterruptNesting == before.InterruptNesting;
 	}
 
+	BOOLEAN ThreadManager::VerifyExecutionContextForTesting()
+	{
+		using Kernel::System::Architecture::CpuArchitecture;
+		using Kernel::System::Architecture::CpuArchitectureStatus;
+		using Kernel::System::Interrupts::InterruptDispatcher;
+		using Kernel::System::Interrupts::InterruptStatus;
+		using Preemption::ExecutionContext;
+		using Preemption::ExecutionContextScope;
+		constexpr UINTN diagnosticVector = 0xF4;
+
+		const Preemption::State before = Preemption::GetState();
+		if (!Preemption::CanBlock(before) || !Preemption::CanAllocate(before) ||
+			!Preemption::CanSchedule(before) || before.Context != ExecutionContext::PassiveThread ||
+			before.ContextNesting != 0)
+			return FALSE;
+		Preemption::Disable();
+		const Preemption::State preemptionDisabledState = Preemption::GetState();
+		const ThreadManagerStatus preemptionDisabledYieldStatus = Yield();
+		const BOOLEAN preemptionDisabledScheduleRejected =
+			preemptionDisabledState.AccountingValid &&
+			preemptionDisabledState.DisableDepth == before.DisableDepth + 1 &&
+			!Preemption::CanSchedule(preemptionDisabledState) &&
+			preemptionDisabledYieldStatus == ThreadManagerStatus::PreemptionDisabled;
+		Preemption::Enable();
+		const Preemption::State preemptionRestoredState = Preemption::GetState();
+		if (!preemptionDisabledScheduleRejected || !Preemption::CanSchedule(preemptionRestoredState))
+			return FALSE;
+
+		PassiveContextDiagnosticProbe passiveProbe{};
+		KernelThreadId passiveThreadId = 0;
+		const ThreadManagerStatus passiveCreateStatus = CreateKernelThread(
+			&ExecutionContextDiagnosticThread, &passiveProbe, &passiveThreadId);
+		const ThreadManagerStatus passiveRunStatus = passiveCreateStatus == ThreadManagerStatus::Success
+			? Run() : passiveCreateStatus;
+		KernelThreadInformation passiveThreadInformation{};
+		const ThreadManagerStatus passiveInformationStatus = passiveThreadId != 0
+			? GetInformation(passiveThreadId, &passiveThreadInformation) : ThreadManagerStatus::InvalidThread;
+		const ThreadManagerStatus passiveReleaseStatus = passiveInformationStatus == ThreadManagerStatus::Success &&
+			(passiveThreadInformation.State == KernelThreadState::Terminated ||
+				passiveThreadInformation.State == KernelThreadState::Faulted)
+			? Release(passiveThreadId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN passiveWorkerPassed = passiveCreateStatus == ThreadManagerStatus::Success &&
+			passiveRunStatus == ThreadManagerStatus::Success &&
+			passiveInformationStatus == ThreadManagerStatus::Success &&
+			passiveThreadInformation.State == KernelThreadState::Terminated &&
+			passiveReleaseStatus == ThreadManagerStatus::Success && passiveProbe.CanBlock &&
+			passiveProbe.CanAllocate && passiveProbe.CanSchedule;
+		if (!passiveWorkerPassed)
+			return FALSE;
+
+		ExecutionContextDiagnosticProbe probe{};
+		const InterruptStatus registrationStatus = InterruptDispatcher::RegisterHandler(
+			diagnosticVector, &ExecutionContextDiagnosticInterruptHandler, &probe);
+		if (registrationStatus != InterruptStatus::Success)
+			return FALSE;
+
+		CpuInterruptState originalInterruptState{};
+		const BOOLEAN interruptsSaved = CpuArchitecture::SaveAndDisableInterrupts(&originalInterruptState) ==
+			CpuArchitectureStatus::Success;
+		BOOLEAN nestedContextsPassed = FALSE;
+		BOOLEAN interruptsRestored = FALSE;
+		if (interruptsSaved)
+		{
+			{
+				ExecutionContextScope syscallScope(ExecutionContext::Syscall,
+					originalInterruptState.Value);
+				const Preemption::State syscallState = Preemption::GetState();
+				const InterruptStatus syscallDispatchStatus = InterruptDispatcher::Dispatch(
+					diagnosticVector, nullptr);
+				BOOLEAN syscallPassed = syscallScope.Active() && syscallState.Context == ExecutionContext::Syscall &&
+					syscallState.ContextNesting == 1 &&
+					syscallState.OriginalInterruptState == originalInterruptState.Value &&
+					!Preemption::CanBlock(syscallState) && Preemption::CanAllocate(syscallState) &&
+					!Preemption::CanSchedule(syscallState) &&
+					syscallDispatchStatus == InterruptStatus::InvalidExecutionContext;
+				{
+					ExecutionContextScope interruptScope(ExecutionContext::MaskableInterrupt, 0x123456789ABCDEF0ULL);
+					const Preemption::State interruptState = Preemption::GetState();
+					const InterruptStatus nestedDispatchStatus = InterruptDispatcher::Dispatch(
+						diagnosticVector, nullptr);
+					const ThreadManagerStatus blockStatus = BlockCurrent();
+					const InterruptStatus unregisterStatus = InterruptDispatcher::UnregisterHandler(diagnosticVector);
+					const InterruptStatus registerStatus = InterruptDispatcher::RegisterHandler(
+						diagnosticVector + 2, &ExecutionContextDiagnosticInterruptHandler, &probe);
+					syscallPassed = syscallPassed && interruptScope.Active() &&
+						interruptState.Context == ExecutionContext::MaskableInterrupt &&
+						interruptState.ContextNesting == 2 &&
+						interruptState.OriginalInterruptState == 0x123456789ABCDEF0ULL &&
+						!Preemption::CanBlock(interruptState) && !Preemption::CanAllocate(interruptState) &&
+						!Preemption::CanSchedule(interruptState) &&
+						nestedDispatchStatus == InterruptStatus::Success &&
+						blockStatus == ThreadManagerStatus::InvalidExecutionContext &&
+						unregisterStatus == InterruptStatus::InvalidExecutionContext &&
+						registerStatus == InterruptStatus::InvalidExecutionContext;
+				}
+				const Preemption::State restoredSyscallState = Preemption::GetState();
+				syscallPassed = syscallPassed && restoredSyscallState.Context == ExecutionContext::Syscall &&
+					restoredSyscallState.ContextNesting == 1 &&
+					restoredSyscallState.OriginalInterruptState == originalInterruptState.Value;
+				{
+					ExecutionContextScope faultScope(ExecutionContext::SynchronousFault,
+						originalInterruptState.Value);
+					const Preemption::State faultState = Preemption::GetState();
+					const InterruptStatus faultDispatchStatus = InterruptDispatcher::Dispatch(
+						diagnosticVector, nullptr);
+					syscallPassed = syscallPassed && faultScope.Active() &&
+						faultState.Context == ExecutionContext::SynchronousFault &&
+						!Preemption::CanBlock(faultState) && !Preemption::CanAllocate(faultState) &&
+						!Preemption::CanSchedule(faultState) &&
+						faultDispatchStatus == InterruptStatus::InvalidExecutionContext;
+				}
+				{
+					ExecutionContextScope emergencyScope(ExecutionContext::Emergency,
+						originalInterruptState.Value);
+					const Preemption::State emergencyState = Preemption::GetState();
+					const InterruptStatus emergencyDispatchStatus = InterruptDispatcher::Dispatch(
+						diagnosticVector, nullptr);
+					syscallPassed = syscallPassed && emergencyScope.Active() &&
+						emergencyState.Context == ExecutionContext::Emergency &&
+						!Preemption::CanBlock(emergencyState) && !Preemption::CanAllocate(emergencyState) &&
+						!Preemption::CanSchedule(emergencyState) &&
+						emergencyDispatchStatus == InterruptStatus::InvalidExecutionContext;
+				}
+				nestedContextsPassed = syscallPassed;
+			}
+			interruptsRestored = CpuArchitecture::RestoreInterrupts(originalInterruptState) ==
+				CpuArchitectureStatus::Success;
+		}
+
+		const InterruptStatus dispatchStatus = interruptsSaved &&
+			InterruptDispatcher::Dispatch(diagnosticVector, nullptr) == InterruptStatus::Success
+			? InterruptStatus::Success : InterruptStatus::NoHandler;
+		const InterruptStatus manualUnexpectedRegistrationRemoval =
+			InterruptDispatcher::UnregisterHandler(diagnosticVector + 2);
+		const InterruptStatus unexpectedRegistrationRemoval = InterruptDispatcher::UnregisterHandler(
+			diagnosticVector + 1);
+		const InterruptStatus removalStatus = InterruptDispatcher::UnregisterHandler(diagnosticVector);
+		const Preemption::State after = Preemption::GetState();
+		const BOOLEAN invalidTransitionsRejected = Preemption::Detail::VerifyInvalidTransitionsForTesting();
+		return interruptsSaved && interruptsRestored && nestedContextsPassed &&
+			dispatchStatus == InterruptStatus::Success &&
+			manualUnexpectedRegistrationRemoval == InterruptStatus::HandlerNotRegistered &&
+			unexpectedRegistrationRemoval == InterruptStatus::HandlerNotRegistered &&
+			removalStatus == InterruptStatus::Success && !probe.CanBlock && !probe.CanAllocate &&
+			!probe.CanSchedule && probe.BlockStatus == ThreadManagerStatus::InterruptContext &&
+			probe.RegisterStatus == InterruptStatus::InvalidExecutionContext &&
+			after.AccountingValid && after.Context == before.Context &&
+			after.ContextNesting == before.ContextNesting &&
+			after.OriginalInterruptState == before.OriginalInterruptState && invalidTransitionsRejected;
+	}
+
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 	ThreadManagerStatus ThreadManager::GetStackBoundsForTesting(KernelThreadId threadId,
 		KernelThreadStackBoundsForTesting* bounds)
@@ -1576,7 +1822,7 @@ namespace Kernel::System::Processes
 		return ThreadManagerStatus::Success;
 	}
 
-#if defined(KERNEL_ARCH_X64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 	ThreadManagerStatus ThreadManager::GetSchedulerStackBoundsForTesting(
 		KernelSchedulerStackBoundsForTesting* bounds)
 	{

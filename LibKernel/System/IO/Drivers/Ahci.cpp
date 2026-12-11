@@ -17,7 +17,6 @@ namespace
 	constexpr UINTN MaximumDevices = 128;
 	constexpr UINTN MaximumDmaPages = 64;
 	constexpr UINTN MaximumSectorsPerCommand = 64;
-	constexpr UINT8 AhciInterruptVector = 47;
 	constexpr UINT32 HbaGlobalInterruptStatus = 0x08;
 	constexpr UINT32 HbaPortsImplemented = 0x0C;
 	constexpr UINT32 HbaPortBase = 0x100;
@@ -126,6 +125,7 @@ namespace
 		UINTN TransferPages = 0;
 		BOOLEAN Supports64BitDma = FALSE;
 		BOOLEAN MsiEnabled = FALSE;
+		UINT8 InterruptVector = 0;
 		UINT32 PortsImplemented = 0;
 		Port Ports[32]{};
 	};
@@ -151,7 +151,6 @@ namespace
 	UINTN InterruptDrivenControllerCount = 0;
 	volatile UINT64 InterruptHandlerInvocationCount = 0;
 	BOOLEAN InitializationAttempted = FALSE;
-	BOOLEAN InterruptHandlerRegistered = FALSE;
 	BOOLEAN TransferInProgress = FALSE;
 
 	UINT32 ReadRegister(volatile UINT32* base, UINT32 offset)
@@ -162,6 +161,29 @@ namespace
 	void WriteRegister(volatile UINT32* base, UINT32 offset, UINT32 value)
 	{
 		base[offset / sizeof(UINT32)] = value;
+	}
+
+	void AhciInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
+	{
+		InterruptHandlerInvocationCount = InterruptHandlerInvocationCount + 1;
+		for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
+			for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
+			{
+				auto& current = Controllers[controllerIndex];
+				if ((current.PortsImplemented & (1U << portIndex)) == 0) continue;
+				const UINT32 portStatus = ReadRegister(current.Ports[portIndex].Registers, PortInterruptStatus);
+				if (portStatus != 0)
+				{
+					current.Ports[portIndex].LastInterruptStatus |= portStatus;
+					WriteRegister(current.Ports[portIndex].Registers, PortInterruptStatus, portStatus);
+				}
+			}
+		for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
+		{
+			auto& current = Controllers[controllerIndex];
+			const UINT32 status = ReadRegister(current.Registers, HbaGlobalInterruptStatus);
+			if (status != 0) WriteRegister(current.Registers, HbaGlobalInterruptStatus, status);
+		}
 	}
 
 	BOOLEAN WaitForMask(volatile UINT32* base, UINT32 offset, UINT32 mask, BOOLEAN set)
@@ -532,46 +554,41 @@ namespace
 
 		if (DeviceCount == devicesBefore) return FALSE;
 
-		UINT64 messageAddress = 0;
-		UINT32 messageData = 0;
-		if (Kernel::System::Interrupts::InterruptArchitecture::GetPciMsiMessage(AhciInterruptVector, &messageAddress, &messageData) ==
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+		Kernel::System::Interrupts::InterruptSourceDescriptor interruptSource{};
+		interruptSource.Controller = Kernel::System::Interrupts::InterruptArchitecture::GetControllerType();
+		interruptSource.HardwareId = (static_cast<UINT32>(device.Bus) << 16) |
+			(static_cast<UINT32>(device.Device) << 11) |
+			(static_cast<UINT32>(device.Function) << 8) | 0x05;
+		interruptSource.Trigger = Kernel::System::Interrupts::InterruptTriggerMode::Edge;
+		interruptSource.Polarity = Kernel::System::Interrupts::InterruptPolarity::ActiveHigh;
+		interruptSource.Maskable = TRUE;
+		interruptSource.AffinityMask = 1;
+		interruptSource.DeviceOwner = interruptSource.HardwareId;
+		interruptSource.Delivery = Kernel::System::Interrupts::InterruptDeliveryType::Msi;
+		const auto registrationStatus = Kernel::System::Interrupts::InterruptDispatcher::RegisterSourceHandler(
+			&interruptSource, &AhciInterruptHandler, nullptr);
+		if (registrationStatus == Kernel::System::Interrupts::InterruptStatus::Success)
 		{
-			if (!InterruptHandlerRegistered)
+			controller.InterruptVector = interruptSource.Vector;
+			UINT64 messageAddress = 0;
+			UINT32 messageData = 0;
+			if (Kernel::System::Interrupts::InterruptArchitecture::GetPciMsiMessage(
+				interruptSource.Vector, &messageAddress, &messageData) !=
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			{
-				const auto status = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
-					AhciInterruptVector,
-					[](UINTN, VOID_PTR, VOID_PTR) {
-						InterruptHandlerInvocationCount = InterruptHandlerInvocationCount + 1;
-						for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
-							for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
-							{
-								auto& current = Controllers[controllerIndex];
-								if ((current.PortsImplemented & (1U << portIndex)) == 0) continue;
-								const UINT32 portStatus = ReadRegister(current.Ports[portIndex].Registers, PortInterruptStatus);
-								if (portStatus != 0)
-								{
-									current.Ports[portIndex].LastInterruptStatus |= portStatus;
-									WriteRegister(current.Ports[portIndex].Registers, PortInterruptStatus, portStatus);
-								}
-							}
-						for (UINTN controllerIndex = 0; controllerIndex < ControllerCount; ++controllerIndex)
-						{
-							auto& current = Controllers[controllerIndex];
-							const UINT32 status = ReadRegister(current.Registers, HbaGlobalInterruptStatus);
-							if (status != 0) WriteRegister(current.Registers, HbaGlobalInterruptStatus, status);
-						}
-					}, nullptr);
-				InterruptHandlerRegistered = status == Kernel::System::Interrupts::InterruptStatus::Success;
+				Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(interruptSource.Vector);
+				controller.InterruptVector = 0;
 			}
-			if (InterruptHandlerRegistered && ConfigureMsi(region, device, messageAddress, messageData))
+			else if (ConfigureMsi(region, device, messageAddress, messageData))
 			{
 				controller.MsiEnabled = TRUE;
 				++InterruptDrivenControllerCount;
 				for (UINTN portIndex = 0; portIndex < 32; ++portIndex)
 					if ((controller.PortsImplemented & (1U << portIndex)) != 0)
-						WriteRegister(controller.Ports[portIndex].Registers, PortInterruptEnable, PortInterruptTaskFileError | 1U);
-				WriteRegister(controller.Registers, HbaGlobalHostControl, HbaControlAhciEnable | HbaControlInterruptEnable);
+						WriteRegister(controller.Ports[portIndex].Registers, PortInterruptEnable,
+							PortInterruptTaskFileError | 1U);
+				WriteRegister(controller.Registers, HbaGlobalHostControl,
+					HbaControlAhciEnable | HbaControlInterruptEnable);
 			}
 		}
 		return TRUE;

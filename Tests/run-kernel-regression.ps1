@@ -22,6 +22,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $persistentExecutionDiagnostic = '[KTEST] persistent kernel idle and worker execution: PASS'
+$executionContextDiagnostic = '[KTEST] execution-context classification and dispatch restrictions: PASS'
+$exceptionDispatchDiagnostic = '[KTEST] exception/interrupt dispatch separation: PASS'
+$exceptionDispatchCommonDiagnostics = @(
+    '[KTEST] synthetic native trap classifier boundaries: PASS',
+    '[KTEST] source-aware interrupt allocation and completion policy: PASS',
+    '[KTEST] controlled breakpoint resumes only at the allowlisted instruction: PASS',
+    $exceptionDispatchDiagnostic
+)
+$x64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
+    '[KTEST] x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry: PASS'
+)
+$arm64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
+    '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS'
+)
+$schedulerStackDiagnostics = @(
+    '[KTEST] scheduler stack allocation failure rolls back before retry: PASS',
+    '[KTEST] scheduler executes on guarded owned bootstrap stack: PASS'
+)
 
 function Remove-KTestAnsi {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
@@ -233,7 +251,7 @@ function Assert-Condition {
 
 $arm64RequiredDiagnostics = @(
     '[KTEST] boot handoff validation: PASS',
-    '[KTEST] physical memory initialization: PASS',
+    '[EARLY] physical memory initialization: PASS',
     '[KTEST] ARM64 virtual-memory initialization: PASS',
     '[KTEST] CRT initializer order and exactly-once lifecycle: PASS',
     '[KTEST] fixed-width arithmetic boundary cases: PASS',
@@ -265,13 +283,16 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 thread stacks are distinct, guarded supervisor RW/NX mappings: PASS',
     '[KTEST] ARM64 thread stacks released after context quiescence: PASS',
     '[KTEST] ARM64 cooperative thread create/yield/reap: PASS',
+    '[KTEST] scheduler stack allocation failure rolls back before retry: PASS',
+    '[KTEST] scheduler executes on guarded owned bootstrap stack: PASS',
     '[KTEST] ARM64 exception frame capture and resume: PASS',
     '[KTEST] ARM64 exception frame preserves GPR, SP, PSTATE and FP/SIMD state: PASS',
     '[KTEST] ARM64 virtual timer IRQ delivery: PASS',
     '[KTEST] ARM64 timer-preemption diagnostics: PASS',
     '[KTEST] ARM64 context and thread diagnostic coverage: PASS',
+    $executionContextDiagnostic,
     $persistentExecutionDiagnostic
-)
+) + $arm64ExceptionDispatchDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(
@@ -417,7 +438,10 @@ function Invoke-Arm64RegressionCapture {
         $waitResult = Wait-QemuOutput -Process $process -SerialPath (Join-Path $runDirectory 'serial.log') `
             -Timeout $TimeoutSeconds -ExpectedFatalRegex $ExpectedFatalRegex `
             -SuiteName 'ARM64 kernel diagnostic suite' `
-            -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
+            -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) {
+                @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
+                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics
+            } else { @() })
     }
     finally {
         if ($processStarted) {
@@ -591,13 +615,20 @@ function Invoke-SelfTest {
 
     $arm64PassLog = @'
 [KTEST] boot handoff validation: PASS
+[KTEST] execution-context classification and dispatch restrictions: PASS
+[KTEST] synthetic native trap classifier boundaries: PASS
+[KTEST] source-aware interrupt allocation and completion policy: PASS
+[KTEST] controlled breakpoint resumes only at the allowlisted instruction: PASS
+[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS
+[KTEST] exception/interrupt dispatch separation: PASS
 [KTEST] persistent kernel idle and worker execution: PASS
 [KTEST] AHCI completion interrupt: SKIP (AHCI not active)
 [KTEST] ARM64 kernel diagnostic suite: PASS
 '@
     $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics @(
-            '[KTEST] boot handoff validation: PASS', $persistentExecutionDiagnostic)
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics (@(
+            '[KTEST] boot handoff validation: PASS', $executionContextDiagnostic,
+            $persistentExecutionDiagnostic) + $arm64ExceptionDispatchDiagnostics)
     Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
@@ -615,9 +646,10 @@ function Invoke-SelfTest {
     Assert-Condition (-not $unexpectedSkipReport.Success -and $unexpectedSkipReport.UnexpectedSkipCount -eq 1) `
         'An unclassified ARM64 SKIP must fail the harness.'
     $missingDiagnosticReport = Get-KTestReport -Text "[KTEST] ARM64 kernel diagnostic suite: PASS`n" `
-        -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
-    Assert-Condition (-not $missingDiagnosticReport.Success -and $missingDiagnosticReport.MissingRequiredDiagnostics.Count -eq 1) `
-        'A missing persistent-execution diagnostic must fail the harness.'
+        -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @(
+            $executionContextDiagnostic, $exceptionDispatchDiagnostic)
+    Assert-Condition (-not $missingDiagnosticReport.Success -and $missingDiagnosticReport.MissingRequiredDiagnostics.Count -eq 2) `
+        'Missing execution-context or exception-dispatch evidence must fail the harness.'
 
     $fatalRegex = [regex]::new('EXPECTED_FATAL_DIAGNOSTIC')
     $fatalReport = Get-KTestReport -Text '[FATAL] EXPECTED_FATAL_DIAGNOSTIC' -ExpectedFatalRegex $fatalRegex
@@ -664,15 +696,18 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
         $stdoutTask = $probe.StandardOutput.ReadToEndAsync()
         $stderrTask = $probe.StandardError.ReadToEndAsync()
         $timeoutResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
-            -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
+            -SuiteName 'ARM64 kernel diagnostic suite' `
+            -RequiredDiagnostics @($executionContextDiagnostic, $persistentExecutionDiagnostic)
         Assert-Condition ($timeoutResult.Reason -eq 'Timeout') `
             'A suite marker without persistent-worker evidence must be classified as a timeout.'
         $timeoutReport = Get-KTestReport -Text $timeoutResult.Text -SuiteName 'ARM64 kernel diagnostic suite' `
-            -RequiredDiagnostics @($persistentExecutionDiagnostic)
+            -RequiredDiagnostics @($executionContextDiagnostic, $persistentExecutionDiagnostic)
         Assert-Condition (-not $timeoutReport.Success) 'A timed-out ARM64 run must fail the harness.'
-        [System.IO.File]::AppendAllText($probeLog, "$persistentExecutionDiagnostic`n")
+        [System.IO.File]::AppendAllText($probeLog,
+            "$executionContextDiagnostic`n$persistentExecutionDiagnostic`n")
         $persistentResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
-            -SuiteName 'ARM64 kernel diagnostic suite' -RequiredDiagnostics @($persistentExecutionDiagnostic)
+            -SuiteName 'ARM64 kernel diagnostic suite' `
+            -RequiredDiagnostics @($executionContextDiagnostic, $persistentExecutionDiagnostic)
         Assert-Condition ($persistentResult.Reason -eq 'PersistentExecutionComplete') `
             'A suite marker followed by persistent-worker evidence must be accepted before controlled stop.'
     }
@@ -684,7 +719,7 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
         $probe.Dispose()
     }
 
-    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
+    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, required context diagnostics, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
 }
 
 if ($SelfTest) {
@@ -841,7 +876,10 @@ foreach ($cpuModel in $CpuModels) {
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $waitResult = Wait-QemuOutput -Process $process -SerialPath $serialPath -Timeout $TimeoutSeconds `
             -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite' `
-            -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
+            -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
+                @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
+                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics
+            } else { @() })
     }
     finally {
         if ($processStarted) {
@@ -857,7 +895,10 @@ foreach ($cpuModel in $CpuModels) {
     $serialText = Read-SerialText -Path $serialPath
     $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex `
         -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
-        -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) { @($persistentExecutionDiagnostic) } else { @() })
+        -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
+            @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
+                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics
+        } else { @() })
     if ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false
         $report.Message = "QEMU exceeded the $TimeoutSeconds-second timeout without suite completion and persistent-worker evidence."

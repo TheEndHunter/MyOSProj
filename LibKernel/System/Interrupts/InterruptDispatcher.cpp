@@ -1,5 +1,6 @@
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/ExceptionDispatcher.h>
 #include <System/Interrupts/KernelPanic.h>
 #include <System/Processes/SyscallDispatcher.h>
 #include <System/Processes/ThreadManager.h>
@@ -14,6 +15,9 @@ extern "C" UINT64 Arm64ExceptionDiagnosticExpectedDaif;
 extern "C" UINT64 Arm64ExceptionDiagnosticDispatchPassed;
 extern "C" const UINT64 Arm64ExceptionDiagnosticVectorState[64];
 #endif
+#if defined(KERNEL_ARCH_X64)
+extern "C" UINT64 CDECL ReadControlRegister2();
+#endif
 
 namespace
 {
@@ -21,6 +25,8 @@ namespace
 	{
 		Kernel::System::Interrupts::InterruptHandler Handler = nullptr;
 		VOID_PTR Context = nullptr;
+		Kernel::System::Interrupts::InterruptSourceDescriptor Source{};
+		BOOLEAN HasSource = FALSE;
 		UINTN ActiveInvocations = 0;
 		BOOLEAN Removing = FALSE;
 	};
@@ -28,8 +34,75 @@ namespace
 	HandlerEntry Handlers[Kernel::System::Interrupts::InterruptDispatcher::VectorCount]{};
 	BOOLEAN IsInitialized = FALSE;
 	Kernel::System::Synchronization::SpinLock HandlerLock;
+	UINT64 UnhandledHardwareInterruptCount = 0;
 
 	using HandlerLockGuard = Kernel::System::Synchronization::ScopedIrqSpinLock;
+
+	BOOLEAN IsReservedVector(UINTN vector)
+	{
+#if defined(KERNEL_ARCH_X64)
+		return vector < 32 ||
+			vector == Kernel::System::Interrupts::LocalTimerInterruptVector ||
+			vector == Kernel::System::Processes::SyscallInterruptVector || vector == 0xFF;
+#elif defined(KERNEL_ARCH_ARM64)
+		return vector < Kernel::System::Interrupts::InterruptDispatcher::VectorCount &&
+			Kernel::System::Interrupts::InterruptArchitecture::IsLocalTimerInterrupt(
+				static_cast<UINT32>(vector));
+#else
+		static_cast<void>(vector);
+		return FALSE;
+#endif
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus MaskInterruptSourceOperation(
+		UINT32 hardwareId, VOID_PTR)
+	{
+		return Kernel::System::Interrupts::InterruptArchitecture::MaskInterruptSource(hardwareId);
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus CompleteInterruptOperation(
+		UINT32 hardwareId, UINT32 acknowledgeToken, VOID_PTR)
+	{
+		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt(
+			hardwareId, acknowledgeToken);
+		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus UnmaskInterruptSourceOperation(
+		UINT32 hardwareId, VOID_PTR)
+	{
+		return Kernel::System::Interrupts::InterruptArchitecture::UnmaskInterruptSource(hardwareId);
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus ConfigureInterruptSourceOperation(
+		const Kernel::System::Interrupts::InterruptSourceDescriptor& source, VOID_PTR)
+	{
+		return Kernel::System::Interrupts::InterruptArchitecture::ConfigureInterruptSource(source);
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus AcknowledgeInterruptOperation(
+		UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR)
+	{
+		return Kernel::System::Interrupts::InterruptArchitecture::ReadPendingInterrupt(
+			hardwareId, acknowledgeToken);
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus QueryInterruptSourceOperation(
+		UINT32 hardwareId, BOOLEAN* enabled, VOID_PTR)
+	{
+		return Kernel::System::Interrupts::InterruptArchitecture::QueryInterruptSource(hardwareId, enabled);
+	}
+
+	const Kernel::System::Interrupts::InterruptControllerOperations NativeControllerOperations =
+	{
+		&MaskInterruptSourceOperation,
+		&UnmaskInterruptSourceOperation,
+		&ConfigureInterruptSourceOperation,
+		&AcknowledgeInterruptOperation,
+		&CompleteInterruptOperation,
+		&QueryInterruptSourceOperation,
+		nullptr
+	};
 }
 
 namespace Kernel::System::Interrupts
@@ -59,6 +132,7 @@ namespace Kernel::System::Interrupts
 		if (IsInitialized) return InterruptStatus::AlreadyInitialized;
 		for (UINTN vector = 0; vector < VectorCount; ++vector)
 			Handlers[vector] = {};
+		UnhandledHardwareInterruptCount = 0;
 		IsInitialized = TRUE;
 		return InterruptStatus::Success;
 	}
@@ -67,27 +141,62 @@ namespace Kernel::System::Interrupts
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount || handler == nullptr) return InterruptStatus::InvalidParameters;
-#if defined(KERNEL_ARCH_X64)
-		if (vector == Kernel::System::Processes::SyscallInterruptVector)
+		if (!Preemption::CanAllocate()) return InterruptStatus::InvalidExecutionContext;
+		if (IsReservedVector(vector))
 			return InterruptStatus::ReservedVector;
-#endif
 
 		HandlerLockGuard lock(HandlerLock);
 		if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
 		if (Handlers[vector].Handler != nullptr || Handlers[vector].Removing)
 			return InterruptStatus::HandlerAlreadyRegistered;
-		Handlers[vector] = { handler, context, 0, FALSE };
+		InterruptSourceDescriptor source{};
+		source.Controller = InterruptArchitecture::GetControllerType();
+		source.HardwareId = static_cast<UINT32>(vector);
+		source.Vector = static_cast<UINT8>(vector);
+		source.Maskable = TRUE;
+		source.AffinityMask = 1;
+		source.Delivery = InterruptDeliveryType::LegacyVector;
+		Handlers[vector] = { handler, context, source, TRUE, 0, FALSE };
 		return InterruptStatus::Success;
+	}
+
+	InterruptStatus InterruptDispatcher::RegisterSourceHandler(InterruptSourceDescriptor* source,
+		InterruptHandler handler, VOID_PTR context)
+	{
+		if (!IsInitialized) return InterruptStatus::NotInitialized;
+		if (source == nullptr || handler == nullptr ||
+			source->AffinityMask == 0 || !source->Maskable ||
+			source->Controller != InterruptArchitecture::GetControllerType() ||
+			(source->Trigger == InterruptTriggerMode::Level && source->PrepareCompletion == nullptr))
+			return InterruptStatus::InvalidParameters;
+		if (!Preemption::CanAllocate()) return InterruptStatus::InvalidExecutionContext;
+
+		HandlerLockGuard lock(HandlerLock);
+		if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
+		for (const auto& entry : Handlers)
+			if (entry.HasSource && entry.Source.Controller == source->Controller &&
+				entry.Source.HardwareId == source->HardwareId)
+				return InterruptStatus::SourceAlreadyRegistered;
+
+		for (INT32 candidate = 47; candidate >= 32; --candidate)
+		{
+			const UINTN vector = static_cast<UINTN>(candidate);
+			if (Handlers[vector].Handler != nullptr || Handlers[vector].Removing || IsReservedVector(vector))
+				continue;
+			source->Vector = static_cast<UINT8>(vector);
+			Handlers[vector] = { handler, context, *source, TRUE, 0, FALSE };
+			return InterruptStatus::Success;
+		}
+		return InterruptStatus::NoVectorAvailable;
 	}
 
 	InterruptStatus InterruptDispatcher::UnregisterHandler(UINTN vector)
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount) return InterruptStatus::InvalidParameters;
-#if defined(KERNEL_ARCH_X64)
-		if (vector == Kernel::System::Processes::SyscallInterruptVector)
+		if (!Preemption::CanBlock()) return InterruptStatus::InvalidExecutionContext;
+		if (IsReservedVector(vector))
 			return InterruptStatus::ReservedVector;
-#endif
 		{
 			HandlerLockGuard lock(HandlerLock);
 			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
@@ -113,10 +222,57 @@ namespace Kernel::System::Interrupts
 		}
 	}
 
+	BOOLEAN InterruptDispatcher::FindVectorForHardwareSource(UINT32 hardwareId, UINTN* vector)
+	{
+		if (vector == nullptr || !IsInitialized)
+			return FALSE;
+		HandlerLockGuard lock(HandlerLock);
+		if (!lock.Acquired())
+			return FALSE;
+		for (UINTN index = 0; index < VectorCount; ++index)
+			if (Handlers[index].HasSource && !Handlers[index].Removing &&
+				Handlers[index].Source.Controller == InterruptArchitecture::GetControllerType() &&
+				Handlers[index].Source.HardwareId == hardwareId)
+			{
+				*vector = index;
+				return TRUE;
+			}
+		return FALSE;
+	}
+
+	BOOLEAN InterruptDispatcher::GetSourceDescriptor(UINTN vector, InterruptSourceDescriptor* source)
+	{
+		if (vector >= VectorCount || source == nullptr || !IsInitialized)
+			return FALSE;
+		HandlerLockGuard lock(HandlerLock);
+		if (!lock.Acquired() || !Handlers[vector].HasSource || Handlers[vector].Removing)
+			return FALSE;
+		*source = Handlers[vector].Source;
+		return TRUE;
+	}
+
+	VOID InterruptDispatcher::RecordUnhandledHardwareInterrupt()
+	{
+		HandlerLockGuard lock(HandlerLock);
+		if (lock.Acquired())
+			++UnhandledHardwareInterruptCount;
+	}
+
+	UINT64 InterruptDispatcher::GetUnhandledHardwareInterruptCount()
+	{
+		HandlerLockGuard lock(HandlerLock);
+		return lock.Acquired() ? UnhandledHardwareInterruptCount : 0;
+	}
+
 	InterruptStatus InterruptDispatcher::Dispatch(UINTN vector, VOID_PTR interruptFrame)
 	{
 		if (!IsInitialized) return InterruptStatus::NotInitialized;
 		if (vector >= VectorCount) return InterruptStatus::InvalidParameters;
+		const Preemption::State executionState = Preemption::GetState();
+		if (!executionState.AccountingValid ||
+			(executionState.Context != Preemption::ExecutionContext::PassiveThread &&
+				executionState.Context != Preemption::ExecutionContext::MaskableInterrupt))
+			return InterruptStatus::InvalidExecutionContext;
 		HandlerEntry entry{};
 		{
 			HandlerLockGuard lock(HandlerLock);
@@ -153,28 +309,124 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 	UINTN vector,
 	VOID_PTR interruptFrame)
 {
-	if (vector < 32)
-	{
 #if defined(KERNEL_ARCH_X64)
-		Kernel::System::Interrupts::PanicException(
-			*static_cast<const Kernel::System::Interrupts::TrapFrameX64*>(interruptFrame));
+	using Kernel::System::Synchronization::Preemption::ExecutionContext;
+	using Kernel::System::Synchronization::Preemption::ExecutionContextScope;
+	auto* frame = static_cast<Kernel::System::Interrupts::TrapFrameX64*>(interruptFrame);
+	if (frame == nullptr)
+		Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+	const UINT64 faultAddress = vector == 14 ? ReadControlRegister2() : 0;
+	const auto classification = Kernel::System::Interrupts::ExceptionDispatcher::ClassifyX64(
+		*frame, faultAddress, vector == 14);
+	if (classification.Disposition == Kernel::System::Interrupts::TrapDisposition::Spurious)
+		return Kernel::System::Interrupts::InterruptStatus::Success;
+	if (classification.Disposition == Kernel::System::Interrupts::TrapDisposition::Emergency ||
+		classification.Disposition == Kernel::System::Interrupts::TrapDisposition::SynchronousException)
+	{
+		const ExecutionContext context = classification.Disposition ==
+			Kernel::System::Interrupts::TrapDisposition::Emergency
+			? ExecutionContext::Emergency : ExecutionContext::SynchronousFault;
+		ExecutionContextScope contextScope(context, frame->Flags);
+		if (!contextScope.Active())
+			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+#if defined(_DEBUG)
+		if (classification.Class == Kernel::System::Interrupts::ExceptionClass::Breakpoint &&
+			Kernel::System::Interrupts::ExceptionDispatcher::TryRecoverX64BreakpointForTesting(*frame))
+			return Kernel::System::Interrupts::InterruptStatus::Success;
 #endif
+		if (classification.Class == Kernel::System::Interrupts::ExceptionClass::NonMaskableInterrupt)
+			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+		Kernel::System::Interrupts::PanicException(*frame,
+			classification.FaultAddress, classification.FaultAddressValid);
 	}
 
-	const auto status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
-	if (vector >= 32 && vector < 0xFF
-#if defined(KERNEL_ARCH_X64)
-		&& vector != Kernel::System::Processes::SyscallInterruptVector
-#endif
-		)
-		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
-#if defined(KERNEL_ARCH_X64)
-	if (status != Kernel::System::Interrupts::InterruptStatus::Success)
+	if (classification.Disposition == Kernel::System::Interrupts::TrapDisposition::SystemCall)
+	{
+		ExecutionContextScope contextScope(ExecutionContext::Syscall, frame->Flags);
+		if (!contextScope.Active())
+			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 		Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
-	if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
+	}
+	if (classification.Disposition != Kernel::System::Interrupts::TrapDisposition::MaskableInterrupt)
+		Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+	const ExecutionContext context = ExecutionContext::MaskableInterrupt;
+	Kernel::System::Interrupts::InterruptStatus status =
+		Kernel::System::Interrupts::InterruptStatus::InvalidParameters;
+	BOOLEAN scheduleAfterInterrupt = FALSE;
+	{
+		ExecutionContextScope contextScope(context, frame == nullptr ? 0 : frame->Flags);
+		if (!contextScope.Active())
+			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+		const BOOLEAN hardwareDelivery = Kernel::System::Interrupts::InterruptArchitecture::
+			IsInterruptInService(static_cast<UINT32>(vector));
+		if (!hardwareDelivery)
+		{
+			if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
+				return Kernel::System::Interrupts::InterruptStatus::Success;
+			Kernel::System::Interrupts::InterruptSourceDescriptor softwareSource{};
+			if (Kernel::System::Interrupts::InterruptDispatcher::GetSourceDescriptor(vector,
+				&softwareSource) && softwareSource.Delivery ==
+				Kernel::System::Interrupts::InterruptDeliveryType::LegacyVector)
+				return Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
+			return Kernel::System::Interrupts::InterruptStatus::Success;
+		}
+		Kernel::System::Interrupts::InterruptSourceDescriptor source{};
+		BOOLEAN sourceKnown = FALSE;
+		BOOLEAN sourceCleared = TRUE;
+		BOOLEAN handlerSucceeded = TRUE;
+		if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
+		{
+			source.Controller = Kernel::System::Interrupts::InterruptControllerType::Apic;
+			source.HardwareId = static_cast<UINT32>(vector);
+			source.Vector = static_cast<UINT8>(vector);
+			source.Maskable = TRUE;
+			sourceKnown = TRUE;
+			scheduleAfterInterrupt = Kernel::System::Interrupts::InterruptArchitecture::
+				DispatchLocalTimerInterrupt();
+			status = Kernel::System::Interrupts::InterruptStatus::Success;
+		}
+		else
+		{
+			sourceKnown = Kernel::System::Interrupts::InterruptDispatcher::GetSourceDescriptor(vector, &source);
+			if (!sourceKnown)
+			{
+				Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+				status = Kernel::System::Interrupts::InterruptStatus::NoHandler;
+				handlerSucceeded = FALSE;
+			}
+			else
+			{
+				status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
+				handlerSucceeded = status == Kernel::System::Interrupts::InterruptStatus::Success;
+				if (handlerSucceeded && source.Trigger ==
+					Kernel::System::Interrupts::InterruptTriggerMode::Level)
+				{
+					sourceCleared = source.PrepareCompletion(source.HardwareId, source.CompletionContext);
+					if (!sourceCleared)
+						Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+				}
+			}
+		}
+		const auto completionPlan = Kernel::System::Interrupts::BuildInterruptCompletionPlan(
+			sourceKnown ? &source : nullptr, sourceKnown, handlerSucceeded, sourceCleared, FALSE);
+		const auto completionStatus = Kernel::System::Interrupts::ApplyInterruptCompletionPlan(
+			completionPlan, sourceKnown ? source.HardwareId : static_cast<UINT32>(vector), 0,
+			NativeControllerOperations);
+		if ((sourceKnown && completionStatus !=
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success) ||
+			(status != Kernel::System::Interrupts::InterruptStatus::Success &&
+				status != Kernel::System::Interrupts::InterruptStatus::NoHandler))
+			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+	}
+	if (scheduleAfterInterrupt)
 		Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(interruptFrame);
-#endif
 	return status;
+#else
+	const auto status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
+	if (vector >= 32 && vector < 0xFF)
+		Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
+	return status;
+#endif
 }
 
 #if defined(KERNEL_ARCH_ARM64)
@@ -230,38 +482,102 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 	Kernel::System::Interrupts::TrapFrameARM64* frame)
 {
 	using namespace Kernel::System::Interrupts;
+	using Kernel::System::Synchronization::Preemption::ExecutionContext;
+	using Kernel::System::Synchronization::Preemption::ExecutionContextScope;
 	if (frame == nullptr)
 		CpuHaltForever();
 
-	if (frame->ExceptionVector == 1 || frame->ExceptionVector == 5 ||
-		frame->ExceptionVector == 9)
+	const TrapClassification classification = ExceptionDispatcher::ClassifyArm64(*frame);
+	if (classification.Disposition == TrapDisposition::Emergency)
 	{
-		UINT32 interruptId = 0;
-		UINT32 acknowledgeToken = 0;
-		if (InterruptArchitecture::ReadPendingInterrupt(&interruptId, &acknowledgeToken) !=
-			InterruptArchitectureStatus::Success)
-			PanicUnhandledArm64Interrupt(0xFFFFFFFF);
-		if (interruptId >= 1020)
-			return;
+		ExecutionContextScope contextScope(ExecutionContext::Emergency, frame->SavedProgramStatus);
+		PanicArm64Exception(*frame);
+	}
 
-		const UINTN dispatchVector = interruptId == 27
-			? LocalTimerInterruptVector
-			: static_cast<UINTN>(interruptId);
-		const InterruptStatus status = InterruptDispatcher::Dispatch(dispatchVector, frame);
-		InterruptArchitecture::AcknowledgeInterrupt(interruptId, acknowledgeToken);
-		if (status != InterruptStatus::Success)
-			PanicUnhandledArm64Interrupt(interruptId);
-		if (dispatchVector == LocalTimerInterruptVector)
+	if (classification.Disposition == TrapDisposition::MaskableInterrupt)
+	{
+		BOOLEAN scheduleAfterInterrupt = FALSE;
+		{
+			ExecutionContextScope contextScope(ExecutionContext::MaskableInterrupt,
+				frame->SavedProgramStatus);
+			if (!contextScope.Active())
+				PanicUnhandledArm64Interrupt(0xFFFFFFFF);
+			UINT32 interruptId = 0;
+			UINT32 acknowledgeToken = 0;
+			if (InterruptArchitecture::ReadPendingInterrupt(&interruptId, &acknowledgeToken) !=
+				InterruptArchitectureStatus::Success)
+				PanicUnhandledArm64Interrupt(0xFFFFFFFF);
+			if (interruptId >= 1020)
+				return;
+
+			InterruptStatus status = InterruptStatus::Success;
+			InterruptSourceDescriptor source{};
+			BOOLEAN sourceKnown = FALSE;
+			BOOLEAN sourceCleared = TRUE;
+			BOOLEAN handlerSucceeded = TRUE;
+			if (InterruptArchitecture::IsLocalTimerInterrupt(interruptId))
+			{
+				source.Controller = InterruptArchitecture::GetControllerType();
+				source.HardwareId = interruptId;
+				source.Vector = static_cast<UINT8>(interruptId);
+				source.Maskable = TRUE;
+				source.Delivery = InterruptDeliveryType::LocalTimer;
+				sourceKnown = TRUE;
+				scheduleAfterInterrupt = InterruptArchitecture::DispatchLocalTimerInterrupt();
+			}
+			else
+			{
+				UINTN vector = 0;
+				if (InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) &&
+					InterruptDispatcher::GetSourceDescriptor(vector, &source))
+				{
+					sourceKnown = TRUE;
+					status = InterruptDispatcher::Dispatch(vector, frame);
+					handlerSucceeded = status == InterruptStatus::Success;
+					if (handlerSucceeded && source.Trigger == InterruptTriggerMode::Level)
+						sourceCleared = source.PrepareCompletion(source.HardwareId,
+							source.CompletionContext);
+				}
+				else
+				{
+					status = InterruptStatus::NoHandler;
+					handlerSucceeded = FALSE;
+				}
+			}
+			if (status != InterruptStatus::Success)
+				InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+			const auto completionPlan = BuildInterruptCompletionPlan(sourceKnown ? &source : nullptr,
+				sourceKnown, handlerSucceeded, sourceCleared, FALSE);
+			const auto completionStatus = ApplyInterruptCompletionPlan(completionPlan,
+				interruptId, acknowledgeToken, NativeControllerOperations);
+			if (completionStatus != InterruptArchitectureStatus::Success)
+				PanicUnhandledArm64Interrupt(interruptId);
+		}
+		if (scheduleAfterInterrupt)
 			Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(frame);
 		return;
 	}
 
-	if (frame->ExceptionVector == 4 &&
-		((frame->ExceptionSyndrome >> 26) & 0x3F) == 0x15 &&
+	if (classification.Disposition != TrapDisposition::SynchronousException &&
+		classification.Disposition != TrapDisposition::SystemCall)
+		PanicArm64Exception(*frame);
+	ExecutionContextScope contextScope(classification.Disposition == TrapDisposition::SystemCall
+		? ExecutionContext::Syscall : ExecutionContext::SynchronousFault,
+		frame->SavedProgramStatus);
+	if (!contextScope.Active())
+		PanicArm64Exception(*frame);
+
+#if defined(_DEBUG)
+	if (classification.Class == ExceptionClass::Breakpoint &&
+		ExceptionDispatcher::TryRecoverArm64BreakpointForTesting(*frame))
+		return;
+#endif
+
+	if (classification.Class == ExceptionClass::SupervisorCall && frame->ExceptionVector == 4 &&
 		(frame->ExceptionSyndrome & 0xFFFF) == 0x51 &&
 		Kernel::System::Interrupts::ValidateArm64DiagnosticFrame(*frame))
 	{
-			Arm64ExceptionDiagnosticDispatchPassed = 1;
+		Arm64ExceptionDiagnosticDispatchPassed = 1;
 		return;
 	}
 

@@ -30,6 +30,99 @@ namespace Kernel::System::Interrupts
 		ArmGicV3
 	};
 
+	enum class InterruptTriggerMode : UINT8
+	{
+	Edge,
+	Level
+	};
+
+	enum class InterruptPolarity : UINT8
+	{
+	ActiveHigh,
+	ActiveLow
+	};
+
+	enum class InterruptDeliveryType : UINT8
+	{
+	LegacyVector,
+	Msi,
+	GicSpi,
+	GicPpi,
+	LocalTimer
+	};
+
+	using InterruptSourcePrepareCompletion = BOOLEAN (*)(UINT32 hardwareId, VOID_PTR context);
+
+	struct InterruptSourceDescriptor
+	{
+		InterruptControllerType Controller = InterruptControllerType::Unknown;
+		UINT32 HardwareId = 0;
+		UINT8 Vector = 0;
+		InterruptTriggerMode Trigger = InterruptTriggerMode::Edge;
+		InterruptPolarity Polarity = InterruptPolarity::ActiveHigh;
+		BOOLEAN Maskable = FALSE;
+		UINT64 AffinityMask = 0;
+		UINT64 DeviceOwner = 0;
+		InterruptDeliveryType Delivery = InterruptDeliveryType::LegacyVector;
+		InterruptSourcePrepareCompletion PrepareCompletion = nullptr;
+		VOID_PTR CompletionContext = nullptr;
+	};
+
+	struct InterruptCompletionPlan
+	{
+		BOOLEAN MaskSource;
+		BOOLEAN Complete;
+	};
+
+	using InterruptMaskOperation = InterruptArchitectureStatus (*)(UINT32 hardwareId, VOID_PTR context);
+using InterruptConfigureOperation = InterruptArchitectureStatus (*)(
+	const InterruptSourceDescriptor& source, VOID_PTR context);
+using InterruptAcknowledgeOperation = InterruptArchitectureStatus (*)(
+	UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR context);
+	using InterruptCompleteOperation = InterruptArchitectureStatus (*)(UINT32 hardwareId,
+		UINT32 acknowledgeToken, VOID_PTR context);
+using InterruptQueryOperation = InterruptArchitectureStatus (*)(
+	UINT32 hardwareId, BOOLEAN* enabled, VOID_PTR context);
+
+	struct InterruptControllerOperations
+	{
+		InterruptMaskOperation Mask = nullptr;
+	InterruptMaskOperation Unmask = nullptr;
+	InterruptConfigureOperation Configure = nullptr;
+	InterruptAcknowledgeOperation Acknowledge = nullptr;
+		InterruptCompleteOperation Complete = nullptr;
+	InterruptQueryOperation Query = nullptr;
+		VOID_PTR Context = nullptr;
+	};
+
+	constexpr InterruptCompletionPlan BuildInterruptCompletionPlan(
+		const InterruptSourceDescriptor* source, BOOLEAN sourceKnown,
+		BOOLEAN handlerSucceeded, BOOLEAN sourceCleared, BOOLEAN spurious)
+	{
+		if (spurious)
+			return { FALSE, FALSE };
+		const BOOLEAN levelSourceUnsafe = sourceKnown && source != nullptr &&
+			source->Trigger == InterruptTriggerMode::Level && !sourceCleared;
+		return { !sourceKnown || !handlerSucceeded || levelSourceUnsafe, TRUE };
+	}
+
+	inline InterruptArchitectureStatus ApplyInterruptCompletionPlan(
+		const InterruptCompletionPlan& plan, UINT32 hardwareId, UINT32 acknowledgeToken,
+		const InterruptControllerOperations& operations)
+	{
+		InterruptArchitectureStatus maskStatus = InterruptArchitectureStatus::Success;
+		if (plan.MaskSource)
+			maskStatus = operations.Mask == nullptr
+				? InterruptArchitectureStatus::UnsupportedArchitecture
+				: operations.Mask(hardwareId, operations.Context);
+		if (!plan.Complete)
+			return maskStatus;
+		const auto completeStatus = operations.Complete == nullptr
+			? InterruptArchitectureStatus::UnsupportedArchitecture
+			: operations.Complete(hardwareId, acknowledgeToken, operations.Context);
+		return completeStatus == InterruptArchitectureStatus::Success ? maskStatus : completeStatus;
+	}
+
 	using LocalTimerCallback = void (*)(VOID_PTR context);
 
 	enum class ExtendedStateFeature : UINT8
@@ -50,6 +143,14 @@ namespace Kernel::System::Interrupts
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static VOID EnableInterrupts();
 		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0, UINT32 acknowledgeToken = 0);
+		static BOOLEAN IsInterruptInService(UINT32 vector);
+		static InterruptArchitectureStatus ConfigureInterruptSource(
+			const InterruptSourceDescriptor& source);
+		static InterruptArchitectureStatus MaskInterruptSource(UINT32 interruptId);
+		static InterruptArchitectureStatus UnmaskInterruptSource(UINT32 interruptId);
+		static InterruptArchitectureStatus QueryInterruptSource(UINT32 interruptId, BOOLEAN* enabled);
+		static BOOLEAN IsLocalTimerInterrupt(UINT32 interruptId);
+		static BOOLEAN DispatchLocalTimerInterrupt();
 		static InterruptArchitectureStatus ReadPendingInterrupt(UINT32* interruptId,
 			UINT32* acknowledgeToken);
 		static InterruptControllerType GetControllerType();

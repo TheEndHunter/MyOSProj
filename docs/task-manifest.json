@@ -399,7 +399,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
@@ -478,7 +478,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O01"
@@ -511,7 +511,7 @@
         "B02"
       ],
       "wave": 3,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
         "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
@@ -1124,7 +1124,7 @@
         "I01"
       ],
       "wave": 4,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T02-execution-context-tracking-and-dispatch-rules.md"
@@ -1137,17 +1137,30 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Visual Studio MSBuild 18.14.0 x64 Debug/Release PASS. Regression harness self-test PASS. QEMU TCG max 108 PASS / 1 unsupported SKIP / 0 FAIL (20261211-093315-107-max-f0777c2a); qemu64 105 / 4 / 0 (20261211-093329-762-qemu64-a5b9c892). Context diagnostic and suite marker verified in both captures; kernel/boot source-diff SHA-256 507B504CA761334EDD1079FB534405D00C8FECAA96C082937803F61ECB4AC666. Single-CPU TCG; no syscall service or SMP claim.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/I06-execution-context-tracking-and-dispatch-rules.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Visual Studio MSBuild 18.14.0 ARM64 Debug/Release PASS. QemuRunner GICv3 baseline 45 PASS / 0 SKIP / 0 FAIL (arm64-baseline-gicv3-20261211-093349-614-de96d214); no-framebuffer 44 / 0 / 0 (arm64-no-framebuffer-gicv3-20261211-093353-954-eed562ae). Context diagnostic and suite marker verified in both captures; kernel/boot source-diff SHA-256 507B504CA761334EDD1079FB534405D00C8FECAA96C082937803F61ECB4AC666. Single-CPU TCG; no syscall service or SMP claim.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/I06-execution-context-tracking-and-dispatch-rules.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
-      "parityGaps": []
+      "parityGaps": [],
+      "parityScopeNote": "Shared execution-context policy is implemented and validated on x64 and ARM64; native entry classification differs by architecture. Syscall services and concurrent SMP scheduling remain explicitly out of scope."
     },
     {
       "id": "L04",
@@ -1258,10 +1271,10 @@
         "M03"
       ],
       "wave": 4,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
-        "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
+        "ARCHITECTURE_ROADMAP.md §33–37 (Library; newer than remote, verify first)",
         "KERNEL_EXECUTION_ROADMAP.md"
       ],
       "parityRequired": true,
@@ -1271,9 +1284,15 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Visual Studio MSBuild 18.14.0 x64 Debug/Release PASS; current-source QEMU q35/TCG max 107 PASS / 1 unsupported SKIP / 0 FAIL and qemu64 104 / 4 / 0 PASS, including guarded RSP0/IST diagnostics and injected rollback. Captures 20261211-084817-236-max-e2d1e73c and 20261211-084832-115-qemu64-1646fb9c. Single-CPU QEMU only.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/M08-migrate-bsp-rsp0-and-ist-stacks.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
           "implementation": "NOT_REQUIRED_FOR_TASK",
@@ -1296,10 +1315,10 @@
         "S01"
       ],
       "wave": 4,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
-        "ARCHITECTURE_ROADMAP.md \u00a733\u201337 (Library; newer than remote, verify first)",
+        "ARCHITECTURE_ROADMAP.md §33–37 (Library; newer than remote, verify first)",
         "KERNEL_EXECUTION_ROADMAP.md"
       ],
       "parityRequired": true,
@@ -1311,38 +1330,29 @@
       "architectureStatus": {
         "x64": {
           "implementation": "IMPLEMENTED",
-          "build": "NOT_ASSESSED",
-          "runtime": "PARTIAL",
-          "evidenceNote": "Guarded scheduler stack present; verify current integration.",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Visual Studio MSBuild 18.14.0 x64 Debug/Release PASS; current-source QEMU q35/TCG max 106 PASS / 1 unsupported SKIP / 0 FAIL and qemu64 103 / 4 / 0 PASS. Guarded scheduler-stack lifecycle, alignment, rollback/reclamation and timer-preemption checks passed. Captures 20261211-083947-279-max-5d1292f8 and 20261211-084004-884-qemu64-3eacf12e; source-diff SHA-256 BC697380775E800B62C1CDF4578B15D0F8A16863F7F6C990BDC09B83374B0766. Single-CPU QEMU TCG only.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/M09-move-scheduler-dispatcher-onto-a-guarded-stack.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         },
         "ARM64": {
-          "implementation": "PARTIAL",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED",
-          "evidenceNote": "Guarded allocator exists, equivalent scheduler stack integration not established.",
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native Visual Studio MSBuild 18.14.0 ARM64 Debug/Release PASS; QemuRunner GICv3 baseline 44 PASS / 0 SKIP / 0 FAIL and no-framebuffer 43 / 0 / 0 PASS. Guarded scheduler-stack lifecycle, alignment, rollback/reclamation and timer IRQ/preemption passed. Captures arm64-baseline-gicv3-20261211-083947-468-195e3f61 and arm64-no-framebuffer-gicv3-20261211-083953-234-de7d1819. Single-CPU QEMU TCG only.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/M09-move-scheduler-dispatcher-onto-a-guarded-stack.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
       "parityScopeNote": "Guard the scheduler dispatcher stack on both architectures; verify ownership, alignment, reclamation and IRQ/preemption safety.",
-      "parityGaps": [
-        {
-          "architecture": "ARM64",
-          "feature": "Guarded scheduler stack",
-          "status": "UNVALIDATED",
-          "followUpTask": "M09",
-          "acceptanceCriteria": "Scheduler dispatcher runs on guarded stack with valid ownership and release after context switch.",
-          "reason": "x64 integration exists; ARM64 equivalence not established."
-        }
-      ]
+      "parityGaps": []
     },
     {
       "id": "P07",
@@ -1668,7 +1678,7 @@
         "I05"
       ],
       "wave": 5,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
         "OS Event Model Design/T04-split-exception-dispatch-from-interrupt-dispatch-on-x64.md"
@@ -1681,14 +1691,26 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native MSBuild 18.14.0 x64 Debug/Release PASS. Regression harness self-test PASS. QEMU TCG max 112 PASS / 1 unsupported SKIP / 0 FAIL (20261211-100909-361-max-23f973fd); qemu64 109 / 4 / 0 (20261211-100923-997-qemu64-ecb0c776). Native classifier, reserved-vector, controlled breakpoint and dispatch-separation diagnostics pass in both captures. Debug Kernel.bin SHA-256 DAA9C41219CD23129FC7C3562293146029B888B45D92A2BD2F7B3645B1798DE8. Single-CPU TCG; syscall service and SMP are not claimed.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native MSBuild 18.14.0 ARM64 Debug/Release PASS. QemuRunner TCG: GICv2 baseline 49 PASS / 0 SKIP / 0 FAIL (arm64-baseline-gicv2-20261211-100947-551-56758fff) and no-framebuffer 48/0/0 (arm64-no-framebuffer-gicv2-20261211-100954-782-5e3e211c); GICv3 baseline 49/0/0 (arm64-baseline-gicv3-20261211-100958-530-14b83513) and no-framebuffer 48/0/0 (arm64-no-framebuffer-gicv3-20261211-101002-104-1437a21f). Native classifier, local timer-PPI registry rejection/SPI 48 registration, controlled breakpoint, timer delivery/preemption and dispatch-separation diagnostics pass in all captures. Debug Kernel.bin SHA-256 EFC6289DE6F8352A14564D059104C076571D9955326E0813A3C9887C3CB85B6A; source-diff SHA-256 C50028CD56D5C0E7FECE557CB2859A26A09F92ECD5BF1FC9576C82AD8DE2A0A9; harness SHA-256 FE1F996A40767C2F9FF643FBED9A3AAFEECDEA8F2C887606CF52834D25D80AF5. Single-CPU TCG; no physical-hardware or SMP claim.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
       "parityScopeNote": "Keep the existing task identity; scope now includes equivalent exception/interrupt dispatch separation on ARM64 after I05. Use portable source identity and native trap frames; do not duplicate I05 entry code.",
@@ -6230,6 +6252,51 @@
           "runtime": "NOT_ASSESSED"
         }
       },
+      "parityGaps": []
+    },
+    {
+      "id": "S10",
+      "title": "Repair intermittent x64 timer-preemption regression",
+      "file": "Tasks/S10-repair-intermittent-x64-timer-preemption.md",
+      "prerequisites": [
+        "S01",
+        "M09"
+      ],
+      "wave": 4,
+      "status": "VERIFIED",
+      "kind": "new",
+      "source_documents": [
+        "I05 x64 timer-preemption failure and retained captures",
+        "S01 persistent-worker diagnostics"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native x64 Debug/Release builds PASS. Ten qemu64 runs each 104 PASS / 4 unsupported SKIP / 0 FAIL; five max runs each 107 / 1 / 0. Debug image SHA-256 DD52D186F57E627210259E316D33B2BD215AA36F7A03AF23ADE97725A9A036C8. Original failed capture 20261210-182847-837-qemu64-d91134e7 and retry 20261210-182915-569-qemu64-749608ce remain retained. Bounded rendezvous fixes the diagnostic phase-boundary race; no production scheduler defect was established. Single-CPU TCG only.",
+          "evidenceRef": {
+            "commit": "b092b47a1370c64d3b011487464aba43ce800e7d",
+            "document": "Tasks/S10-repair-intermittent-x64-timer-preemption.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED",
+          "evidenceNote": "x64-only diagnostic assembly/test repair; ARM64 timer preemption remains covered by I05."
+        }
+      },
+      "parityRelatedTasks": [
+        "I05"
+      ],
+      "parityScopeNote": "x64 regression only. ARM64 timer preemption remains governed by S01/I05 and is not modified here. If the repair changes shared scheduling policy, expand scope and validate both primary architectures.",
       "parityGaps": []
     }
   ]

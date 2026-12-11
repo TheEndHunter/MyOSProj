@@ -2,7 +2,6 @@
 #include <System/IO/KernelSerial.h>
 
 #if defined(KERNEL_ARCH_X64)
-extern "C" UINT64 CDECL PanicReadFaultAddress();
 extern "C" [[noreturn]] void CDECL CpuHaltForever();
 
 namespace
@@ -59,7 +58,8 @@ namespace
 
 namespace Kernel::System::Interrupts
 {
-	[[noreturn]] void PanicException(const TrapFrameX64& frame)
+	[[noreturn]] void PanicException(const TrapFrameX64& frame, UINT64 faultAddress,
+		BOOLEAN faultAddressValid)
 	{
 		if (!Kernel::System::KernelSerial::IsInitialized())
 			Kernel::System::KernelSerial::Initialize(nullptr);
@@ -69,10 +69,10 @@ namespace Kernel::System::Interrupts
 		WritePanicHex(frame.Vector);
 		WritePanicText(" Error: 0x");
 		WritePanicHex(frame.ErrorCode);
-		if (frame.Vector == 14)
+		if (frame.Vector == 14 && faultAddressValid)
 		{
 			WritePanicText(" CR2: 0x");
-			WritePanicHex(PanicReadFaultAddress());
+			WritePanicHex(faultAddress);
 		}
 		WritePanicText(" RIP: 0x");
 		WritePanicHex(frame.InstructionPointer);

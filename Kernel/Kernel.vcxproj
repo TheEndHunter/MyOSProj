@@ -223,6 +223,9 @@
     <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Kernel.cpp~RF1837e4.TMP" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

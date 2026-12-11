@@ -7,6 +7,7 @@
 #include <System/Boot/BootInformation.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/ExceptionDispatcher.h>
 #include <Graphics/RenderContext.h>
 #include <System/KernelConsole.h>
 #include <System/IO/KernelSerial.h>
@@ -34,7 +35,7 @@
 #pragma section(".CRT$XIB", long, read)
 #endif
 
-#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_BREAKPOINT)
+#if defined(KERNEL_ARCH_X64) && (defined(MYOS_TEST_KERNEL_BREAKPOINT) || defined(_DEBUG))
 extern "C" void CDECL TriggerKernelBreakpoint();
 #endif
 #if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_PAGE_FAULT)
@@ -58,6 +59,9 @@ extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
 #if defined(KERNEL_ARCH_ARM64)
 extern "C" UINT64 VmmArm64ReadTcr();
 extern "C" UINT32 CDECL Arm64RunExceptionFrameDiagnostic();
+#if defined(_DEBUG)
+extern "C" UINT32 CDECL Arm64RunKnownBreakpointDiagnostic();
+#endif
 #endif
 
 #if defined(_DEBUG)
@@ -241,18 +245,30 @@ namespace
 		return GuardedEntryStackStatus::Success;
 	}
 
+	BOOLEAN HasSupervisorWritableNxKernelStack(UINT64 baseAddress, UINT64 topAddress);
+
 	BOOLEAN VerifyGuardedEntryStacks()
 	{
 		if (!g_guardedEntryStacksConfigured)
 			return FALSE;
 		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
+		UINTN stackTops[GuardedEntryStackCount]{};
 		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
 		{
 			const Kernel::Memory::KernelStack& stack = *stacks[stackIndex];
+			UINT64 expectedUsableBase = 0;
 			if (!stack.IsAllocated() || stack.GetMappedSize() != GuardedEntryStackSize ||
 				stack.GetExecutionContextReferenceCount() != 1 ||
-				(stack.GetTopAddress() & 15) != 0)
+				(stack.GetTopAddress() & 15) != 0 ||
+				!MyOS::Common::TryAdd(stack.GetLowerGuardAddress(),
+					Kernel::Memory::VirtualMemoryPageSize, expectedUsableBase) ||
+				stack.GetUsableBaseAddress() != expectedUsableBase ||
+				stack.GetTopAddress() <= stack.GetUsableBaseAddress() ||
+				stack.GetTopAddress() - stack.GetUsableBaseAddress() != GuardedEntryStackSize ||
+				stack.GetTopAddress() != stack.GetUpperGuardAddress() ||
+				!HasSupervisorWritableNxKernelStack(stack.GetUsableBaseAddress(), stack.GetTopAddress()))
 				return FALSE;
+			stackTops[stackIndex] = static_cast<UINTN>(stack.GetTopAddress());
 
 			UINT64 physicalAddress = 0;
 			if (Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetLowerGuardAddress(),
@@ -261,8 +277,54 @@ namespace
 					&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped)
 				return FALSE;
 		}
+#if defined(_DEBUG)
+		if (!Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
+			stackTops, GuardedEntryStackCount))
+			return FALSE;
+#endif
 		return TRUE;
 	}
+
+#if defined(_DEBUG)
+	BOOLEAN VerifyGuardedEntryStackAllocationRollback()
+	{
+		if (!Kernel::System::MemoryManagement::GDT::IsInitialized() ||
+			!Kernel::System::MemoryManagement::GDT::IsLoaded())
+			return FALSE;
+
+		const UINTN bootstrapStackTops[GuardedEntryStackCount] =
+		{
+			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack)),
+			reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack)),
+			reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack)),
+			reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack)),
+			reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))
+		};
+		if (!Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
+			bootstrapStackTops, GuardedEntryStackCount))
+			return FALSE;
+
+		const Kernel::Memory::Status injectionStatus =
+			Kernel::Memory::PageAllocator::FailPageAllocationAfterForTesting(1);
+		if (injectionStatus != Kernel::Memory::Status::Success)
+		{
+			Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
+			return FALSE;
+		}
+
+		const GuardedEntryStackStatus initializationStatus = InitializeGuardedEntryStacks();
+		Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
+		BOOLEAN allocationsRolledBack = !g_guardedEntryStacksConfigured;
+		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
+		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
+			allocationsRolledBack = allocationsRolledBack && !stacks[stackIndex]->HasResources() &&
+				stacks[stackIndex]->GetExecutionContextReferenceCount() == 0;
+
+		return initializationStatus == GuardedEntryStackStatus::StackAllocationFailure &&
+			allocationsRolledBack && Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
+				bootstrapStackTops, GuardedEntryStackCount);
+	}
+#endif
 
 #endif
 
@@ -285,6 +347,80 @@ namespace
 		}
 		return TRUE;
 	}
+
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text);
+	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value);
+	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result);
+
+	BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Kernel::System::Console& console)
+	{
+		using Kernel::System::Processes::ThreadManager;
+		using Kernel::System::Processes::ThreadManagerStatus;
+
+		const ThreadManagerStatus allocationFailureArmed =
+			ThreadManager::FailNextSchedulerStackAllocationForTesting();
+		const ThreadManagerStatus failedRunStatus = allocationFailureArmed == ThreadManagerStatus::Success
+			? ThreadManager::Run() : allocationFailureArmed;
+		const ThreadManagerStatus recoveryRunStatus = allocationFailureArmed == ThreadManagerStatus::Success
+			? ThreadManager::Run() : allocationFailureArmed;
+		const BOOLEAN passed = allocationFailureArmed == ThreadManagerStatus::Success &&
+			failedRunStatus == ThreadManagerStatus::OutOfMemory &&
+			recoveryRunStatus == ThreadManagerStatus::Success;
+		WriteDiagnosticResult(console, u8"scheduler stack allocation failure rolls back before retry",
+			passed ? u8"PASS" : u8"FAIL");
+		return passed;
+	}
+
+	BOOLEAN RunSchedulerStackOwnershipDiagnostic(Kernel::System::Console& console)
+	{
+		using Kernel::System::Processes::KernelSchedulerStackBoundsForTesting;
+		using Kernel::System::Processes::ThreadManager;
+		using Kernel::System::Processes::ThreadManagerStatus;
+
+		KernelSchedulerStackBoundsForTesting bounds{};
+		const ThreadManagerStatus boundsStatus = ThreadManager::GetSchedulerStackBoundsForTesting(&bounds);
+		const BOOLEAN passed = boundsStatus == ThreadManagerStatus::Success &&
+			bounds.StackUsableBaseAddress >= bounds.StackLowerGuardAddress &&
+			bounds.StackTopAddress >= bounds.StackUsableBaseAddress &&
+			bounds.StackUsableBaseAddress - bounds.StackLowerGuardAddress ==
+				Kernel::Memory::VirtualMemoryPageSize &&
+			bounds.StackTopAddress - bounds.StackUsableBaseAddress ==
+				4 * Kernel::Memory::VirtualMemoryPageSize &&
+			(bounds.StackTopAddress & 15) == 0 &&
+			bounds.StackUpperGuardAddress == bounds.StackTopAddress &&
+			bounds.ObservedStackAddress >= bounds.StackUsableBaseAddress &&
+			bounds.ObservedStackAddress < bounds.StackTopAddress &&
+			bounds.StackExecutionContextReferences == 1 &&
+			bounds.LowerGuardUnmapped && bounds.UpperGuardUnmapped &&
+			bounds.SupervisorWritableNx && bounds.ReleasedAfterReturn;
+		WriteDiagnosticResult(console, u8"scheduler executes on guarded owned bootstrap stack",
+			passed ? u8"PASS" : u8"FAIL");
+		if (!passed)
+		{
+			WriteDiagnosticText(console, u8"[KTEST detail] scheduler bounds status/ref/guard/permissions/released=");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(boundsStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.StackExecutionContextReferences);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.LowerGuardUnmapped && bounds.UpperGuardUnmapped);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.SupervisorWritableNx);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.ReleasedAfterReturn);
+			WriteDiagnosticText(console, u8" addresses=");
+			WriteDiagnosticHex64(console, bounds.StackLowerGuardAddress);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.StackUsableBaseAddress);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, bounds.StackTopAddress);
+			WriteDiagnosticText(console, u8" observed=");
+			WriteDiagnosticHex64(console, bounds.ObservedStackAddress);
+			WriteDiagnosticText(console, u8"\r\n");
+		}
+		return passed;
+	}
+#endif
 
 #if defined(_DEBUG)
 	BOOLEAN GuardedStackReservationsAreDisjoint(UINT64 firstLowerGuard, UINT64 firstUpperGuard,
@@ -333,6 +469,7 @@ namespace
 	BOOLEAN g_contextSwitchDiagnosticsPassed = FALSE;
 	BOOLEAN g_irqSpinLockDiagnosticsPassed = FALSE;
 	BOOLEAN g_syscallDiagnosticsPassed = FALSE;
+	BOOLEAN g_exceptionDispatchDiagnosticsPassed = FALSE;
 	BOOLEAN g_cpuTopologyDiagnosticsPassed = FALSE;
 	BOOLEAN g_guardedEntryStackDiagnosticsPassed = FALSE;
 	alignas(16) UINT8 g_contextSwitchStack[16 * 1024]{};
@@ -379,12 +516,17 @@ namespace
 		UINT64 PeerProgressAtFinish[2]{};
 		UINT64 StackResults[2]{};
 		UINT64 InitialFlags[2]{};
+		volatile UINT64 Ready[2]{};
+		UINT64 BarrierResults[2]{};
 	};
 
 	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, RegisterResults) == 16);
 	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, SavedFlags) == 32);
 	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, PeerProgressAtFinish) == 48);
 	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, StackResults) == 64);
+	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, InitialFlags) == 80);
+	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, Ready) == 96);
+	static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, BarrierResults) == 112);
 
 	struct AsyncRegisterDiagnosticThreadArgument
 	{
@@ -955,6 +1097,239 @@ namespace
 	{
 		Kernel::System::KTest::WriteResult(console, name, result);
 	}
+
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+	void ExceptionDispatchDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
+	{}
+
+	struct FakeInterruptControllerState
+	{
+		UINT32 MaskCount = 0;
+		UINT32 AcknowledgeCount = 0;
+		UINT32 CompleteCount = 0;
+		UINT32 ExpectedHardwareId = 0;
+		UINT32 ExpectedAcknowledgeToken = 0;
+		BOOLEAN CallsValid = TRUE;
+	};
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus FakeMaskInterruptSource(
+		UINT32 hardwareId, VOID_PTR context)
+	{
+		auto& state = *static_cast<FakeInterruptControllerState*>(context);
+		++state.MaskCount;
+		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId;
+		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus FakeCompleteInterrupt(
+		UINT32 hardwareId, UINT32 acknowledgeToken, VOID_PTR context)
+	{
+		auto& state = *static_cast<FakeInterruptControllerState*>(context);
+		++state.CompleteCount;
+		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId &&
+			acknowledgeToken == state.ExpectedAcknowledgeToken;
+		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	}
+
+	BOOLEAN VerifyFakeCompletionCase(
+		const Kernel::System::Interrupts::InterruptSourceDescriptor* source,
+		BOOLEAN sourceKnown, BOOLEAN handlerSucceeded, BOOLEAN sourceCleared, BOOLEAN spurious,
+		UINT32 expectedMasks, UINT32 expectedCompletions)
+	{
+		using namespace Kernel::System::Interrupts;
+		FakeInterruptControllerState state{};
+		state.ExpectedHardwareId = sourceKnown && source != nullptr ? source->HardwareId : 0xA5700001;
+		state.ExpectedAcknowledgeToken = 0x51A7;
+		++state.AcknowledgeCount;
+		InterruptControllerOperations operations{};
+		operations.Mask = &FakeMaskInterruptSource;
+		operations.Complete = &FakeCompleteInterrupt;
+		operations.Context = &state;
+		const InterruptCompletionPlan plan = BuildInterruptCompletionPlan(
+			source, sourceKnown, handlerSucceeded, sourceCleared, spurious);
+		const auto status = ApplyInterruptCompletionPlan(plan, state.ExpectedHardwareId,
+			state.ExpectedAcknowledgeToken, operations);
+		return status == InterruptArchitectureStatus::Success && state.CallsValid &&
+			state.MaskCount == expectedMasks && state.AcknowledgeCount == 1 &&
+			state.CompleteCount == expectedCompletions;
+	}
+
+	BOOLEAN RunInterruptSourceDiagnostics()
+	{
+		using namespace Kernel::System::Interrupts;
+		const InterruptControllerType controller = InterruptArchitecture::GetControllerType();
+		if (controller == InterruptControllerType::Unknown)
+			return FALSE;
+
+		InterruptSourceDescriptor edgeSource{};
+		edgeSource.Controller = controller;
+		edgeSource.HardwareId = 0xA5700001;
+		edgeSource.Trigger = InterruptTriggerMode::Edge;
+		edgeSource.Polarity = InterruptPolarity::ActiveHigh;
+		edgeSource.Maskable = TRUE;
+		edgeSource.AffinityMask = 1;
+		edgeSource.DeviceOwner = 0xA57;
+		edgeSource.Delivery = controller == InterruptControllerType::Apic
+			? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
+
+		const InterruptStatus firstRegistration = InterruptDispatcher::RegisterSourceHandler(
+			&edgeSource, &ExceptionDispatchDiagnosticHandler, nullptr);
+		BOOLEAN sourceRegistryPassed = firstRegistration == InterruptStatus::Success &&
+			edgeSource.Vector >= 32 && edgeSource.Vector < 48 &&
+			edgeSource.Vector != edgeSource.HardwareId;
+		UINTN resolvedVector = 0;
+		InterruptSourceDescriptor storedSource{};
+		sourceRegistryPassed = sourceRegistryPassed &&
+			InterruptDispatcher::FindVectorForHardwareSource(edgeSource.HardwareId, &resolvedVector) &&
+			resolvedVector == edgeSource.Vector &&
+			InterruptDispatcher::GetSourceDescriptor(edgeSource.Vector, &storedSource) &&
+			storedSource.DeviceOwner == edgeSource.DeviceOwner &&
+			storedSource.HardwareId == edgeSource.HardwareId;
+		InterruptSourceDescriptor duplicateSource = edgeSource;
+		sourceRegistryPassed = sourceRegistryPassed &&
+			InterruptDispatcher::RegisterSourceHandler(&duplicateSource,
+				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::SourceAlreadyRegistered;
+
+		InterruptSourceDescriptor invalidLevelSource = edgeSource;
+		invalidLevelSource.HardwareId = 0xA5700002;
+		invalidLevelSource.Trigger = InterruptTriggerMode::Level;
+		sourceRegistryPassed = sourceRegistryPassed &&
+			InterruptDispatcher::RegisterSourceHandler(&invalidLevelSource,
+				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::InvalidParameters;
+		if (firstRegistration == InterruptStatus::Success)
+			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(edgeSource.Vector) ==
+				InterruptStatus::Success && sourceRegistryPassed;
+
+		InterruptSourceDescriptor allocatedSources[16]{};
+		UINTN allocatedCount = 0;
+		for (UINTN index = 0; index < 16; ++index)
+		{
+			auto& source = allocatedSources[index];
+			source.Controller = controller;
+			source.HardwareId = 0xA5710000 + static_cast<UINT32>(index);
+			source.Maskable = TRUE;
+			source.AffinityMask = 1;
+			source.DeviceOwner = 0xA580 + index;
+			source.Delivery = controller == InterruptControllerType::Apic
+				? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
+			const auto status = InterruptDispatcher::RegisterSourceHandler(&source,
+				&ExceptionDispatchDiagnosticHandler, nullptr);
+			if (status == InterruptStatus::NoVectorAvailable)
+				break;
+			if (status != InterruptStatus::Success)
+			{
+				sourceRegistryPassed = FALSE;
+				break;
+			}
+			++allocatedCount;
+		}
+		InterruptSourceDescriptor exhaustedSource = edgeSource;
+		exhaustedSource.HardwareId = 0xA5720001;
+		sourceRegistryPassed = sourceRegistryPassed && allocatedCount != 0 &&
+			InterruptDispatcher::RegisterSourceHandler(&exhaustedSource,
+				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::NoVectorAvailable;
+		for (UINTN index = 0; index < allocatedCount; ++index)
+			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(allocatedSources[index].Vector) ==
+				InterruptStatus::Success && sourceRegistryPassed;
+
+		InterruptSourceDescriptor edgePolicySource{};
+		edgePolicySource.HardwareId = 0xA5700001;
+		edgePolicySource.Trigger = InterruptTriggerMode::Edge;
+		InterruptSourceDescriptor levelPolicySource = edgePolicySource;
+		levelPolicySource.HardwareId = 0xA5700002;
+		levelPolicySource.Trigger = InterruptTriggerMode::Level;
+		const BOOLEAN completionPolicyPassed =
+			VerifyFakeCompletionCase(&edgePolicySource, TRUE, TRUE, TRUE, FALSE, 0, 1) &&
+			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, TRUE, FALSE, 0, 1) &&
+			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, FALSE, FALSE, 1, 1) &&
+			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, FALSE, 1, 1) &&
+			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, 0, 0);
+		return sourceRegistryPassed && completionPolicyPassed;
+	}
+
+	BOOLEAN RunExceptionDispatchDiagnostics(Kernel::System::Console& console)
+	{
+		using Kernel::System::Interrupts::ExceptionDispatcher;
+		using Kernel::System::Interrupts::InterruptDispatcher;
+		using Kernel::System::Interrupts::InterruptStatus;
+		const BOOLEAN classifierPassed = ExceptionDispatcher::VerifyClassifierDiagnostics();
+		WriteDiagnosticResult(console, u8"synthetic native trap classifier boundaries",
+			classifierPassed ? u8"PASS" : u8"FAIL");
+
+		BOOLEAN registryPassed = FALSE;
+#if defined(KERNEL_ARCH_X64)
+		constexpr UINTN ReservedVectors[] = { 0, 2, 3, 8, 14, 31,
+			Kernel::System::Interrupts::LocalTimerInterruptVector,
+			Kernel::System::Processes::SyscallInterruptVector, 0xFF };
+		registryPassed = TRUE;
+		for (const UINTN vector : ReservedVectors)
+			registryPassed = registryPassed &&
+				InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler, nullptr) ==
+					InterruptStatus::ReservedVector &&
+				InterruptDispatcher::UnregisterHandler(vector) == InterruptStatus::ReservedVector;
+		WriteDiagnosticResult(console, u8"x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry",
+			registryPassed ? u8"PASS" : u8"FAIL");
+#elif defined(KERNEL_ARCH_ARM64)
+		UINTN localTimerId = InterruptDispatcher::VectorCount;
+		for (UINTN interruptId = 0; interruptId < InterruptDispatcher::VectorCount; ++interruptId)
+			if (Kernel::System::Interrupts::InterruptArchitecture::IsLocalTimerInterrupt(
+				static_cast<UINT32>(interruptId)))
+			{
+				localTimerId = interruptId;
+				break;
+			}
+		const InterruptStatus timerRegisterStatus = localTimerId < InterruptDispatcher::VectorCount
+			? InterruptDispatcher::RegisterHandler(localTimerId, &ExceptionDispatchDiagnosticHandler, nullptr)
+			: InterruptStatus::HandlerNotRegistered;
+		const InterruptStatus timerRemoveStatus = localTimerId < InterruptDispatcher::VectorCount &&
+			(timerRegisterStatus == InterruptStatus::Success ||
+				timerRegisterStatus == InterruptStatus::ReservedVector)
+			? InterruptDispatcher::UnregisterHandler(localTimerId)
+			: InterruptStatus::HandlerNotRegistered;
+		const InterruptStatus registerStatus = InterruptDispatcher::RegisterHandler(
+			48, &ExceptionDispatchDiagnosticHandler, nullptr);
+		const InterruptStatus removeStatus = registerStatus == InterruptStatus::Success
+			? InterruptDispatcher::UnregisterHandler(48) : InterruptStatus::HandlerNotRegistered;
+		registryPassed = localTimerId < InterruptDispatcher::VectorCount &&
+			timerRegisterStatus == InterruptStatus::ReservedVector &&
+			timerRemoveStatus == InterruptStatus::ReservedVector &&
+			registerStatus == InterruptStatus::Success &&
+			removeStatus == InterruptStatus::Success;
+		WriteDiagnosticResult(console, u8"ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable",
+			registryPassed ? u8"PASS" : u8"FAIL");
+#endif
+		const BOOLEAN sourcePolicyPassed = RunInterruptSourceDiagnostics();
+		WriteDiagnosticResult(console, u8"source-aware interrupt allocation and completion policy",
+			sourcePolicyPassed ? u8"PASS" : u8"FAIL");
+
+		BOOLEAN breakpointPassed = FALSE;
+#if defined(KERNEL_ARCH_X64)
+		const UINT64 expectedProgramCounter = static_cast<UINT64>(
+			reinterpret_cast<UINTN>(&TriggerKernelBreakpoint)) + 1;
+		const BOOLEAN armed = ExceptionDispatcher::ArmBreakpointRecoveryForTesting(
+			expectedProgramCounter, 0, 0);
+		if (armed)
+			TriggerKernelBreakpoint();
+		breakpointPassed = armed && ExceptionDispatcher::WasBreakpointRecoverySuccessfulForTesting();
+#elif defined(KERNEL_ARCH_ARM64)
+		const UINT64 expectedProgramCounter = static_cast<UINT64>(
+			reinterpret_cast<UINTN>(&Arm64RunKnownBreakpointDiagnostic));
+		const BOOLEAN armed = ExceptionDispatcher::ArmBreakpointRecoveryForTesting(
+			expectedProgramCounter, 0x51, 4);
+		const UINT32 diagnosticResult = armed ? Arm64RunKnownBreakpointDiagnostic() : 0;
+		breakpointPassed = armed && diagnosticResult == 1 &&
+			ExceptionDispatcher::WasBreakpointRecoverySuccessfulForTesting();
+#endif
+		ExceptionDispatcher::ClearBreakpointRecoveryForTesting();
+		WriteDiagnosticResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
+			breakpointPassed ? u8"PASS" : u8"FAIL");
+
+		const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed && breakpointPassed;
+		WriteDiagnosticResult(console, u8"exception/interrupt dispatch separation",
+			passed ? u8"PASS" : u8"FAIL");
+		return passed;
+	}
+#endif
 
 	BOOLEAN RunKernelRangeReservationDiagnostics(Kernel::System::Console& console)
 	{
@@ -2107,6 +2482,8 @@ namespace
 		using Kernel::System::Processes::KernelThreadStackBoundsForTesting;
 		using Kernel::System::Processes::ThreadManager;
 		using Kernel::System::Processes::ThreadManagerStatus;
+		const BOOLEAN schedulerStackAllocationRollbackPassed =
+			RunSchedulerStackAllocationRollbackDiagnostic(console);
 
 		const ThreadManagerStatus stackFailureArmed = ThreadManager::FailNextStackAllocationForTesting();
 		KernelThreadId failedStackThreadId = 1;
@@ -2201,6 +2578,7 @@ namespace
 
 		const ThreadManagerStatus runStatus = firstCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::Run() : firstCreateStatus;
+		const BOOLEAN schedulerStackOwnershipPassed = RunSchedulerStackOwnershipDiagnostic(console);
 		const BOOLEAN stacksReleasedAfterQuiescence = threadIds[0] != 0 && threadIds[1] != 0 &&
 			ThreadManager::GetStackBoundsForTesting(threadIds[0], &stackBounds[0]) ==
 			ThreadManagerStatus::InvalidState &&
@@ -2222,7 +2600,8 @@ namespace
 			releasePassed = releasePassed && releaseStatus == ThreadManagerStatus::Success;
 		}
 
-		const BOOLEAN passed = stackFailurePassed && contextFailurePassed && guardedThreadStacksPassed &&
+		const BOOLEAN passed = schedulerStackAllocationRollbackPassed && schedulerStackOwnershipPassed &&
+			stackFailurePassed && contextFailurePassed && guardedThreadStacksPassed &&
 			stacksReleasedAfterQuiescence && firstCreateStatus == ThreadManagerStatus::Success &&
 			secondCreateStatus == ThreadManagerStatus::Success && runStatus == ThreadManagerStatus::Success &&
 			state.EntryCount[0] == 1 && state.EntryCount[1] == 1 &&
@@ -2380,6 +2759,8 @@ namespace
 			registerSecondCreateStatus == ThreadManagerStatus::Success && registerRunStatus == ThreadManagerStatus::Success &&
 			registerReleasePassed && registerState.Counts[0] != 0 && registerState.Counts[1] != 0 &&
 			registerState.PeerProgressAtFinish[0] != 0 && registerState.PeerProgressAtFinish[1] != 0 &&
+			registerState.Ready[0] == 1 && registerState.Ready[1] == 1 &&
+			registerState.BarrierResults[0] == 1 && registerState.BarrierResults[1] == 1 &&
 			registerState.RegisterResults[0] == 1 && registerState.RegisterResults[1] == 1 &&
 			registerState.StackResults[0] == 1 && registerState.StackResults[1] == 1 &&
 			(registerState.InitialFlags[0] & (1ULL << 9)) != 0 &&
@@ -2400,6 +2781,14 @@ namespace
 			WriteDiagnosticHex64(console, registerState.PeerProgressAtFinish[0]);
 			WriteDiagnosticText(console, u8"/");
 			WriteDiagnosticHex64(console, registerState.PeerProgressAtFinish[1]);
+			WriteDiagnosticText(console, u8" ready=");
+			WriteDiagnosticHex64(console, registerState.Ready[0]);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, registerState.Ready[1]);
+			WriteDiagnosticText(console, u8" barrier=");
+			WriteDiagnosticHex64(console, registerState.BarrierResults[0]);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, registerState.BarrierResults[1]);
 			WriteDiagnosticText(console, u8" results=");
 			WriteDiagnosticHex64(console, registerState.RegisterResults[0]);
 			WriteDiagnosticText(console, u8"/");
@@ -2528,9 +2917,13 @@ namespace
 		const BOOLEAN accountingPassed = ThreadManager::VerifyPreemptionAccountingForTesting();
 		WriteDiagnosticResult(console, u8"nested preemption-disable and interrupt-nesting accounting",
 			accountingPassed ? u8"PASS" : u8"FAIL");
+		const BOOLEAN executionContextPassed = ThreadManager::VerifyExecutionContextForTesting();
+		WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
+			executionContextPassed ? u8"PASS" : u8"FAIL");
 
 		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && extendedStatePreemptionPassed &&
-			(!avxAvailable || extendedStatePreemptionPassed) && deferredPreemptionPassed && accountingPassed;
+			(!avxAvailable || extendedStatePreemptionPassed) && deferredPreemptionPassed && accountingPassed &&
+			executionContextPassed;
 		return g_asyncPreemptionDiagnosticsPassed;
 	}
 
@@ -2548,6 +2941,11 @@ namespace
 		using Kernel::System::Processes::SyscallAbi;
 		using Kernel::System::Processes::ThreadManager;
 		using Kernel::System::Processes::ThreadManagerStatus;
+
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+		const BOOLEAN schedulerStackAllocationRollbackPassed =
+			RunSchedulerStackAllocationRollbackDiagnostic(console);
+#endif
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		ThreadExtendedStateDiagnosticState extendedState{};
@@ -2598,7 +2996,7 @@ namespace
 			? ThreadManager::CreateKernelThread(&CooperativeThreadDiagnosticEntry, &secondState, &secondThreadId)
 			: firstCreateStatus;
 		BOOLEAN threadStacksGuarded = TRUE;
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+		#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		Kernel::System::Processes::KernelThreadStackBoundsForTesting stackBounds[2]{};
 		const ThreadManagerStatus firstStackBoundsStatus = firstThreadId != 0
 			? ThreadManager::GetStackBoundsForTesting(firstThreadId, &stackBounds[0])
@@ -2674,51 +3072,8 @@ namespace
 			threadStacksReleasedAfterQuiescence ? u8"PASS" : u8"FAIL");
 #endif
 		BOOLEAN schedulerStackGuarded = TRUE;
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		Kernel::System::Processes::KernelSchedulerStackBoundsForTesting schedulerStackBounds{};
-		const ThreadManagerStatus schedulerStackBoundsStatus = ThreadManager::GetSchedulerStackBoundsForTesting(
-			&schedulerStackBounds);
-		UINT64 translatedSchedulerStackGuard = 0;
-		const auto lowerSchedulerGuardStatus = schedulerStackBoundsStatus == ThreadManagerStatus::Success
-			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
-				schedulerStackBounds.StackLowerGuardAddress, &translatedSchedulerStackGuard)
-			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
-		const auto upperSchedulerGuardStatus = schedulerStackBoundsStatus == ThreadManagerStatus::Success
-			? Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(
-				schedulerStackBounds.StackUpperGuardAddress, &translatedSchedulerStackGuard)
-			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
-		schedulerStackGuarded = schedulerStackBoundsStatus == ThreadManagerStatus::Success &&
-			schedulerStackBounds.StackUsableBaseAddress >= schedulerStackBounds.StackLowerGuardAddress &&
-			schedulerStackBounds.StackTopAddress >= schedulerStackBounds.StackUsableBaseAddress &&
-			schedulerStackBounds.StackUsableBaseAddress - schedulerStackBounds.StackLowerGuardAddress ==
-			Kernel::Memory::VirtualMemoryPageSize &&
-			schedulerStackBounds.StackTopAddress - schedulerStackBounds.StackUsableBaseAddress ==
-			4 * Kernel::Memory::VirtualMemoryPageSize &&
-			schedulerStackBounds.StackUpperGuardAddress == schedulerStackBounds.StackTopAddress &&
-			schedulerStackBounds.ObservedStackAddress >= schedulerStackBounds.StackUsableBaseAddress &&
-			schedulerStackBounds.ObservedStackAddress < schedulerStackBounds.StackTopAddress &&
-			lowerSchedulerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped &&
-			upperSchedulerGuardStatus == Kernel::Memory::VirtualMemoryStatus::AddressNotMapped;
-		WriteDiagnosticResult(console, u8"scheduler executes on guarded owned bootstrap stack",
-			schedulerStackGuarded ? u8"PASS" : u8"FAIL");
-		if (!schedulerStackGuarded)
-		{
-			WriteDiagnosticText(console, u8"[KTEST detail] scheduler bounds status/guards=");
-			WriteDiagnosticHex64(console, static_cast<UINT64>(schedulerStackBoundsStatus));
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, static_cast<UINT64>(lowerSchedulerGuardStatus));
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, static_cast<UINT64>(upperSchedulerGuardStatus));
-			WriteDiagnosticText(console, u8" addresses=");
-			WriteDiagnosticHex64(console, schedulerStackBounds.StackLowerGuardAddress);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, schedulerStackBounds.StackUsableBaseAddress);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, schedulerStackBounds.StackTopAddress);
-			WriteDiagnosticText(console, u8" observed=");
-			WriteDiagnosticHex64(console, schedulerStackBounds.ObservedStackAddress);
-			WriteDiagnosticText(console, u8"\r\n");
-		}
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+		schedulerStackGuarded = RunSchedulerStackOwnershipDiagnostic(console);
 #endif
 
 		KernelThreadInformation firstInformation{};
@@ -3005,7 +3360,8 @@ namespace
 		WriteDiagnosticResult(console, u8"thread registry capacity exhaustion and repeated reclamation",
 			capacityPassed ? u8"PASS" : u8"FAIL");
 
-		return yieldPassed && eventPassed && joinPassed && processThreadPassed && stackFailurePassed &&
+		return yieldPassed && schedulerStackAllocationRollbackPassed && eventPassed && joinPassed &&
+			processThreadPassed && stackFailurePassed &&
 			contextFailurePassed && capacityPassed;
 	}
 #endif
@@ -3356,10 +3712,15 @@ namespace kernel
 #if defined(KERNEL_ARCH_X64)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
+#if defined(_DEBUG)
+			const BOOLEAN guardedEntryStackRollbackPassed = VerifyGuardedEntryStackAllocationRollback();
+			WriteDiagnosticResult(console, u8"guarded RSP0/IST allocation rollback preserves bootstrap TSS",
+				guardedEntryStackRollbackPassed ? u8"PASS" : u8"FAIL");
+#endif
 			const GuardedEntryStackStatus guardedEntryStackStatus = InitializeGuardedEntryStacks();
 #if defined(_DEBUG)
 			g_guardedEntryStackDiagnosticsPassed = guardedEntryStackStatus == GuardedEntryStackStatus::Success &&
-				VerifyGuardedEntryStacks();
+				guardedEntryStackRollbackPassed && VerifyGuardedEntryStacks();
 			WriteDiagnosticResult(console, u8"guarded RSP0 and IST exception stacks",
 				g_guardedEntryStackDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 #endif
@@ -3690,6 +4051,11 @@ namespace kernel
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
 				g_arm64TimerInterruptDiagnosticPassed;
 			const BOOLEAN arm64TimerPreemptionPassed = RunArm64TimerPreemptionDiagnostics(console);
+			const BOOLEAN arm64ExecutionContextPassed =
+				Kernel::System::Processes::ThreadManager::VerifyExecutionContextForTesting();
+			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
+				arm64ExecutionContextPassed ? u8"PASS" : u8"FAIL");
+			const BOOLEAN arm64ExceptionDispatchPassed = RunExceptionDispatchDiagnostics(console);
 			const CHAR8* arm64InterruptResult =
 				g_arm64InterruptBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
@@ -3714,7 +4080,8 @@ namespace kernel
 			const BOOLEAN allArm64DiagnosticsPassed = bootInformationValidationTestsPassed &&
 				arm64VmmDiagnosticsPassed && partitionPassed && fat12Passed && extPassed && exFatPassed &&
 				g_freestandingRuntimeDiagnosticsPassed && arm64ContextThreadPassed &&
-				arm64InterruptBackendPassed && arm64TimerBackendPassed && arm64TimerPreemptionPassed;
+				arm64InterruptBackendPassed && arm64TimerBackendPassed && arm64TimerPreemptionPassed &&
+				arm64ExecutionContextPassed && arm64ExceptionDispatchPassed;
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite",
 				allArm64DiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
 			WriteDiagnosticResult(console, u8"ARM64 context and thread diagnostic coverage",
@@ -3969,12 +4336,14 @@ namespace kernel
 		g_syscallDiagnosticsPassed = RunSyscallSafetyDiagnostics(console);
 		WriteDiagnosticResult(console, u8"syscall safety diagnostics",
 			g_syscallDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+		g_exceptionDispatchDiagnosticsPassed = RunExceptionDispatchDiagnostics(console);
 		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
 			g_cpuTopologyDiagnosticsPassed &&
 			g_guardedEntryStackDiagnosticsPassed && g_kernelClockDiagnosticsPassed &&
 			g_addressSpaceDiagnosticsPassed && g_capabilityDiagnosticsPassed &&
 			g_vfsDiagnosticsPassed && g_timerDiagnosticsPassed && g_interruptWaitDiagnosticsPassed &&
 			g_contextSwitchDiagnosticsPassed && g_irqSpinLockDiagnosticsPassed && g_syscallDiagnosticsPassed &&
+			g_exceptionDispatchDiagnosticsPassed &&
 			g_freestandingRuntimeDiagnosticsPassed &&
 			g_ahciInterruptDiagnosticPassed && g_partitionDiagnosticsPassed && g_fat12DiagnosticsPassed &&
 			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&

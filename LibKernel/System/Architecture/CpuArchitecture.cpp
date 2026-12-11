@@ -57,14 +57,7 @@ namespace Kernel::System::Architecture
 		auto& source = Kernel::System::Synchronization::Preemption::BootstrapCpuState;
 		const UINTN anchorAddress = reinterpret_cast<UINTN>(&anchor);
 		anchor.Self = static_cast<UINT64>(anchorAddress);
-		anchor.State.DisableDepth = static_cast<long>(
-			Kernel::System::Synchronization::Preemption::Load(&source.DisableDepth));
-		anchor.State.InterruptNesting = static_cast<long>(
-			Kernel::System::Synchronization::Preemption::Load(&source.InterruptNesting));
-		anchor.State.ReschedulePending = static_cast<long>(
-			Kernel::System::Synchronization::Preemption::Load(&source.ReschedulePending));
-		anchor.State.AccountingValid = static_cast<long>(
-			Kernel::System::Synchronization::Preemption::Load(&source.AccountingValid));
+		Kernel::System::Synchronization::Preemption::Detail::CopyState(anchor.State, source);
 		const CpuArchitectureStatus status = SetKernelCpuLocalAnchor(&anchor);
 		if (status == CpuArchitectureStatus::Success)
 			BootstrapCpuLocalInitialized = TRUE;

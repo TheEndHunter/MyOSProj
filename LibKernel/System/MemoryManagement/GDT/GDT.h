@@ -32,4 +32,7 @@ namespace Kernel::System::MemoryManagement::GDT
 	BOOLEAN IsInitializedForCpu(UINT32 cpuId);
 	BOOLEAN IsLoaded();
 	BOOLEAN IsLoadedForCpu(UINT32 cpuId);
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+	BOOLEAN MatchesStackTopsForTesting(const UINTN* stackTops, UINTN stackCount);
+#endif
 }

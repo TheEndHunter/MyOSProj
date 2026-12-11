@@ -477,6 +477,12 @@ Arm64ExceptionFrameDiagnosticRestore
     ADD     SP, SP, #640
     RET
 
+    EXPORT Arm64RunKnownBreakpointDiagnostic
+Arm64RunKnownBreakpointDiagnostic
+    BRK     #0x51
+    MOV     W0, #1
+    RET
+
     EXPORT Arm64EnableGicSystemRegisters
 Arm64EnableGicSystemRegisters
     MRS     X0, ICC_SRE_EL1

@@ -4,7 +4,7 @@
 
 **Prerequisites:** M03
 
-**Wave:** 4 | **Status:** Verification required / not assigned
+**Wave:** 4 | **Status:** VERIFIED (x64 paired backend; 2026-12-11)
 
 **Architecture scope:** `paired_backend`; x64 BSP RSP0/IST stacks only. ARM64 BSP exception/entry stacks are owned by I05 and use the guarded-stack contract from M03; do not emulate x64 TSS/IST on ARM64.
 
@@ -20,8 +20,24 @@ Kernel/Kernel.cpp; LibKernel/System/MemoryManagement/GDT; KernelStack owner from
 4. Keep references pinned for the BSP lifetime. Do not enable user-mode entry or migrate AP stacks here.
 
 ## Acceptance tests
-- [ ] Five valid bounds and both guards per stack, references held; failure injection before publication leaves old TSS valid.
-- [ ] Both x64 QEMU models pass full regression; no claim that ring transitions or actual emergency faults were exercised.
+- [x] Five separate 16 KiB guarded stacks have valid usable bounds, 16-byte-aligned tops, unmapped guards, supervisor RW/NX pages, one pinned execution reference each, and matching RSP0/IST1-4 TSS tops.
+- [x] Injected allocation failure after one stack allocation rolls back all guarded resources before TSS publication; the original bootstrap TSS pointers remain intact and normal initialization succeeds on retry.
+- [x] x64 QEMU `max` and `qemu64` pass the full regression suite and both M08 diagnostics. No ring transition or actual emergency fault is claimed.
+
+## Verification evidence (2026-12-11)
+
+- Tested source HEAD: `b092b47a1370c64d3b011487464aba43ce800e7d`, with the M09 and M08 worktree changes uncommitted. No commit or push was made.
+- Native Visual Studio MSBuild 18.14.0 x64 Debug and Release `Kernel.vcxproj` builds passed using the current v145 toolset. Existing D9025 (`/sdl` overridden by `/GS-`) and LNK4210 (`.CRT` section) warnings remain.
+
+  ```powershell
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d A:\Dev\Projects\MyOSProj && set CL= && msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal && msbuild.exe Kernel\Kernel.vcxproj -t:Build -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=A:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & '.\Tests\run-kernel-regression.ps1' -QemuPath 'C:\Program Files\qemu\qemu-system-x86_64.exe' -ImageDirectory '.\bin\x64\Debug' -OvmfDirectory '.\Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug' -ResultsDirectory (Join-Path $env:LOCALAPPDATA 'MyOSProj\M08\x64-debug') -CpuModels @('max','qemu64') -TimeoutSeconds 180
+  ```
+
+- Current-source QEMU TCG/q35 captures both reached the complete suite marker. `max`: 107 PASS / 1 unsupported SKIP / 0 FAIL, capture `%LOCALAPPDATA%\MyOSProj\M08\x64-debug\20261211-084817-236-max-e2d1e73c`; `qemu64`: 104 PASS / 4 unsupported SKIPs / 0 FAIL, capture `%LOCALAPPDATA%\MyOSProj\M08\x64-debug\20261211-084832-115-qemu64-1646fb9c`. Both serial logs report PASS for `guarded RSP0/IST allocation rollback preserves bootstrap TSS` and `guarded RSP0 and IST exception stacks`. Tested x64 Debug `SYS\Kernel.bin` SHA-256: `0E4A209E8ADA47019D9C466B94471E7997DFAEAB3E9019F4EE3D02F49D588888`.
+- M08 is x64-specific: ARM64 BSP exception/entry stacks are separately owned by I05 and are not emulated with x64 TSS/IST. Runtime evidence is single-CPU QEMU TCG only; no physical-hardware run, ring transition or emergency-fault exercise is claimed. The Debug-only GDT inspection query does not change the production GDT API or descriptor ownership.
+
+**Completion:** M08 is VERIFIED for its x64 BSP RSP0/IST scope. M03, I05, M08 and M09 are all verified, satisfying the manifest's `guarded_stacks` checkpoint.
 
 ## Execution and stop rules
 - Check HEAD and prerequisite evidence first. If the code is already present, verify rather than rewrite. If prerequisites are absent, report the missing ID and stop.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <TypeDefs.h>
+#include <System/Interrupts/InterruptArchitecture.h>
 
 namespace Kernel::System::Interrupts
 {
@@ -15,7 +16,10 @@ namespace Kernel::System::Interrupts
 		HandlerRemovalInProgress,
 		NoHandler,
 		UnsupportedArchitecture,
-		ReservedVector
+		ReservedVector,
+		InvalidExecutionContext,
+		SourceAlreadyRegistered,
+		NoVectorAvailable
 	};
 
 	using InterruptHandler = void (*)(UINTN vector, VOID_PTR interruptFrame, VOID_PTR context);
@@ -29,8 +33,14 @@ namespace Kernel::System::Interrupts
 		// Register while the source is masked; unregister waits for active callbacks.
 		// A handler must not unregister itself from inside its callback.
 		static InterruptStatus RegisterHandler(UINTN vector, InterruptHandler handler, VOID_PTR context);
+		static InterruptStatus RegisterSourceHandler(InterruptSourceDescriptor* source,
+			InterruptHandler handler, VOID_PTR context);
 		static InterruptStatus UnregisterHandler(UINTN vector);
 		static InterruptStatus Dispatch(UINTN vector, VOID_PTR interruptFrame);
+		static BOOLEAN FindVectorForHardwareSource(UINT32 hardwareId, UINTN* vector);
+		static BOOLEAN GetSourceDescriptor(UINTN vector, InterruptSourceDescriptor* source);
+		static VOID RecordUnhandledHardwareInterrupt();
+		static UINT64 GetUnhandledHardwareInterruptCount();
 	};
 }
 

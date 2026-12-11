@@ -6,6 +6,7 @@ PUBLIC InterruptDefaultTrapStub
 PUBLIC InterruptSpuriousStub
 PUBLIC LoadInterruptDescriptorTable
 PUBLIC ReadCurrentCodeSegment
+PUBLIC ReadControlRegister2
 PUBLIC MaskLegacyInterrupts
 PUBLIC ReadModelSpecificRegister
 PUBLIC WriteModelSpecificRegister
@@ -178,6 +179,11 @@ ReadCurrentCodeSegment PROC
     mov ax, cs
     ret
 ReadCurrentCodeSegment ENDP
+
+ReadControlRegister2 PROC
+    mov rax, cr2
+    ret
+ReadControlRegister2 ENDP
 
 MaskLegacyInterrupts PROC
     mov al, 0FFh
@@ -862,6 +868,19 @@ RunAsyncRegisterDiagnostic PROC
     mov r15, rcx
     mov r14, rdx
 
+    mov qword ptr [r15 + 96 + r14 * 8], 1
+    mov ecx, 30000000
+AsyncRegisterBarrierWait:
+    mov rax, r14
+    xor rax, 1
+    cmp qword ptr [r15 + 96 + rax * 8], 1
+    je AsyncRegisterBarrierPassed
+    pause
+    loop AsyncRegisterBarrierWait
+    jmp AsyncRegisterFailed
+AsyncRegisterBarrierPassed:
+    mov qword ptr [r15 + 112 + r14 * 8], 1
+
     mov rbx, 01122334455667788h
     mov rbp, 02233445566778899h
     mov rsi, 033445566778899AAh
@@ -931,10 +950,6 @@ AsyncRegisterFailed:
     xor eax, eax
 AsyncRegisterStoreResult:
     mov qword ptr [r15 + 16 + r14 * 8], rax
-    mov rax, r14
-    xor rax, 1
-    mov rdx, qword ptr [r15 + rax * 8]
-    mov qword ptr [r15 + 48 + r14 * 8], rdx
 
     mov ecx, 30000000
     stc
@@ -946,6 +961,10 @@ AsyncFlagsLoop:
     pop rax
     mov qword ptr [r15 + 32 + r14 * 8], rax
     cld
+    mov rax, r14
+    xor rax, 1
+    mov rdx, qword ptr [r15 + rax * 8]
+    mov qword ptr [r15 + 48 + r14 * 8], rdx
 
     add rsp, 72
     pop r15

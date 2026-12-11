@@ -42,3 +42,9 @@ The current [architecture contract](ARCHITECTURE_CONTRACTS.md) and [architecture
 - Canonical files changed: `docs/task-manifest.json`, `docs/Tasks/S01-persistent-kernel-idle-and-worker-execution.md`, `docs/Tasks/Z06-risc-v64-execution-and-smp.md`, `docs/TASK_INDEX.md`, `docs/ARCHITECTURE_ROADMAP.md`, `docs/KERNEL_EXECUTION_ROADMAP.md`.
 - Reconciliation records added: `docs/RECONCILIATION_REPORT.md`, `docs/ReviewPackage/README.md`; preserved input: `docs/ReviewPackage/InputSnapshot/` (191 files).
 - No commit or push was made.
+
+## Follow-up after reconciliation: S10
+
+- Subsequent x64 investigation created and verified S10 without changing S01 or I05 prerequisites. The retained timer-preemption KTest failure was caused by a peer-progress sample taken before the complete flags workload and without a two-thread rendezvous; the repair is limited to the x64 diagnostic.
+- x64 Debug/Release rebuilds passed. Ten qemu64 and five max QEMU TCG captures passed on the final Debug image with zero KTest failures. The original failed capture and isolated passing retry remain retained; exact run IDs and hashes are in [S10](Tasks/S10-repair-intermittent-x64-timer-preemption.md).
+- The older QMP `CpuHaltForever` stall is distinct and remains unverified. The current manifest and task index now contain 164 tasks; the counts above remain historical to this reconciliation snapshot.

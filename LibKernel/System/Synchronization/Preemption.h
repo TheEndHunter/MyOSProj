@@ -15,12 +15,24 @@ extern "C" UINT64 PreemptionReadGsQwordZero();
 
 namespace Kernel::System::Synchronization::Preemption
 {
+	enum class ExecutionContext : UINT8
+	{
+		PassiveThread,
+		Syscall,
+		MaskableInterrupt,
+		SynchronousFault,
+		Emergency
+	};
+
 	struct State
 	{
 		UINT32 DisableDepth = 0;
 		UINT32 InterruptNesting = 0;
 		BOOLEAN ReschedulePending = FALSE;
 		BOOLEAN AccountingValid = TRUE;
+		ExecutionContext Context = ExecutionContext::PassiveThread;
+		UINT32 ContextNesting = 0;
+		UINT64 OriginalInterruptState = 0;
 	};
 
 	struct PerCpuState
@@ -29,6 +41,10 @@ namespace Kernel::System::Synchronization::Preemption
 		volatile long InterruptNesting = 0;
 		volatile long ReschedulePending = 0;
 		volatile long AccountingValid = 1;
+		volatile long ContextNesting = 0;
+		volatile long Context = static_cast<long>(ExecutionContext::PassiveThread);
+		volatile long OriginalInterruptStateLow = 0;
+		volatile long OriginalInterruptStateHigh = 0;
 	};
 
 	struct CpuLocalAnchor
@@ -48,6 +64,157 @@ namespace Kernel::System::Synchronization::Preemption
 			return reinterpret_cast<CpuLocalAnchor*>(static_cast<UINTN>(anchorAddress));
 #endif
 		return &BootstrapCpuLocalAnchor;
+	}
+
+	inline UINT32 Load(const volatile long* value);
+	inline long CompareExchange(volatile long* value, long replacement, long expected);
+	inline void Store(volatile long* value, long replacement);
+
+	namespace Detail
+	{
+		inline UINT64 ReadOriginalInterruptState(const PerCpuState& cpu)
+		{
+			const UINT64 low = Load(&cpu.OriginalInterruptStateLow);
+			const UINT64 high = Load(&cpu.OriginalInterruptStateHigh);
+			return low | (high << 32);
+		}
+
+		inline void WriteOriginalInterruptState(PerCpuState& cpu, UINT64 value)
+		{
+			Store(&cpu.OriginalInterruptStateLow, static_cast<long>(value & 0xFFFFFFFFULL));
+			Store(&cpu.OriginalInterruptStateHigh, static_cast<long>(value >> 32));
+		}
+
+		inline void Invalidate(PerCpuState& cpu)
+		{
+			Store(&cpu.AccountingValid, 0);
+			Store(&cpu.Context, static_cast<long>(ExecutionContext::Emergency));
+		}
+
+		inline BOOLEAN IsValidTransition(ExecutionContext previousContext, ExecutionContext context)
+		{
+			switch (previousContext)
+			{
+			case ExecutionContext::PassiveThread:
+				return context != ExecutionContext::PassiveThread;
+			case ExecutionContext::Syscall:
+				return context == ExecutionContext::MaskableInterrupt ||
+					context == ExecutionContext::SynchronousFault || context == ExecutionContext::Emergency;
+			case ExecutionContext::MaskableInterrupt:
+				return context == ExecutionContext::SynchronousFault || context == ExecutionContext::Emergency;
+			case ExecutionContext::SynchronousFault:
+				return context == ExecutionContext::Emergency;
+			case ExecutionContext::Emergency:
+			default:
+				return FALSE;
+			}
+		}
+
+		inline void CopyState(PerCpuState& destination, const PerCpuState& source)
+		{
+			Store(&destination.DisableDepth, static_cast<long>(Load(&source.DisableDepth)));
+			Store(&destination.InterruptNesting, static_cast<long>(Load(&source.InterruptNesting)));
+			Store(&destination.ReschedulePending, static_cast<long>(Load(&source.ReschedulePending)));
+			Store(&destination.AccountingValid, static_cast<long>(Load(&source.AccountingValid)));
+			Store(&destination.ContextNesting, static_cast<long>(Load(&source.ContextNesting)));
+			Store(&destination.Context, static_cast<long>(Load(&source.Context)));
+			WriteOriginalInterruptState(destination, ReadOriginalInterruptState(source));
+		}
+
+		inline BOOLEAN EnterExecutionContext(PerCpuState& cpu, ExecutionContext context,
+			UINT64 originalInterruptState, ExecutionContext* previousContext,
+			UINT64* previousInterruptState)
+		{
+			if (previousContext == nullptr || previousInterruptState == nullptr ||
+				context == ExecutionContext::PassiveThread ||
+				static_cast<UINTN>(context) > static_cast<UINTN>(ExecutionContext::Emergency) ||
+				Load(&cpu.AccountingValid) == 0)
+			{
+				Invalidate(cpu);
+				return FALSE;
+			}
+
+			const long previousContextValue = static_cast<long>(Load(&cpu.Context));
+			if (previousContextValue < static_cast<long>(ExecutionContext::PassiveThread) ||
+				previousContextValue > static_cast<long>(ExecutionContext::Emergency) ||
+				!IsValidTransition(static_cast<ExecutionContext>(previousContextValue), context))
+			{
+				Invalidate(cpu);
+				return FALSE;
+			}
+
+			UINT32 nesting = Load(&cpu.ContextNesting);
+			while (nesting != 0x7FFFFFFFU)
+			{
+				if (static_cast<UINT32>(CompareExchange(&cpu.ContextNesting,
+					static_cast<long>(nesting + 1), static_cast<long>(nesting))) == nesting)
+				{
+					*previousContext = static_cast<ExecutionContext>(previousContextValue);
+					*previousInterruptState = ReadOriginalInterruptState(cpu);
+					WriteOriginalInterruptState(cpu, originalInterruptState);
+					Store(&cpu.Context, static_cast<long>(context));
+					return TRUE;
+				}
+				nesting = Load(&cpu.ContextNesting);
+			}
+
+			Invalidate(cpu);
+			return FALSE;
+		}
+
+		inline void ExitExecutionContext(PerCpuState& cpu, ExecutionContext context,
+			ExecutionContext previousContext, UINT64 previousInterruptState)
+		{
+			UINT32 nesting = Load(&cpu.ContextNesting);
+			while (nesting != 0)
+			{
+				if (static_cast<UINT32>(CompareExchange(&cpu.ContextNesting,
+					static_cast<long>(nesting - 1), static_cast<long>(nesting))) == nesting)
+				{
+					if (Load(&cpu.AccountingValid) == 0 ||
+						Load(&cpu.Context) != static_cast<UINT32>(context))
+					{
+						Invalidate(cpu);
+						return;
+					}
+					WriteOriginalInterruptState(cpu, previousInterruptState);
+					Store(&cpu.Context, static_cast<long>(previousContext));
+					return;
+				}
+				nesting = Load(&cpu.ContextNesting);
+			}
+			Invalidate(cpu);
+		}
+
+#if defined(_DEBUG)
+		inline BOOLEAN VerifyInvalidTransitionsForTesting()
+		{
+			PerCpuState overflowState{};
+			Store(&overflowState.ContextNesting, 0x7FFFFFFF);
+			ExecutionContext previousContext = ExecutionContext::PassiveThread;
+			UINT64 previousInterruptState = 0;
+			const BOOLEAN overflowRejected = !EnterExecutionContext(overflowState,
+				ExecutionContext::MaskableInterrupt, 0, &previousContext, &previousInterruptState) &&
+				Load(&overflowState.AccountingValid) == 0;
+
+			PerCpuState underflowState{};
+			ExitExecutionContext(underflowState, ExecutionContext::MaskableInterrupt,
+				ExecutionContext::PassiveThread, 0);
+			const BOOLEAN underflowRejected = Load(&underflowState.AccountingValid) == 0;
+
+			PerCpuState transitionState{};
+			ExecutionContext transitionPreviousContext = ExecutionContext::PassiveThread;
+			UINT64 transitionPreviousInterruptState = 0;
+			const BOOLEAN initialEntry = EnterExecutionContext(transitionState,
+				ExecutionContext::MaskableInterrupt, 0, &transitionPreviousContext,
+				&transitionPreviousInterruptState);
+			const BOOLEAN invalidTransitionRejected = initialEntry &&
+				!EnterExecutionContext(transitionState, ExecutionContext::Syscall, 0,
+					&transitionPreviousContext, &transitionPreviousInterruptState) &&
+				Load(&transitionState.AccountingValid) == 0;
+			return overflowRejected && underflowRejected && invalidTransitionRejected;
+		}
+#endif
 	}
 
 	inline PerCpuState& CurrentCpuState()
@@ -170,22 +337,93 @@ namespace Kernel::System::Synchronization::Preemption
 		Store(&cpu.AccountingValid, 0);
 	}
 
+	inline State GetState(PerCpuState& cpu)
+	{
+		State state{};
+		state.DisableDepth = Load(&cpu.DisableDepth);
+		state.InterruptNesting = Load(&cpu.InterruptNesting);
+		state.ReschedulePending = Load(&cpu.ReschedulePending) != 0;
+		state.AccountingValid = Load(&cpu.AccountingValid) != 0;
+		state.Context = static_cast<ExecutionContext>(Load(&cpu.Context));
+		state.ContextNesting = Load(&cpu.ContextNesting);
+		state.OriginalInterruptState = Detail::ReadOriginalInterruptState(cpu);
+		return state;
+	}
+
 	inline State GetState()
 	{
-		PerCpuState& cpu = CurrentCpuState();
-		return {
-			Load(&cpu.DisableDepth),
-			Load(&cpu.InterruptNesting),
-			Load(&cpu.ReschedulePending) != 0,
-			Load(&cpu.AccountingValid) != 0
-		};
+		return GetState(CurrentCpuState());
+	}
+
+	inline BOOLEAN CanBlock(const State& state)
+	{
+		return state.AccountingValid && state.DisableDepth == 0 && state.InterruptNesting == 0 &&
+			state.Context == ExecutionContext::PassiveThread;
+	}
+
+	inline BOOLEAN CanBlock()
+	{
+		return CanBlock(GetState());
+	}
+
+	inline BOOLEAN CanAllocate(const State& state)
+	{
+		return state.AccountingValid && state.DisableDepth == 0 && state.InterruptNesting == 0 &&
+			(state.Context == ExecutionContext::PassiveThread || state.Context == ExecutionContext::Syscall);
+	}
+
+	inline BOOLEAN CanAllocate()
+	{
+		return CanAllocate(GetState());
+	}
+
+	inline BOOLEAN CanSchedule(const State& state)
+	{
+		return state.AccountingValid && state.DisableDepth == 0 && state.InterruptNesting == 0 &&
+			state.Context == ExecutionContext::PassiveThread;
+	}
+
+	inline BOOLEAN CanSchedule()
+	{
+		return CanSchedule(GetState());
 	}
 
 	inline BOOLEAN IsSchedulingAllowed()
 	{
-		const State state = GetState();
-		return state.AccountingValid && state.DisableDepth == 0 && state.InterruptNesting == 0;
+		return CanSchedule();
 	}
+
+	class ExecutionContextScope
+	{
+		PerCpuState* Cpu = nullptr;
+		ExecutionContext Context = ExecutionContext::PassiveThread;
+		ExecutionContext PreviousContext = ExecutionContext::PassiveThread;
+		UINT64 PreviousInterruptState = 0;
+		BOOLEAN IsActive = FALSE;
+
+	public:
+		ExecutionContextScope(ExecutionContext context, UINT64 originalInterruptState)
+			: ExecutionContextScope(context, originalInterruptState, CurrentCpuState())
+		{
+		}
+
+		ExecutionContextScope(ExecutionContext context, UINT64 originalInterruptState,
+			PerCpuState& cpu) : Cpu(&cpu), Context(context)
+		{
+			IsActive = Detail::EnterExecutionContext(cpu, context, originalInterruptState,
+				&PreviousContext, &PreviousInterruptState);
+		}
+
+		~ExecutionContextScope()
+		{
+			if (IsActive && Cpu != nullptr)
+				Detail::ExitExecutionContext(*Cpu, Context, PreviousContext, PreviousInterruptState);
+		}
+
+		BOOLEAN Active() const { return IsActive; }
+		ExecutionContextScope(const ExecutionContextScope&) = delete;
+		ExecutionContextScope& operator=(const ExecutionContextScope&) = delete;
+	};
 
 	class InterruptScope
 	{

@@ -143,6 +143,7 @@
     <ClInclude Include="..\LibCommon\ProcessorLimits.h" />
     <ClInclude Include="System\Boot\DeviceTree.h" />
     <ClInclude Include="System\Interrupts\KernelPanic.h" />
+    <ClInclude Include="System\Interrupts\ExceptionDispatcher.h" />
     <ClInclude Include="System\Interrupts\TrapFrameARM64.h" />
     <ClInclude Include="System\Interrupts\TrapFrameX64.h" />
     <ClInclude Include="System\IO\BlockCacheDevice.h" />
@@ -249,6 +250,7 @@
     <ClCompile Include="System\IO\Drivers\PS2Keyboard.cpp" />
     <ClCompile Include="System\IO\PciEcam.cpp" />
     <ClCompile Include="System\Interrupts\InterruptDispatcher.cpp" />
+    <ClCompile Include="System\Interrupts\ExceptionDispatcher.cpp" />
     <ClCompile Include="System\MemoryManagement\GDT\GDT.cpp" />
     <ClCompile Include="FileSystem\FileHandle.cpp" />
     <ClCompile Include="System\IO\FileSystems\FAT.cpp" />

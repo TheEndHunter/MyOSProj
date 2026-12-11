@@ -14,6 +14,9 @@ namespace Kernel::System::MemoryManagement::GDT::Architecture::X64
 	GDTStatus SetKernelStackForCpu(UINT32 cpuId, UINTN stackTop);
 	GDTStatus SetInterruptStack(UINT8 index, UINTN stackTop);
 	GDTStatus SetInterruptStackForCpu(UINT32 cpuId, UINT8 index, UINTN stackTop);
+#if defined(_DEBUG)
+	BOOLEAN MatchesStackTopsForTesting(const UINTN* stackTops, UINTN stackCount);
+#endif
 	BOOLEAN IsInitialized();
 	BOOLEAN IsInitializedForCpu(UINT32 cpuId);
 	BOOLEAN IsLoaded();
@@ -180,6 +183,19 @@ namespace Kernel::System::MemoryManagement::GDT::Architecture::X64
 		*interruptStacks[index - 1] = static_cast<UINT64>(stackTop);
 		return GDTStatus::Success;
 	}
+
+#if defined(_DEBUG)
+	BOOLEAN MatchesStackTopsForTesting(const UINTN* stackTops, UINTN stackCount)
+	{
+		if (stackTops == nullptr || stackCount != 5 || !CpuStates[0].Initialized)
+			return FALSE;
+
+		const TaskStateSegment& taskState = CpuStates[0].TaskState;
+		return taskState.Rsp0 == stackTops[0] && taskState.Ist1 == stackTops[1] &&
+			taskState.Ist2 == stackTops[2] && taskState.Ist3 == stackTops[3] &&
+			taskState.Ist4 == stackTops[4];
+	}
+#endif
 
 	BOOLEAN IsInitialized()
 	{
