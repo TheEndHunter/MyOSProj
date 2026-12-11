@@ -1,6 +1,8 @@
 # Master task index
 
-Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task files. Each row is one assignment; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed.
+Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task files. Each row is one assignment; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed.
+
+**Immediate development priority:** Complete serial/console architecture parity, starting with SER01–SER06 and the `serial_phase1` gate, before unrelated feature expansion. Phase 2 interrupt reception and later console/user-service work remain separately gated.
 
 ## Execution order
 
@@ -53,6 +55,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 5 | [S07 — ARM64 scheduler runtime validation](Tasks/S07-arm64-scheduler-runtime-validation.md) | S02, I05 | Verify |
 | 5 | [S09 — Independent wall clock service](Tasks/S09-independent-wall-clock-service.md) | S02 | Verify |
 | 5 | [S10 — Repair intermittent x64 timer-preemption regression](Tasks/S10-repair-intermittent-x64-timer-preemption.md) | S01, M09 | VERIFIED (x64 Debug/Release; 10 qemu64 and 5 max captures pass) |
+| 5 | [SER01 — Common serial receive contract](Tasks/SER01-common-serial-receive-contract.md) | B04, I06 | VERIFIED (x64/ARM64 Debug/Release; API contract only, no receive runtime claim) |
 | 6 | [D10 — Reserve kernel core resources](Tasks/D10-reserve-kernel-core-resources.md) | D08, I07 | Verify |
 | 6 | [F06 — Ext4 extent and feature coverage](Tasks/F06-ext4-extent-and-feature-coverage.md) | F05 | Verify |
 | 6 | [F09 — VFS mount, handle and path lifetime](Tasks/F09-vfs-mount-handle-and-path-lifetime.md) | F03, F04, F05 | Verify |
@@ -60,10 +63,16 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 6 | [M04 — Safe user memory copy primitives](Tasks/M04-safe-user-memory-copy-primitives.md) | M02, M03, I07 | Verify |
 | 6 | [S06 — Process exit and fault cleanup state machine](Tasks/S06-process-exit-and-fault-cleanup-state-machine.md) | S04, S05 | Verify |
 | 6 | [S08 — Scheduler scale and waitable thread joins](Tasks/S08-scheduler-scale-and-waitable-thread-joins.md) | S05 | Verify |
+| 6 | [SER02 — x64 polling serial reception](Tasks/SER02-x64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (x64/ARM64 Debug/Release builds and x64 empty-read captures pass; byte/error coverage pending SER05/SER06) |
+| 6 | [SER03 — ARM64 polling serial reception](Tasks/SER03-arm64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (PL011 implemented; x64 max/qemu64 shared diagnostic passes; ARM64 builds and runtime pending) |
+| 6 | [SER04 — Common serial receive ring buffer](Tasks/SER04-common-serial-receive-buffer.md) | SER01 | Not started |
+| 6 | [SER05 — QemuRunner interactive serial input](Tasks/SER05-qemurunner-interactive-serial-input.md) | B02, B09 | Not started |
 | 7 | [F07 — Ext4 indexed directories and metadata checksums](Tasks/F07-ext4-indexed-directories-and-metadata-checksums.md) | F06 | Verify |
 | 7 | [F13 — Writable filesystem and storage policy](Tasks/F13-writable-filesystem-and-storage-policy.md) | F09, F11 | Verify |
 | 7 | [O02 — Kernel object and handle manager](Tasks/O02-kernel-object-and-handle-manager.md) | O01, S06 | Verify |
 | 7 | [P01 — x64 CPU discovery and per-CPU state](Tasks/P01-x64-cpu-discovery-and-per-cpu-state.md) | I02, S05 | Verify |
+| 7 | [S11 — Repair and verify x64 extended-state preservation](Tasks/S11-repair-and-verify-x64-extended-state-preservation.md) | I02, I07, M09, S02, S10 | VERIFIED (x64 Debug/Release; 10 qemu64 and 10 max captures pass; ARM64 ABI audit) |
+| 7 | [SER06 — Persistent serial service and blocking reads](Tasks/SER06-persistent-serial-service-and-blocking-reads.md) | SER02, SER03, SER04, S01, S02 | Not started |
 | 7 | [U01 — Prepare x64 trusted user entry frames](Tasks/U01-prepare-x64-trusted-user-entry-frames.md) | M03, S05, M08, I07, M04 | Verify |
 | 7 | [X07 — x86 legacy trap and native compatibility groundwork](Tasks/X07-x86-legacy-trap-and-native-compatibility-groundwork.md) | I07, I02, P07 | Verify |
 | 8 | [F08 — Ext journal recovery design and read-only replay](Tasks/F08-ext-journal-recovery-design-and-read-only-replay.md) | F07 | Verify |
@@ -73,6 +82,8 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 8 | [O05 — Capability enforcement for resource objects](Tasks/O05-capability-enforcement-for-resource-objects.md) | O02 | Verify |
 | 8 | [P02 — x64 AP startup and per-CPU interrupt resources](Tasks/P02-x64-ap-startup-and-per-cpu-interrupt-resources.md) | P01, M03, M08, I06 | Verify |
 | 8 | [P09 — Common processor inventory and topology](Tasks/P09-common-processor-inventory-and-topology.md) | P01 | Proposed / not assigned |
+| 8 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05 | Not started |
+| 8 | [SER10 — Common console provider and session contract](Tasks/SER10-common-console-provider-and-session-contract.md) | SER06 | Not started |
 | 8 | [T01 — System type registry](Tasks/T01-system-type-registry.md) | O01, O02 | Verify |
 | 8 | [U02 — Recoverable user exceptions](Tasks/U02-recoverable-user-exceptions.md) | U01, S06 | Verify |
 | 9 | [C01 — IPC endpoint and bounded message queues](Tasks/C01-ipc-endpoint-and-bounded-message-queues.md) | O02, O04, O05 | Verify |
@@ -81,6 +92,10 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 9 | [P08 — IPI transport and core cross-CPU operations](Tasks/P08-ipi-transport-and-core-cross-cpu-operations.md) | P02, I02 | Verify |
 | 9 | [T02 — Versioned typed value and interface contract](Tasks/T02-versioned-typed-value-and-interface-contract.md) | T01 | Verify |
 | 9 | [U03 — First isolated x64 user program](Tasks/U03-first-isolated-x64-user-program.md) | U01, U02, M04 | Verify |
+| 9 | [SER08 — x64 interrupt-driven serial reception](Tasks/SER08-x64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
+| 9 | [SER09 — ARM64 interrupt-driven serial reception](Tasks/SER09-arm64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
+| 9 | [SER11 — Terminal decoding and line editing](Tasks/SER11-terminal-decoding-and-line-editing.md) | SER10 | Not started |
+| 9 | [SER12 — Capability-controlled console access](Tasks/SER12-capability-controlled-console-access.md) | SER10 | Not started |
 | 10 | [D11 — Signed image trust policy](Tasks/D11-signed-image-trust-policy.md) | D07, D09, L02, L03 | Verify |
 | 10 | [D12 — Driver registry and execution references](Tasks/D12-driver-registry-and-execution-references.md) | D07, D09, D10, O02 | Verify |
 | 10 | [H02 — Unique process participant and reverse index](Tasks/H02-unique-process-participant-and-reverse-index.md) | H01 | Verify |
@@ -89,6 +104,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 10 | [T03 — Blittability and bounded conversion plans](Tasks/T03-blittability-and-bounded-conversion-plans.md) | T02, M04 | Verify |
 | 10 | [T06 — Managed system object factory protocol](Tasks/T06-managed-system-object-factory-protocol.md) | T02, O03, O04 | Verify |
 | 10 | [U08 — Trusted syscall context and ABI decoder](Tasks/U08-trusted-syscall-context-and-abi-decoder.md) | U03, M04, I06 | Verify |
+| 10 | [SER13 — Bounded kernel command dispatcher](Tasks/SER13-bounded-kernel-command-dispatcher.md) | SER11, SER12 | Not started |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
 | 11 | [H03 — Map, borrow and revoke shared memory](Tasks/H03-map-borrow-and-revoke-shared-memory.md) | H02, M05, O05 | Verify |
@@ -97,6 +113,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 11 | [T05 — Reusable transition stub generation and cache](Tasks/T05-reusable-transition-stub-generation-and-cache.md) | T03, M06 | Verify |
 | 11 | [U04 — Secure native x64 syscall entry](Tasks/U04-secure-native-x64-syscall-entry.md) | U03, M04, U08 | Verify |
 | 11 | [U07 — ARM64 user mode and syscall entry](Tasks/U07-arm64-user-mode-and-syscall-entry.md) | B03, I05, S07, U03, I06, U08 | Verify |
+| 11 | [SER14 — Headless kernel console integration](Tasks/SER14-headless-kernel-console-integration.md) | SER08, SER09, SER10, SER11, SER12, SER13 | Not started |
 | 12 | [C03 — Transition provenance and callback/deadlock control](Tasks/C03-transition-provenance-and-callback-deadlock-control.md) | C01, H08 | Verify |
 | 12 | [D02 — Static module registry and service table](Tasks/D02-static-module-registry-and-service-table.md) | D01, O02, D12, D13 | Verify |
 | 12 | [H04 — Owner exit and explicit release recovery](Tasks/H04-owner-exit-and-explicit-release-recovery.md) | H03, S06 | Verify |
@@ -118,6 +135,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 13 | [L07 — TLS, CRT and unwind contract](Tasks/L07-tls-crt-and-unwind-contract.md) | L05, L06 | Verify |
 | 13 | [P05 — SMP time and preemption validation](Tasks/P05-smp-time-and-preemption-validation.md) | P03, P04, P06 | Verify |
 | 13 | [Z05 — Full native x86 execution](Tasks/Z05-full-native-x86-execution.md) | X07, U04, L05 | Planning gate |
+| 13 | [SER15 — PS/2 keyboard console provider](Tasks/SER15-ps2-keyboard-console-provider.md) | SER14, I08, D14 | Not started |
 | 14 | [Z02 — ARM64 multicore execution](Tasks/Z02-arm64-multicore-execution.md) | P06, U07, P05 | Planning gate |
 | 14 | [C04 — Runtime notification and subscription delivery](Tasks/C04-runtime-notification-and-subscription-delivery.md) | C01, O04, I04 | Verify |
 | 14 | [D04 — Driver lifecycle quiescence and update](Tasks/D04-driver-lifecycle-quiescence-and-update.md) | D02, S04, D03 | Verify |
@@ -130,6 +148,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 14 | [X08 — RISC-V64 architecture enablement plan and first backend](Tasks/X08-risc-v64-architecture-enablement-plan-and-first-backend.md) | X05, I02 | Verify |
 | 14 | [Z01 — Demand paging and copy-on-write](Tasks/Z01-demand-paging-and-copy-on-write.md) | M04, L05, U02, P04, F10 | Planning gate |
 | 14 | [Z04 — Architecture controller variants and CPU hotplug](Tasks/Z04-architecture-controller-variants-and-cpu-hotplug.md) | P05, I05, F12 | Planning gate |
+| 14 | [SER16 — Protected user-mode console service](Tasks/SER16-protected-user-mode-console-service.md) | SER12, O02, O05, U03, U05, U06, U07, L05 | Not started |
 | 15 | [D05 — R2 isolated driver and subsystem hosting](Tasks/D05-r2-isolated-driver-and-subsystem-hosting.md) | D03, D04, U06, C02, L05, D13 | Verify |
 | 15 | [D15 — Authorised syscall filters and redirection](Tasks/D15-authorised-syscall-filters-and-redirection.md) | U05, D09, D06, C03 | Verify |
 | 15 | [D18 — On-demand service activation](Tasks/D18-on-demand-service-activation.md) | D03, D04, D06, U05 | Verify |

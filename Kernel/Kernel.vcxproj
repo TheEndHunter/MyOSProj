@@ -219,6 +219,7 @@
   <ItemGroup>
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="Allocators.h" />
+    <ClInclude Include="Diagnostics\StorageDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />

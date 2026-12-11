@@ -13,7 +13,67 @@ namespace Kernel::System
 		InvalidParameters,
 		UnsupportedDevice,
 		DeviceNotMapped,
-		TransmitTimeout
+		TransmitTimeout,
+		ReceiveBufferEmpty,
+		ReceiveTimeout,
+		ReceiveOverrun,
+		ReceiveError,
+		ClockUnavailable,
+		TimerUnavailable,
+		InterruptUnavailable,
+		InvalidExecutionContext,
+		AccessDenied,
+		DeviceError,
+		ReceiveUnavailable,
+		Cancelled
+	};
+
+	enum class KernelSerialReceiveError : UINT8
+	{
+		None = 0,
+		Overrun = 1u << 0,
+		Parity = 1u << 1,
+		Framing = 1u << 2,
+		Break = 1u << 3,
+		Fifo = 1u << 4
+	};
+
+	inline constexpr UINT32 KernelSerialUnknownFifoCapacity = 0xFFFFFFFFu;
+
+	struct KernelSerialCapabilities
+	{
+		BOOLEAN TransmitSupported = FALSE;
+		BOOLEAN ReceiveSupported = FALSE;
+		BOOLEAN ReceiveEnabled = FALSE;
+		BOOLEAN ReceiveInterruptSupported = FALSE;
+		BOOLEAN ReceiveInterruptEnabled = FALSE;
+		BOOLEAN TransmitInterruptSupported = FALSE;
+		BOOLEAN TransmitInterruptEnabled = FALSE;
+		BOOLEAN PollingSupported = FALSE;
+		BOOLEAN HardwareFlowControlSupported = FALSE;
+		BOOLEAN HardwareFlowControlEnabled = FALSE;
+		BOOLEAN SoftwareFlowControlSupported = FALSE;
+		BOOLEAN SoftwareFlowControlEnabled = FALSE;
+		BOOLEAN ConfigurableBaudRateSupported = FALSE;
+		BOOLEAN DmaSupported = FALSE;
+		BOOLEAN DmaEnabled = FALSE;
+		UINT32 ReceiveFifoCapacity = KernelSerialUnknownFifoCapacity;
+		UINT32 TransmitFifoCapacity = KernelSerialUnknownFifoCapacity;
+	};
+
+	struct KernelSerialStatistics
+	{
+		UINT64 BytesReceived = 0;
+		UINT64 BytesTransmitted = 0;
+		UINT64 DroppedBytes = 0;
+		UINT64 HardwareOverruns = 0;
+		UINT64 SoftwareBufferOverruns = 0;
+		UINT64 ParityErrors = 0;
+		UINT64 FramingErrors = 0;
+		UINT64 BreakEvents = 0;
+		UINT64 ReceiveInterruptCount = 0;
+		UINT64 ReceiveTimeoutCount = 0;
+		UINT32 ReceiveBufferHighWaterMark = 0;
 	};
 
 	class KernelSerial
@@ -21,6 +81,18 @@ namespace Kernel::System
 	public:
 		static KernelSerialStatus InitializeEarly(const Kernel::System::Boot::BootInformation* bootInformation);
 		static KernelSerialStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
+		static KernelSerialStatus InitializeReceive();
+		static KernelSerialStatus IsReceiveSupported(BOOLEAN* supported);
+		static KernelSerialStatus TryReadByte(UINT8* value, UINT8* errorFlags = nullptr);
+		static KernelSerialStatus Read(UINT8* buffer, UINTN capacity, UINTN* bytesRead);
+		static KernelSerialStatus ReadWithTimeout(UINT8* buffer, UINTN capacity, UINTN* bytesRead,
+			UINT64 timeoutMilliseconds);
+		static KernelSerialStatus GetAvailableBytes(UINTN* availableBytes);
+		static KernelSerialStatus EnableReceiveInterrupts();
+		static KernelSerialStatus DisableReceiveInterrupts();
+		static KernelSerialStatus FlushReceiveBuffer();
+		static KernelSerialStatus GetCapabilities(KernelSerialCapabilities* capabilities);
+		static KernelSerialStatus GetStatistics(KernelSerialStatistics* statistics);
 		static KernelSerialStatus Write(const CHAR8* text, UINTN length);
 		static BOOLEAN IsInitialized();
 	};

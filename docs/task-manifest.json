@@ -146,6 +146,48 @@
         ],
         "completionTask": "G01",
         "rule": "Both regression capture systems and applicable feature gates verified; explicitly record supported/hardware-limited configurations."
+      },
+      {
+        "id": "serial_phase1",
+        "tasks": [
+          "SER01",
+          "SER02",
+          "SER03",
+          "SER04",
+          "SER05",
+          "SER06"
+        ],
+        "rule": "Common receive contract, both polling backends, bounded buffer and persistent service pass; actual host-to-guest input and guest response are demonstrated on x64 and ARM64."
+      },
+      {
+        "id": "serial_phase2",
+        "tasks": [
+          "SER07",
+          "SER08",
+          "SER09"
+        ],
+        "rule": "Common routing and both UART interrupt backends are validated; hardware-dependent delivery is explicitly PASS or SKIP, never inferred from compilation."
+      },
+      {
+        "id": "serial_console",
+        "tasks": [
+          "SER10",
+          "SER11",
+          "SER12",
+          "SER13",
+          "SER14"
+        ],
+        "completionTask": "SER14",
+        "rule": "Provider, terminal, authorization and command contracts remain common; headless interactive processing is opt-in and default-deny."
+      },
+      {
+        "id": "serial_user_console",
+        "tasks": [
+          "SER15",
+          "SER16"
+        ],
+        "completionTask": "SER16",
+        "rule": "Input providers respect device ownership and capability discovery; protected user-mode console services use the common native process and syscall infrastructure on both primary architectures."
       }
     ]
   },
@@ -3799,7 +3841,8 @@
       "prerequisites": [
         "I02",
         "D10",
-        "D14"
+        "D14",
+        "SER07"
       ],
       "wave": 12,
       "status": "VERIFICATION_REQUIRED",
@@ -6379,6 +6422,380 @@
         "I05"
       ],
       "parityScopeNote": "x64 regression only. ARM64 timer preemption remains governed by S01/I05 and is not modified here. If the repair changes shared scheduling policy, expand scope and validate both primary architectures.",
+      "parityGaps": []
+    },
+    {
+      "id": "S11",
+      "title": "Repair and verify x64 extended-state preservation",
+      "file": "Tasks/S11-repair-and-verify-x64-extended-state-preservation.md",
+      "prerequisites": [
+        "I02",
+        "I07",
+        "M09",
+        "S02",
+        "S10"
+      ],
+      "wave": 7,
+      "status": "VERIFIED",
+      "kind": "new",
+      "source_documents": [
+        "Tasks/I02-source-aware-irq-acknowledgment.md retained x87/SSE failure captures",
+        "Tasks/S02-timed-wait-hardening-and-common-time-conversions.md extended-state regression record"
+      ],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": [
+        "x64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native MSBuild x64 Debug/Release PASS. Final Debug Kernel.bin SHA-256 428A5FE0C36866F25C63C4DBF26526664FEFF9D75D51D6EDE99DAA8614B8B44D. QEMU 11.1.0 TCG/q35: 10 qemu64 captures each 122 PASS/5 expected unsupported SKIP/0 FAIL; 10 max captures each 126/1/0. All run IDs, source hashes and retained failures are in Tasks/S11-repair-and-verify-x64-extended-state-preservation.md. Supplemental user-provided x64 console output after async result-mask correction reports x87/SSE, AVX, and suite PASS with one invariant-TSC SKIP using HPET; profile, run ID and source hash were not supplied, so it is not counted toward the 10+10 captures. No physical-hardware or SMP claim."
+        },
+        "ARM64": {
+          "implementation": "NOT_REQUIRED_FOR_TASK",
+          "build": "NOT_REQUIRED",
+          "runtime": "NOT_REQUIRED",
+          "evidenceNote": "ARM64 exception/context diagnostics audited: assembly verifies interrupted GPR/SP/PSTATE/FPCR/FPSR/Q state; cooperative diagnostics do not assert volatile FP/SIMD across ordinary C++ calls. No analogous invalid ABI assumption found. No ARM64 source or shared kernel behavior changed. Supplemental user-provided ARM64 GICv3 console output reports the ARM64 suite, timer-preemption, and exception-frame checks PASS with no KTEST SKIP/FAIL shown; run ID and build provenance were not supplied, so this does not change the NOT_REQUIRED_FOR_TASK scope or constitute a new build/runtime acceptance claim."
+        }
+      },
+      "parityRelatedTasks": [
+        "I02",
+        "I07",
+        "S02",
+        "S10"
+      ],
+      "parityScopeNote": "x64-only FXSAVE/XSAVE and AVX diagnostic repair. ARM64 native exception/context state is audited but remains outside implementation scope. If shared kernel behavior changes, expand validation to ARM64 Debug/Release and GICv2/GICv3 runtime.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER01",
+      "title": "Common serial receive contract",
+      "file": "Tasks/SER01-common-serial-receive-contract.md",
+      "prerequisites": ["B04", "I06"],
+      "wave": 5,
+      "status": "VERIFIED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER01-common-serial-receive-contract.md", "LibKernel/System/IO/KernelSerial.h", "LibKernel/System/IO/KernelSerial.cpp"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "NOT_REQUIRED", "evidenceNote": "Common receive API verified. Native Visual Studio MSBuild 18.14.0 Kernel.vcxproj x64 Debug/Release PASS; Debug/Release Kernel.bin SHA-256 values are recorded in the SER01 task record. No hardware receive or transport runtime claim; backend is SER02."},
+        "ARM64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "NOT_REQUIRED", "evidenceNote": "Same common receive API verified. Native Visual Studio MSBuild 18.14.0 Kernel.vcxproj ARM64 Debug/Release PASS; Debug/Release Kernel.bin SHA-256 values are recorded in the SER01 task record. No hardware receive or transport runtime claim; backend is SER03."}
+      },
+      "parityRelatedTasks": ["SER02", "SER03", "SER04", "SER06"],
+      "parityScopeNote": "The common API, enum values, status semantics, capability/statistics structures and ownership rules are identical on x64 and ARM64; register layouts remain backend-private.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER02",
+      "title": "x64 polling serial reception",
+      "file": "Tasks/SER02-x64-polling-serial-reception.md",
+      "prerequisites": ["SER01"],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER02-x64-polling-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/IO/KernelSerialX64.inc", "LibKernel/System/Interrupts/InterruptStubsX64.asm", "Kernel/Kernel.cpp", "Tests/run-kernel-regression.ps1"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["x64"],
+      "architectureStatus": {
+        "x64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "IMPLEMENTED_UNVALIDATED", "evidenceNote": "Native x64 Debug/Release and shared ARM64 Debug/Release builds pass. Current-source QEMU max and qemu64 captures 20261211-193106-194-max-84a081c6 and 20261211-193121-421-qemu64-1c1f63ba pass (127/1/0 and 123/5/0); empty receive and API validation pass. GetAvailableBytes/Flush/GetStatistics remain unavailable until SER04; host-injected bytes, full duplex and hardware-error injection remain unvalidated pending SER05/SER06."},
+        "ARM64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"}
+      },
+      "parityRelatedTasks": ["SER01", "SER03", "SER06"],
+      "parityScopeNote": "16550-compatible COM1 polling backend only; ARM64 backend is tracked by SER03 and the shared serial_phase1 gate.",
+      "parityGaps": [
+        {"architecture": "ARM64", "feature": "Polling serial receive backend", "status": "PENDING", "followUpTask": "SER03", "acceptanceCriteria": "Implement and validate equivalent PL011 receive behavior under the common SER01 API.", "reason": "Architecture-specific UART mechanisms are split into paired backend tasks."}
+      ]
+    },
+    {
+      "id": "SER03",
+      "title": "ARM64 polling serial reception",
+      "file": "Tasks/SER03-arm64-polling-serial-reception.md",
+      "prerequisites": ["SER01"],
+      "wave": 6,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER03-arm64-polling-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/Boot/DeviceTree.cpp", "LibKernel/System/Memory/VirtualMemoryManagerARM64.cpp", "Kernel/Kernel.cpp", "Tests/run-kernel-regression.ps1"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+        "ARM64": {"implementation": "IMPLEMENTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED", "evidenceNote": "PL011 polling receive and shared KTest/harness marker are implemented. Current-source x64 max/qemu64 captures pass the shared diagnostic. Visual Studio run_build succeeded without reporting its selected configuration; the ARM64 Debug image remains at the previously recorded hash, so no current-source ARM64 build is counted. Native MSBuild.exe is absent from the command environment and dotnet MSBuild lacks Microsoft.Cpp.Default.props. ARM64 Debug/Release builds and GICv2/v3 captures remain pending."}
+      },
+      "parityRelatedTasks": ["SER01", "SER02", "SER06"],
+      "parityScopeNote": "Firmware-discovered PL011 polling backend only; x64 backend is tracked by SER02 and the shared serial_phase1 gate.",
+      "parityGaps": [
+        {"architecture": "x64", "feature": "Polling serial receive backend", "status": "PENDING", "followUpTask": "SER02", "acceptanceCriteria": "Implement and validate equivalent COM1 receive behavior under the common SER01 API.", "reason": "Architecture-specific UART mechanisms are split into paired backend tasks."}
+      ]
+    },
+    {
+      "id": "SER04",
+      "title": "Common serial receive ring buffer",
+      "file": "Tasks/SER04-common-serial-receive-buffer.md",
+      "prerequisites": ["SER01"],
+      "wave": 6,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER04-common-serial-receive-buffer.md", "LibKernel/System/Synchronization/IrqSpinLock.h", "LibKernel/System/Synchronization/SpinLock.h"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER02", "SER03", "SER06"],
+      "parityScopeNote": "Shared bounded buffer policy and diagnostics; current single-CPU synchronization evidence does not imply SMP safety.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER05",
+      "title": "QemuRunner interactive serial input",
+      "file": "Tasks/SER05-qemurunner-interactive-serial-input.md",
+      "prerequisites": ["B02", "B09"],
+      "wave": 6,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER05-qemurunner-interactive-serial-input.md", "QemuManager/Program.cs", "QemuManager/QEMU.cs", "Tests/run-kernel-regression.ps1"],
+      "parityRequired": true,
+      "architectureScope": "platform_scoped",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["B02", "B09", "SER06"],
+      "parityScopeNote": "Windows Visual Studio QemuRunner host tooling; automated guest transport must be exercised for both x64 and ARM64 while retaining each existing capture workflow.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER06",
+      "title": "Persistent serial service and blocking reads",
+      "file": "Tasks/SER06-persistent-serial-service-and-blocking-reads.md",
+      "prerequisites": ["SER02", "SER03", "SER04", "S01", "S02"],
+      "wave": 7,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER06-persistent-serial-service-and-blocking-reads.md", "LibKernel/System/Processes/ThreadManager.h", "LibKernel/System/Time/KernelClock.h"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER02", "SER03", "SER04", "SER05", "S01", "S02"],
+      "parityScopeNote": "Shared worker, buffer/event protocol and timeout semantics; actual bidirectional transport is required on both primary architectures for serial_phase1.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER07",
+      "title": "Core external interrupt routing",
+      "file": "Tasks/SER07-core-external-interrupt-routing.md",
+      "prerequisites": ["I02", "I05"],
+      "wave": 8,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER07-core-external-interrupt-routing.md", "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md", "LibKernel/System/Interrupts/InterruptArchitecture.h"],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["I02", "I05", "I08", "SER08", "SER09"],
+      "parityScopeNote": "Minimum architecture-specific external-source routing foundation only. I08 remains responsible for resource-owner handles, capabilities, PCI routing and safe teardown.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER08",
+      "title": "x64 interrupt-driven serial reception",
+      "file": "Tasks/SER08-x64-interrupt-driven-serial-reception.md",
+      "prerequisites": ["SER06", "SER07"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER08-x64-interrupt-driven-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/Interrupts/InterruptDispatcher.h"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["x64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"}
+      },
+      "parityRelatedTasks": ["SER07", "SER09"],
+      "parityScopeNote": "x64 COM1 IRQ backend; equivalent ARM64 PL011 work is tracked by SER09 and the serial_phase2 gate.",
+      "parityGaps": [
+        {"architecture": "ARM64", "feature": "Interrupt-driven serial reception", "status": "PENDING", "followUpTask": "SER09", "acceptanceCriteria": "Implement and validate equivalent discovered-PL011 IRQ reception using GICv2/v3 and the common dispatcher.", "reason": "UART interrupt mechanisms and firmware descriptions are architecture-specific paired backends."}
+      ]
+    },
+    {
+      "id": "SER09",
+      "title": "ARM64 interrupt-driven serial reception",
+      "file": "Tasks/SER09-arm64-interrupt-driven-serial-reception.md",
+      "prerequisites": ["SER06", "SER07"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER09-arm64-interrupt-driven-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/Boot/DeviceTree.cpp"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER07", "SER08"],
+      "parityScopeNote": "ARM64 discovered-PL011 IRQ backend; equivalent x64 COM1 work is tracked by SER08 and the serial_phase2 gate.",
+      "parityGaps": [
+        {"architecture": "x64", "feature": "Interrupt-driven serial reception", "status": "PENDING", "followUpTask": "SER08", "acceptanceCriteria": "Implement and validate equivalent COM1 IRQ reception using the common dispatcher and source router.", "reason": "UART interrupt mechanisms and firmware descriptions are architecture-specific paired backends."}
+      ]
+    },
+    {
+      "id": "SER10",
+      "title": "Common console provider and session contract",
+      "file": "Tasks/SER10-common-console-provider-and-session-contract.md",
+      "prerequisites": ["SER06"],
+      "wave": 8,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER10-common-console-provider-and-session-contract.md", "LibKernel/System/KernelConsole.h", "LibKernel/System/IO/KernelSerial.h"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER06", "SER11", "SER12", "SER15"],
+      "parityScopeNote": "Architecture-independent provider and session contracts; serial registers and device-specific details remain backend-private.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER11",
+      "title": "Terminal decoding and line editing",
+      "file": "Tasks/SER11-terminal-decoding-and-line-editing.md",
+      "prerequisites": ["SER10"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER11-terminal-decoding-and-line-editing.md", "LibKernel/System/KernelConsole.cpp"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER10", "SER13"],
+      "parityScopeNote": "Terminal parsing and encoding policy is shared; hardware input is supplied through common providers.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER12",
+      "title": "Capability-controlled console access",
+      "file": "Tasks/SER12-capability-controlled-console-access.md",
+      "prerequisites": ["SER10"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER12-capability-controlled-console-access.md", "LibKernel/System/Processes/SecurityManager.h"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER10", "SER13", "O02", "O05"],
+      "parityScopeNote": "Default-deny console/session authorization is common; use existing object/capability enforcement when available and never treat administrator status as a bypass.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER13",
+      "title": "Bounded kernel command dispatcher",
+      "file": "Tasks/SER13-bounded-kernel-command-dispatcher.md",
+      "prerequisites": ["SER11", "SER12"],
+      "wave": 10,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER13-bounded-kernel-command-dispatcher.md", "LibKernel/System/KernelConsole.h"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER11", "SER12", "SER14"],
+      "parityScopeNote": "Command parsing and authorization are shared and bounded; the serial transport is not coupled to command semantics.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER14",
+      "title": "Headless kernel console integration",
+      "file": "Tasks/SER14-headless-kernel-console-integration.md",
+      "prerequisites": ["SER08", "SER09", "SER10", "SER11", "SER12", "SER13"],
+      "wave": 11,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER14-headless-kernel-console-integration.md", "Tests/run-kernel-regression.ps1", "QemuManager/Program.cs"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER07", "SER08", "SER09", "SER13"],
+      "parityScopeNote": "Interactive kernel command processing is explicitly configured, default-off in ordinary regressions and behaviorally equivalent across x64 and ARM64.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER15",
+      "title": "PS/2 keyboard console provider",
+      "file": "Tasks/SER15-ps2-keyboard-console-provider.md",
+      "prerequisites": ["SER14", "I08", "D14"],
+      "wave": 13,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER15-ps2-keyboard-console-provider.md", "LibKernel/System/IO/Drivers/PS2Keyboard.h", "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md"],
+      "parityRequired": true,
+      "architectureScope": "hardware_conditional",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER10", "SER14", "I08", "D14"],
+      "parityScopeNote": "Common input-provider contract is required on both architectures; a PS/2 implementation or hardware capability is independently discovered and unavailable hardware is an explicit SKIP.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER16",
+      "title": "Protected user-mode console service",
+      "file": "Tasks/SER16-protected-user-mode-console-service.md",
+      "prerequisites": ["SER12", "O02", "O05", "U03", "U05", "U06", "U07", "L05"],
+      "wave": 14,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER16-protected-user-mode-console-service.md", "Tasks/U04-secure-native-x64-syscall-entry.md", "Tasks/U07-arm64-user-mode-and-syscall-entry.md", "Tasks/O05-capability-enforcement-for-resource-objects.md"],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": ["x64", "ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["SER12", "O02", "O05", "U03", "U05", "U06", "U07", "L05"],
+      "parityScopeNote": "Use the common native process, scheduler, object, capability and syscall services; no independent process infrastructure and no authority inferred from executable headers.",
       "parityGaps": []
     }
   ]

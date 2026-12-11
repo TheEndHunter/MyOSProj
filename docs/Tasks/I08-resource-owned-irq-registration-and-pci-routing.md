@@ -2,7 +2,7 @@
 
 **Baseline:** `91232f6cdc160c54bfc637d217c10fdc7fe4d409` ([GitHub commit](https://github.com/TheEndHunter/MyOSProj/commit/91232f6cdc160c54bfc637d217c10fdc7fe4d409))
 
-**Prerequisites:** I02, D10, D14
+**Prerequisites:** I02, D10, D14, SER07
 
 **Wave:** 12 | **Status:** Verification required / not assigned
 
@@ -17,7 +17,7 @@ LibKernel/System/Interrupts/InterruptDispatcher.*; InterruptArchitecture.*; Syst
 ## Implementation steps
 1. Add opaque IRQ resource handle bound to kernel-assigned device and source descriptor; register only while masked, verify owner and required access. Reject duplicates, reserved sources and unowned vectors.
 2. Migrate AHCI to allocate/register/mask/unregister through resource APIs, preserving existing MSI behavior and DMA ownership. Audit all RegisterHandler callers (including tests and PS2) and migrate or explicitly mark core-only.
-3. Add xAPIC destination validation; implement IOAPIC routing from validated firmware entries where present, MSI allocation and MSI-X only when PCI table bounds and mapping are validated. Split MSI-X to F12 if necessary; unsupported features return explicit status.
+3. Reuse SER07's validated core external-source routing and xAPIC destination checks. Bind PCI resources to those routes, implement MSI allocation and MSI-X only when PCI table bounds and mappings are validated. Split MSI-X to F12 if necessary; unsupported features return explicit status.
 4. On unregister stop new dispatch, mask device/controller, wait at passive context without lock, drain active references and release vector only after quiescence. Self-unregister returns Busy/WouldDeadlock or queues a deferred request; never spin forever.
 5. For shared level IRQs use bounded subscriber list and handled/not-handled result; leave unimplemented if current backend cannot support sharing safely.
 

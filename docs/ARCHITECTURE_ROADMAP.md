@@ -9,6 +9,10 @@
 - No independent build or boot was performed for this document. GitHub commit metadata, latest changed-file diff, remote architecture checkpoint and Library source docs are the evidence. New implementation tasks are not assertions of missing code at every later checkout.
 - Existing original phase numbers 1–7 remain historical architecture phases. The new task IDs and dependency waves are planning identifiers, not the old phase numbers. Source crosswalk preserves lineage. Originals remain intact in the Library.
 
+## Immediate development priority — serial and console parity
+
+Prioritize SER01–SER06 and the manifest's `serial_phase1` gate before unrelated feature expansion. SER01's common API contract is verified. SER02 implements bounded x64 COM1 polling, and SER03 now implements firmware-discovered PL011 polling with matched common diagnostics; the current-source ARM64 Debug/Release builds and GICv2/GICv3 captures are still required. The Visual Studio build tool reported success without identifying its active configuration, and the available command shell lacks native MSBuild C++ targets, so no architecture-matrix build is inferred. Byte-transfer, full-duplex and hardware-error validation remain open for SER05/SER06. Phase 1 requires actual host-to-guest input and guest responses on both architectures; compilation or synthetic ring-buffer tests alone do not pass the gate. Preserve existing COM1 and PL011 output paths. Interrupt-driven reception, console sessions, shell commands, keyboard providers and user-mode services remain later, independently gated work.
+
 ## 2. Architecture invariants
 
 MyOSProj is a freestanding C++/assembly modular monolithic OS, primarily MSVC/Visual Studio. x64 and ARM64 are first-class target architectures; retain reasonable native x86 support and stage RV64 after foundations. Use architecture-neutral service interfaces and explicit architecture-conditioned implementations; unsupported backends return explicit errors. No hosted kernel dependencies, duplicated boot/kernel implementations, or unnecessary second-stage bootloader, initrd or initramfs.
@@ -76,7 +80,7 @@ Use the exact prerequisite graph in [TASK_INDEX.md](TASK_INDEX.md) and [task-man
 | Build/boot/VM | B01–B09 | Clean native VS build, repeatable x64 and ARM64 serial captures, deterministic images, explicit support matrix |
 | Memory/stacks | M01–M09 | Guarded mappings and thread stacks on x64/ARM64; x64 BSP RSP0/IST, ARM64 BSP exception/entry stacks, shared scheduler stack, safe user copies, mapping lifetime and W^X |
 | Events/exceptions | I01–I08 | Classified traps, x64/ARM64 exception-vs-interrupt dispatch, ARM64 entry/controller work, source-aware EOI, IRQ ownership and deferred work |
-| Scheduler/time | S01–S10 | Verified idle/wakeup, timed waits, exit cleanup, workers, bounded deadlines; wall clock separate |
+| Scheduler/time | S01–S11 | Verified idle/wakeup, timed waits, exit cleanup, workers, bounded deadlines; wall clock separate |
 | Native execution | U01–U11 | Paired x64/ARM64 user entry, shared trusted syscall context and authorized services; both entry backends before shared registration and launch |
 | SMP/architecture | P01–P08, X07/X08 | x64 and ARM64 backends, IPIs and shootdown before concurrent scheduling; P06 precedes P05 dual-architecture validation |
 | Storage | F01–F14 | Real image fixtures, read conformance, VFS lifetime, DMA quiescence, first gated write |
@@ -242,3 +246,10 @@ For each agent give only `AGENT_CONTRACT.md`, one file under `Tasks/`, and its n
 - Source registration, distinct IDs/vectors, allocation exhaustion/reuse, reserved-vector rejection and ordered edge/level/unknown/mask-failure completion diagnostics pass on both architectures. Required source-mask failure does not EOI; x64 fail-stops for an unmaskable unknown APIC source. Timer EOI precedes deferred scheduling. x64 QEMU exercises AHCI MSI; ARM64 exercises GICv2/v3 local timer completion and has no AHCI device in the tested QEMU profile.
 - Native x64 and ARM64 Debug/Release builds pass. Final x64 `max` x3 runs each pass 113/1/0 and `qemu64` x3 each pass 110/4/0. ARM64 GICv2/v3 baseline/no-framebuffer pass 50/0/0 and 49/0/0 per GIC version. Exact IDs, hashes, retained historical failures and hardware limits are in [I02 task evidence](Tasks/I02-source-aware-irq-acknowledgment.md).
 - Runtime is single-CPU QEMU TCG. External-device level IRQ delivery, ARM64 AHCI, physical hardware and SMP are not claimed. P09 is a proposed processor inventory/topology task only; P06 consumes its verified inventory before startup/SMP work. No P09 implementation or concurrent scheduling began.
+
+## S11 — x64 extended-state preservation diagnostics (VERIFIED x64 scope; 2026-12-11)
+
+- Ordinary ABI, cooperative switching and asynchronous timer preemption now use separate contracts. Volatile FP/SIMD state is not asserted across ordinary C++ calls; controlled assembly workloads validate enabled x87/SSE/MXCSR/AVX state, while new-thread state isolation uses a bounded handshake that keeps one thread's seeded xstate live until its peer checks the initial state.
+- A retained qemu64 capture exposed a diagnostic completion-order race: the first async worker sampled peer progress before the second completed. A bounded assembly finish rendezvous now completes both workloads before sampling. The earlier capture and historical I02 failures remain preserved; no production context-switch or interrupt-save policy was changed.
+- Native x64 Debug/Release builds pass. QEMU 11.1.0 TCG/q35: ten qemu64 runs each pass 122/5 expected unsupported SKIP/0 FAIL; ten max runs each pass 126/1/0. Exact IDs, image/source hashes, failed intermediate captures and commands are in [S11 task evidence](Tasks/S11-repair-and-verify-x64-extended-state-preservation.md).
+- x87/SSE/XSAVE/AVX are x64-specific; qemu64 uses the FXSAVE fallback and skips unsupported AVX/XSAVE/TSC checks, while max skips invariant-TSC validation in favor of HPET. ARM64 ABI audit found no invalid ordinary-call assumptions and no ARM64/shared implementation changed; this task makes no new ARM64 runtime, physical-hardware or SMP claim.

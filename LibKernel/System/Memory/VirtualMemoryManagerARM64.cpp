@@ -1142,6 +1142,68 @@ namespace Kernel::Memory
 		return VirtualMemoryStatus::Success;
 	}
 
+	extern "C" BOOLEAN VmmArm64IsDeviceMemoryRange(UINT64 virtualAddress, UINT64 byteCount)
+	{
+		if (byteCount == 0 || byteCount > 2 * PageSize ||
+			virtualAddress > ~static_cast<UINT64>(0) - (byteCount - 1))
+			return FALSE;
+
+		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
+		if (!IsInitialized)
+			return FALSE;
+
+		const UINT64 lastAddress = virtualAddress + byteCount - 1;
+		const UINT64 firstPage = virtualAddress & ~PageOffsetMask;
+		const UINT64 lastPage = lastAddress & ~PageOffsetMask;
+		const UINT64 kernelAddressLimit = static_cast<UINT64>(RootEntryCount) * Pml4EntrySpan;
+		const UINT64 mair = VmmArm64ReadMair();
+		for (UINT64 page = firstPage;; page += PageSize)
+		{
+			if (page >= kernelAddressLimit)
+				return FALSE;
+
+			const UINTN rootIndex = static_cast<UINTN>((page >> 39) & TableIndexMask);
+			const UINTN level1Index = static_cast<UINTN>((page >> 30) & TableIndexMask);
+			const UINTN level2Index = static_cast<UINTN>((page >> 21) & TableIndexMask);
+			const UINTN level3Index = static_cast<UINTN>((page >> 12) & TableIndexMask);
+			const auto* root = GetPageTable(KernelRootPhysicalAddress);
+			const UINT64 rootEntry = root[rootIndex];
+			if (!IsTableDescriptor(rootEntry) || (rootEntry & PageAccessUser) != 0)
+				return FALSE;
+
+			const auto* level1 = GetPageTable(rootEntry);
+			const UINT64 level1Entry = level1[level1Index];
+			if ((level1Entry & DescriptorValid) == 0 || (level1Entry & PageAccessUser) != 0)
+				return FALSE;
+			UINT64 mappingDescriptor = level1Entry;
+			if (IsTableDescriptor(level1Entry))
+			{
+				const auto* level2 = GetPageTable(level1Entry);
+				const UINT64 level2Entry = level2[level2Index];
+				if ((level2Entry & DescriptorValid) == 0 || (level2Entry & PageAccessUser) != 0)
+					return FALSE;
+				mappingDescriptor = level2Entry;
+				if (IsTableDescriptor(level2Entry))
+				{
+					const auto* level3 = GetPageTable(level2Entry);
+					mappingDescriptor = level3[level3Index];
+					if (!IsTableDescriptor(mappingDescriptor) ||
+						(mappingDescriptor & PageAccessUser) != 0)
+						return FALSE;
+				}
+			}
+
+			const UINTN attributeIndex = static_cast<UINTN>((mappingDescriptor >> 2) & 7);
+			const UINT8 memoryAttribute = static_cast<UINT8>((mair >> (attributeIndex * 8)) & 0xFF);
+			if ((memoryAttribute & 0xF3) != 0)
+				return FALSE;
+			if (page == lastPage)
+				return TRUE;
+			if (page > ~static_cast<UINT64>(0) - PageSize)
+				return FALSE;
+		}
+	}
+
 	VirtualMemoryStatus VirtualMemoryManager::GetKernelPagePermissions(UINT64 virtualAddress,
 		PagePermissions* permissions)
 	{

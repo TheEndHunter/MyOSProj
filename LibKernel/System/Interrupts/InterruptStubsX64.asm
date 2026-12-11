@@ -590,53 +590,6 @@ CpuContextReturnTrapLoop:
     jmp CpuContextReturnTrapLoop
 CpuContextReturnTrapX64 ENDP
 
-PUBLIC KernelSerialX64Initialize
-KernelSerialX64Initialize PROC
-    mov dx, 03F9h
-    xor al, al
-    out dx, al
-    mov dx, 03FBh
-    mov al, 80h
-    out dx, al
-    mov dx, 03F8h
-    mov al, 1
-    out dx, al
-    mov dx, 03F9h
-    xor al, al
-    out dx, al
-    mov dx, 03FBh
-    mov al, 3
-    out dx, al
-    mov dx, 03FAh
-    mov al, 0C7h
-    out dx, al
-    mov dx, 03FCh
-    mov al, 0Bh
-    out dx, al
-    ret
-KernelSerialX64Initialize ENDP
-
-PUBLIC KernelSerialX64WriteByte
-KernelSerialX64WriteByte PROC
-    mov r8b, cl
-    mov r9d, 100000h
-PanicSerialWait:
-    mov dx, 03FDh
-    in al, dx
-    test al, 20h
-    jnz PanicSerialReady
-    dec r9d
-    jnz PanicSerialWait
-    xor eax, eax
-    ret
-PanicSerialReady:
-    mov dx, 03F8h
-    mov al, r8b
-    out dx, al
-    mov eax, 1
-    ret
-KernelSerialX64WriteByte ENDP
-
 PUBLIC TriggerKernelBreakpoint
 TriggerKernelBreakpoint PROC
     int 3
@@ -684,6 +637,9 @@ RunKernelExtendedStateDiagnostic PROC
 ExtendedStateDiagnosticSaved:
     fninit
     fld1
+    fnstsw ax
+    mov word ptr [rsp + 1114], ax
+    mov dword ptr [rsp + 1104], 03FBFh
     mov rax, 0123456789ABCDEFh
     test dword ptr [InterruptXStateSaveFeatures], 2
     jz ExtendedStateDiagnosticSetSse
@@ -695,18 +651,32 @@ ExtendedStateDiagnosticSaved:
 ExtendedStateDiagnosticSetSse:
     movq xmm0, rax
 ExtendedStateDiagnosticSet:
+    ldmxcsr dword ptr [rsp + 1104]
     int 0F1h
 
-    xor eax, eax
+    mov dword ptr [rsp + 1096], 0
+    fnstcw word ptr [rsp + 1112]
+    cmp word ptr [rsp + 1112], 037Fh
+    jne ExtendedStateDiagnosticCheckSse
+    fnstsw ax
+    cmp ax, word ptr [rsp + 1114]
+    jne ExtendedStateDiagnosticCheckSse
     fstp qword ptr [rsp + 1088]
+    mov rdx, 0123456789ABCDEFh
+    mov rax, 03FF0000000000000h
+    cmp qword ptr [rsp + 1088], rax
+    jne ExtendedStateDiagnosticCheckSse
+    or dword ptr [rsp + 1096], 1
+ExtendedStateDiagnosticCheckSse:
     movq rcx, xmm0
     mov rdx, 0123456789ABCDEFh
     cmp rcx, rdx
     jne ExtendedStateDiagnosticCheckAvx
-    mov rdx, 03FF0000000000000h
-    cmp qword ptr [rsp + 1088], rdx
+    stmxcsr dword ptr [rsp + 1116]
+    mov ecx, dword ptr [rsp + 1116]
+    cmp ecx, dword ptr [rsp + 1104]
     jne ExtendedStateDiagnosticCheckAvx
-    or eax, 1
+    or dword ptr [rsp + 1096], 2
 ExtendedStateDiagnosticCheckAvx:
     test dword ptr [InterruptXStateSaveFeatures], 2
     jz ExtendedStateDiagnosticRestore
@@ -715,9 +685,8 @@ ExtendedStateDiagnosticCheckAvx:
     mov rdx, 0FEDCBA987654321h
     cmp rcx, rdx
     jne ExtendedStateDiagnosticRestore
-    or eax, 2
+    or dword ptr [rsp + 1096], 4
 ExtendedStateDiagnosticRestore:
-    mov dword ptr [rsp + 1096], eax
     fxrstor64 [rsp + 64]
     test dword ptr [InterruptXStateSaveFeatures], 2
     jz ExtendedStateDiagnosticRestored
@@ -747,109 +716,266 @@ RunKernelExtendedStateDiagnostic ENDP
 
 PUBLIC ClobberKernelExtendedState
 ClobberKernelExtendedState PROC
-    pxor xmm0, xmm0
+    sub rsp, 16
+    fnstcw word ptr [rsp]
+    stmxcsr dword ptr [rsp + 4]
     fninit
+    fldcw word ptr [rsp]
+    or dword ptr [rsp + 4], 03Fh
+    ldmxcsr dword ptr [rsp + 4]
+    pxor xmm0, xmm0
     test dword ptr [InterruptXStateSaveFeatures], 2
     jz ClobberKernelExtendedStateDone
-    vzeroall
+    vxorps ymm0, ymm0, ymm0
+    vxorps ymm1, ymm1, ymm1
+    vxorps ymm2, ymm2, ymm2
+    vxorps ymm3, ymm3, ymm3
+    vxorps ymm4, ymm4, ymm4
+    vxorps ymm5, ymm5, ymm5
+    vzeroupper
 ClobberKernelExtendedStateDone:
+    add rsp, 16
     ret
 ClobberKernelExtendedState ENDP
 
-PUBLIC RunThreadExtendedStatePattern
-RunThreadExtendedStatePattern PROC
+PUBLIC RunX64NonvolatileStatePattern
+RunX64NonvolatileStatePattern PROC
+    push rbx
+    push rbp
+    push rsi
+    push rdi
     push r12
     push r13
-    sub rsp, 632
+    push r14
+    push r15
+    mov rax, rsp
+    and rsp, -64
+    sub rsp, 1152
+    mov qword ptr [rsp + 32], rax
+    mov qword ptr [rsp + 40], rcx
+    mov qword ptr [rsp + 1104], rsp
     fxsave64 [rsp + 64]
-    mov r12, rcx
-    mov r13d, edx
-    cmp r13d, 1
-    jne ThreadStatePatternTwoSetup
-    mov rax, 1122334455667788h
-    mov rdx, 8877665544332211h
-    jmp ThreadStateSetLower
-ThreadStatePatternTwoSetup:
-    mov rax, 0F1E2D3C4B5A6978h
-    mov rdx, 8796A5B4C3D2E1F0h
-ThreadStateSetLower:
-    movq xmm0, rax
-    movq xmm1, rdx
-    punpcklqdq xmm0, xmm1
     test dword ptr [InterruptXStateSaveFeatures], 2
-    jz ThreadStateCallYield
-    cmp r13d, 1
-    jne ThreadStatePatternTwoUpperSetup
-    mov rax, 0123456789ABCDEFh
-    mov rdx, 0FEDCBA987654321h
-    jmp ThreadStateSetUpper
-ThreadStatePatternTwoUpperSetup:
-    mov rax, 1029384756ABCDEFh
-    mov rdx, 0EFCDAB5647382910h
-ThreadStateSetUpper:
-    movq xmm1, rax
-    movq xmm2, rdx
-    punpcklqdq xmm1, xmm2
-    vinsertf128 ymm0, ymm0, xmm1, 1
-ThreadStateCallYield:
-    fninit
-    fld1
-    xor ecx, ecx
-    call r12
-    mov r10d, eax
-    fstp qword ptr [rsp + 576]
-    mov rax, 03FF0000000000000h
-    cmp qword ptr [rsp + 576], rax
-    jne ThreadStateVerificationFailed
-    cmp r13d, 1
-    jne ThreadStateVerifyPatternTwo
+    jz NonvolatilePatternSaved
+    vmovdqu ymmword ptr [rsp + 576], ymm0
+    vmovdqu ymmword ptr [rsp + 608], ymm1
+    vmovdqu ymmword ptr [rsp + 640], ymm2
+    vmovdqu ymmword ptr [rsp + 672], ymm3
+    vmovdqu ymmword ptr [rsp + 704], ymm4
+    vmovdqu ymmword ptr [rsp + 736], ymm5
+    vmovdqu ymmword ptr [rsp + 768], ymm6
+    vmovdqu ymmword ptr [rsp + 800], ymm7
+    vmovdqu ymmword ptr [rsp + 832], ymm8
+    vmovdqu ymmword ptr [rsp + 864], ymm9
+    vmovdqu ymmword ptr [rsp + 896], ymm10
+    vmovdqu ymmword ptr [rsp + 928], ymm11
+    vmovdqu ymmword ptr [rsp + 960], ymm12
+    vmovdqu ymmword ptr [rsp + 992], ymm13
+    vmovdqu ymmword ptr [rsp + 1024], ymm14
+    vmovdqu ymmword ptr [rsp + 1056], ymm15
+NonvolatilePatternSaved:
+    mov rbx, 1122334455667788h
+    mov rbp, 2233445566778899h
+    mov rsi, 33445566778899AAh
+    mov rdi, 445566778899AABBh
+    mov r12, 1234567890ABCDEFh
+    mov r13, 66778899AABBCCDDh
+    mov r14, 778899AABBCCDDEEh
+    mov r15, 8899AABBCCDDEEFFh
+    mov rax, 6600000000000006h
+    movq xmm6, rax
+    punpcklqdq xmm6, xmm6
+    mov rax, 6600000000000007h
+    movq xmm7, rax
+    punpcklqdq xmm7, xmm7
+    mov rax, 6600000000000008h
+    movq xmm8, rax
+    punpcklqdq xmm8, xmm8
+    mov rax, 6600000000000009h
+    movq xmm9, rax
+    punpcklqdq xmm9, xmm9
+    mov rax, 660000000000000Ah
+    movq xmm10, rax
+    punpcklqdq xmm10, xmm10
+    mov rax, 660000000000000Bh
+    movq xmm11, rax
+    punpcklqdq xmm11, xmm11
+    mov rax, 660000000000000Ch
+    movq xmm12, rax
+    punpcklqdq xmm12, xmm12
+    mov rax, 660000000000000Dh
+    movq xmm13, rax
+    punpcklqdq xmm13, xmm13
+    mov rax, 660000000000000Eh
+    movq xmm14, rax
+    punpcklqdq xmm14, xmm14
+    mov rax, 660000000000000Fh
+    movq xmm15, rax
+    punpcklqdq xmm15, xmm15
+    mov word ptr [rsp + 52], 077Fh
+    mov dword ptr [rsp + 56], 03F80h
+    fldcw word ptr [rsp + 52]
+    ldmxcsr dword ptr [rsp + 56]
+    call qword ptr [rsp + 40]
+    mov dword ptr [rsp + 48], eax
+    pushfq
+    pop rax
+    test rax, 400h
+    jnz NonvolatilePatternFailed
+    cmp rsp, qword ptr [rsp + 1104]
+    jne NonvolatilePatternFailed
     mov rax, 1122334455667788h
-    mov rdx, 8877665544332211h
-    jmp ThreadStateVerifyLower
-ThreadStateVerifyPatternTwo:
-    mov rax, 0F1E2D3C4B5A6978h
-    mov rdx, 8796A5B4C3D2E1F0h
-ThreadStateVerifyLower:
-    movq r8, xmm0
-    cmp r8, rax
-    jne ThreadStateVerificationFailed
-    movhlps xmm1, xmm0
-    movq r8, xmm1
-    cmp r8, rdx
-    jne ThreadStateVerificationFailed
-    test dword ptr [InterruptXStateSaveFeatures], 2
-    jz ThreadStateVerificationPassed
-    vextractf128 xmm1, ymm0, 1
-    cmp r13d, 1
-    jne ThreadStateVerifyPatternTwoUpper
-    mov rax, 0123456789ABCDEFh
-    mov rdx, 0FEDCBA987654321h
-    jmp ThreadStateVerifyUpper
-ThreadStateVerifyPatternTwoUpper:
-    mov rax, 1029384756ABCDEFh
-    mov rdx, 0EFCDAB5647382910h
-ThreadStateVerifyUpper:
-    movq r8, xmm1
-    cmp r8, rax
-    jne ThreadStateVerificationFailed
-    movhlps xmm2, xmm1
-    movq r8, xmm2
-    cmp r8, rdx
-    jne ThreadStateVerificationFailed
-ThreadStateVerificationPassed:
-    test r10d, r10d
-    jnz ThreadStateVerificationFailed
-    mov eax, 1
-    jmp ThreadStatePatternDone
-ThreadStateVerificationFailed:
-    xor eax, eax
-ThreadStatePatternDone:
+    cmp rbx, rax
+    jne NonvolatilePatternFailed
+    mov rax, 2233445566778899h
+    cmp rbp, rax
+    jne NonvolatilePatternFailed
+    mov rax, 33445566778899AAh
+    cmp rsi, rax
+    jne NonvolatilePatternFailed
+    mov rax, 445566778899AABBh
+    cmp rdi, rax
+    jne NonvolatilePatternFailed
+    mov rax, 1234567890ABCDEFh
+    cmp r12, rax
+    jne NonvolatilePatternFailed
+    mov rax, 66778899AABBCCDDh
+    cmp r13, rax
+    jne NonvolatilePatternFailed
+    mov rax, 778899AABBCCDDEEh
+    cmp r14, rax
+    jne NonvolatilePatternFailed
+    mov rax, 8899AABBCCDDEEFFh
+    cmp r15, rax
+    jne NonvolatilePatternFailed
+    movq rax, xmm6
+    mov rdx, 6600000000000006h
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm6
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm7
+    mov rdx, 6600000000000007h
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm7
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm8
+    mov rdx, 6600000000000008h
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm8
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm9
+    mov rdx, 6600000000000009h
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm9
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm10
+    mov rdx, 660000000000000Ah
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm10
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm11
+    mov rdx, 660000000000000Bh
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm11
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm12
+    mov rdx, 660000000000000Ch
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm12
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm13
+    mov rdx, 660000000000000Dh
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm13
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm14
+    mov rdx, 660000000000000Eh
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm14
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movq rax, xmm15
+    mov rdx, 660000000000000Fh
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    movhlps xmm0, xmm15
+    movq rax, xmm0
+    cmp rax, rdx
+    jne NonvolatilePatternFailed
+    fnstcw word ptr [rsp + 60]
+    mov ax, word ptr [rsp + 60]
+    cmp ax, word ptr [rsp + 52]
+    jne NonvolatilePatternFailed
+    stmxcsr dword ptr [rsp + 60]
+    mov eax, dword ptr [rsp + 60]
+    and eax, 0FFC0h
+    cmp eax, dword ptr [rsp + 56]
+    jne NonvolatilePatternFailed
+    cmp dword ptr [rsp + 48], 0
+    jne NonvolatilePatternFailed
+    mov dword ptr [rsp + 48], 1
+    jmp NonvolatilePatternRestore
+NonvolatilePatternFailed:
+    mov dword ptr [rsp + 48], 0
+NonvolatilePatternRestore:
     fxrstor64 [rsp + 64]
-    add rsp, 632
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz NonvolatilePatternRestored
+    vmovdqu ymm0, ymmword ptr [rsp + 576]
+    vmovdqu ymm1, ymmword ptr [rsp + 608]
+    vmovdqu ymm2, ymmword ptr [rsp + 640]
+    vmovdqu ymm3, ymmword ptr [rsp + 672]
+    vmovdqu ymm4, ymmword ptr [rsp + 704]
+    vmovdqu ymm5, ymmword ptr [rsp + 736]
+    vmovdqu ymm6, ymmword ptr [rsp + 768]
+    vmovdqu ymm7, ymmword ptr [rsp + 800]
+    vmovdqu ymm8, ymmword ptr [rsp + 832]
+    vmovdqu ymm9, ymmword ptr [rsp + 864]
+    vmovdqu ymm10, ymmword ptr [rsp + 896]
+    vmovdqu ymm11, ymmword ptr [rsp + 928]
+    vmovdqu ymm12, ymmword ptr [rsp + 960]
+    vmovdqu ymm13, ymmword ptr [rsp + 992]
+    vmovdqu ymm14, ymmword ptr [rsp + 1024]
+    vmovdqu ymm15, ymmword ptr [rsp + 1056]
+NonvolatilePatternRestored:
+    mov eax, dword ptr [rsp + 48]
+    mov rsp, qword ptr [rsp + 32]
+    pop r15
+    pop r14
     pop r13
     pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
     ret
-RunThreadExtendedStatePattern ENDP
+RunX64NonvolatileStatePattern ENDP
 
 PUBLIC RunAsyncRegisterDiagnostic
 RunAsyncRegisterDiagnostic PROC
@@ -954,12 +1080,22 @@ AsyncRegisterStoreResult:
     mov ecx, 30000000
     stc
     std
+    pushfq
+    pop rax
+    mov qword ptr [rsp + 64], rax
 AsyncFlagsLoop:
     pause
     loop AsyncFlagsLoop
     pushfq
     pop rax
     mov qword ptr [r15 + 32 + r14 * 8], rax
+    cmp rax, qword ptr [rsp + 64]
+    jne AsyncFlagsFailed
+    mov qword ptr [r15 + 128 + r14 * 8], 1
+    jmp AsyncFlagsChecked
+AsyncFlagsFailed:
+    mov qword ptr [r15 + 128 + r14 * 8], 0
+AsyncFlagsChecked:
     cld
     mov rax, r14
     xor rax, 1
@@ -977,5 +1113,491 @@ AsyncFlagsLoop:
     pop rbx
     ret
 RunAsyncRegisterDiagnostic ENDP
+
+PUBLIC RunInitialExtendedStateDiagnosticThread
+RunInitialExtendedStateDiagnosticThread PROC
+    push rsi
+    push r12
+    push r13
+    mov rax, rsp
+    and rsp, -64
+    sub rsp, 1152
+    mov qword ptr [rsp + 32], rax
+    mov r12, qword ptr [rcx]
+    mov r13, qword ptr [rcx + 8]
+    mov dword ptr [rsp + 48], 0
+    mov dword ptr [rsp + 56], 0
+    test r13, r13
+    jz InitialExtendedStateWaitComplete
+    mov ecx, 30000000
+InitialExtendedStateWaitForSeed:
+    cmp qword ptr [r12], 1
+    je InitialExtendedStateWaitComplete
+    pause
+    loop InitialExtendedStateWaitForSeed
+    mov dword ptr [rsp + 56], 1
+InitialExtendedStateWaitComplete:
+    fxsave64 [rsp + 64]
+    cmp dword ptr [rsp + 56], 0
+    jne InitialExtendedStateSeed
+    cmp word ptr [rsp + 64], 037Fh
+    jne InitialExtendedStateFailed
+    cmp word ptr [rsp + 66], 0
+    jne InitialExtendedStateFailed
+    cmp byte ptr [rsp + 68], 0
+    jne InitialExtendedStateFailed
+    cmp dword ptr [rsp + 88], 01F80h
+    jne InitialExtendedStateFailed
+    lea rsi, [rsp + 224]
+    mov ecx, 32
+InitialExtendedStateXmmCheck:
+    cmp qword ptr [rsi], 0
+    jne InitialExtendedStateFailed
+    add rsi, 8
+    loop InitialExtendedStateXmmCheck
+    mov dword ptr [rsp + 48], 1
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz InitialExtendedStateSeed
+    vmovdqu ymmword ptr [rsp + 576], ymm0
+    vmovdqu ymmword ptr [rsp + 608], ymm1
+    vmovdqu ymmword ptr [rsp + 640], ymm2
+    vmovdqu ymmword ptr [rsp + 672], ymm3
+    vmovdqu ymmword ptr [rsp + 704], ymm4
+    vmovdqu ymmword ptr [rsp + 736], ymm5
+    vmovdqu ymmword ptr [rsp + 768], ymm6
+    vmovdqu ymmword ptr [rsp + 800], ymm7
+    vmovdqu ymmword ptr [rsp + 832], ymm8
+    vmovdqu ymmword ptr [rsp + 864], ymm9
+    vmovdqu ymmword ptr [rsp + 896], ymm10
+    vmovdqu ymmword ptr [rsp + 928], ymm11
+    vmovdqu ymmword ptr [rsp + 960], ymm12
+    vmovdqu ymmword ptr [rsp + 992], ymm13
+    vmovdqu ymmword ptr [rsp + 1024], ymm14
+    vmovdqu ymmword ptr [rsp + 1056], ymm15
+    lea rsi, [rsp + 576]
+    mov ecx, 64
+InitialExtendedStateYmmCheck:
+    cmp qword ptr [rsi], 0
+    jne InitialExtendedStateFailed
+    add rsi, 8
+    loop InitialExtendedStateYmmCheck
+    or dword ptr [rsp + 48], 2
+InitialExtendedStateSeed:
+    mov rax, r13
+    shl rax, 2
+    mov ecx, dword ptr [rsp + 48]
+    mov dword ptr [r12 + 16 + rax], ecx
+    fninit
+    fld1
+    mov dword ptr [rsp + 52], 01FBFh
+    ldmxcsr dword ptr [rsp + 52]
+    mov rax, 0A110000000000001h
+    movq xmm0, rax
+    punpcklqdq xmm0, xmm0
+    mov rax, 0A110000000000002h
+    movq xmm1, rax
+    punpcklqdq xmm1, xmm1
+    mov rax, 0A110000000000003h
+    movq xmm2, rax
+    punpcklqdq xmm2, xmm2
+    mov rax, 0A110000000000004h
+    movq xmm3, rax
+    punpcklqdq xmm3, xmm3
+    mov rax, 0A110000000000005h
+    movq xmm4, rax
+    punpcklqdq xmm4, xmm4
+    mov rax, 0A110000000000006h
+    movq xmm5, rax
+    punpcklqdq xmm5, xmm5
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz InitialExtendedStateReturn
+    vxorps ymm0, ymm0, ymm0
+    vcmpps ymm0, ymm0, ymm0, 0
+    vxorps ymm1, ymm1, ymm1
+    vcmpps ymm1, ymm1, ymm1, 0
+    vxorps ymm2, ymm2, ymm2
+    vcmpps ymm2, ymm2, ymm2, 0
+    vxorps ymm3, ymm3, ymm3
+    vcmpps ymm3, ymm3, ymm3, 0
+    vxorps ymm4, ymm4, ymm4
+    vcmpps ymm4, ymm4, ymm4, 0
+    vxorps ymm5, ymm5, ymm5
+    vcmpps ymm5, ymm5, ymm5, 0
+    vinsertf128 ymm6, ymm6, xmm0, 1
+    vinsertf128 ymm7, ymm7, xmm0, 1
+    vinsertf128 ymm8, ymm8, xmm0, 1
+    vinsertf128 ymm9, ymm9, xmm0, 1
+    vinsertf128 ymm10, ymm10, xmm0, 1
+    vinsertf128 ymm11, ymm11, xmm0, 1
+    vinsertf128 ymm12, ymm12, xmm0, 1
+    vinsertf128 ymm13, ymm13, xmm0, 1
+    vinsertf128 ymm14, ymm14, xmm0, 1
+    vinsertf128 ymm15, ymm15, xmm0, 1
+InitialExtendedStateReturn:
+    test r13, r13
+    jnz InitialExtendedStateChecked
+    mov qword ptr [r12], 1
+    mov ecx, 30000000
+InitialExtendedStateWaitForCheck:
+    cmp qword ptr [r12 + 8], 1
+    je InitialExtendedStateWaitForCheckPassed
+    pause
+    loop InitialExtendedStateWaitForCheck
+    mov dword ptr [r12 + 16], 0
+    jmp InitialExtendedStateRestore
+InitialExtendedStateWaitForCheckPassed:
+    jmp InitialExtendedStateRestore
+InitialExtendedStateChecked:
+    mov qword ptr [r12 + 8], 1
+InitialExtendedStateRestore:
+    fldcw word ptr [rsp + 64]
+    ldmxcsr dword ptr [rsp + 88]
+    mov rsp, qword ptr [rsp + 32]
+    pop r13
+    pop r12
+    pop rsi
+    ret
+InitialExtendedStateFailed:
+    mov rax, r13
+    shl rax, 2
+    mov dword ptr [r12 + 16 + rax], 0
+    jmp InitialExtendedStateSeed
+RunInitialExtendedStateDiagnosticThread ENDP
+
+PUBLIC RunAsyncExtendedStateDiagnostic
+RunAsyncExtendedStateDiagnostic PROC
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rax, rsp
+    and rsp, -64
+    sub rsp, 2368
+    mov qword ptr [rsp + 32], rax
+    mov r12, rcx
+    mov r13, rdx
+    fxsave64 [rsp + 64]
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz AsyncExtendedStateCallerSaved
+    vmovdqu ymmword ptr [rsp + 576], ymm0
+    vmovdqu ymmword ptr [rsp + 608], ymm1
+    vmovdqu ymmword ptr [rsp + 640], ymm2
+    vmovdqu ymmword ptr [rsp + 672], ymm3
+    vmovdqu ymmword ptr [rsp + 704], ymm4
+    vmovdqu ymmword ptr [rsp + 736], ymm5
+    vmovdqu ymmword ptr [rsp + 768], ymm6
+    vmovdqu ymmword ptr [rsp + 800], ymm7
+    vmovdqu ymmword ptr [rsp + 832], ymm8
+    vmovdqu ymmword ptr [rsp + 864], ymm9
+    vmovdqu ymmword ptr [rsp + 896], ymm10
+    vmovdqu ymmword ptr [rsp + 928], ymm11
+    vmovdqu ymmword ptr [rsp + 960], ymm12
+    vmovdqu ymmword ptr [rsp + 992], ymm13
+    vmovdqu ymmword ptr [rsp + 1024], ymm14
+    vmovdqu ymmword ptr [rsp + 1056], ymm15
+AsyncExtendedStateCallerSaved:
+    mov qword ptr [r12 + 32 + r13 * 8], 1
+    mov rax, r13
+    xor rax, 1
+    mov ecx, 30000000
+AsyncExtendedStateBarrier:
+    cmp qword ptr [r12 + 32 + rax * 8], 1
+    je AsyncExtendedStateBarrierPassed
+    pause
+    loop AsyncExtendedStateBarrier
+    jmp AsyncExtendedStateFailed
+AsyncExtendedStateBarrierPassed:
+    mov word ptr [rsp + 2176], 037Fh
+    mov qword ptr [rsp + 2184], 100
+    mov qword ptr [rsp + 2192], 101
+    mov qword ptr [rsp + 2200], 102
+    mov qword ptr [rsp + 2208], 103
+    mov qword ptr [rsp + 2216], 104
+    mov qword ptr [rsp + 2224], 105
+    mov qword ptr [rsp + 2232], 106
+    mov qword ptr [rsp + 2240], 107
+    test r13, r13
+    jz AsyncExtendedStateX87Setup
+    mov word ptr [rsp + 2176], 077Fh
+    mov qword ptr [rsp + 2184], 200
+    mov qword ptr [rsp + 2192], 201
+    mov qword ptr [rsp + 2200], 202
+    mov qword ptr [rsp + 2208], 203
+    mov qword ptr [rsp + 2216], 204
+    mov qword ptr [rsp + 2224], 205
+    mov qword ptr [rsp + 2232], 206
+    mov qword ptr [rsp + 2240], 207
+AsyncExtendedStateX87Setup:
+    fninit
+    fldcw word ptr [rsp + 2176]
+    fild qword ptr [rsp + 2184]
+    fild qword ptr [rsp + 2192]
+    fild qword ptr [rsp + 2200]
+    fild qword ptr [rsp + 2208]
+    fild qword ptr [rsp + 2216]
+    fild qword ptr [rsp + 2224]
+    fild qword ptr [rsp + 2232]
+    fild qword ptr [rsp + 2240]
+    ftst
+    fnstsw ax
+    mov word ptr [rsp + 2178], ax
+    mov eax, 01FBFh
+    test r13, r13
+    jz AsyncExtendedStateMxcsrSetup
+    mov eax, 03FBFh
+AsyncExtendedStateMxcsrSetup:
+    mov dword ptr [rsp + 2180], eax
+    ldmxcsr dword ptr [rsp + 2180]
+    mov r14, 1122000000000000h
+    test r13, r13
+    jz AsyncExtendedStateVectorSetup
+    mov r14, 2244000000000000h
+AsyncExtendedStateVectorSetup:
+    mov qword ptr [rsp + 1104], r14
+    mov rax, r14
+    movq xmm0, rax
+    punpcklqdq xmm0, xmm0
+    inc rax
+    movq xmm1, rax
+    punpcklqdq xmm1, xmm1
+    inc rax
+    movq xmm2, rax
+    punpcklqdq xmm2, xmm2
+    inc rax
+    movq xmm3, rax
+    punpcklqdq xmm3, xmm3
+    inc rax
+    movq xmm4, rax
+    punpcklqdq xmm4, xmm4
+    inc rax
+    movq xmm5, rax
+    punpcklqdq xmm5, xmm5
+    inc rax
+    movq xmm6, rax
+    punpcklqdq xmm6, xmm6
+    inc rax
+    movq xmm7, rax
+    punpcklqdq xmm7, xmm7
+    inc rax
+    movq xmm8, rax
+    punpcklqdq xmm8, xmm8
+    inc rax
+    movq xmm9, rax
+    punpcklqdq xmm9, xmm9
+    inc rax
+    movq xmm10, rax
+    punpcklqdq xmm10, xmm10
+    inc rax
+    movq xmm11, rax
+    punpcklqdq xmm11, xmm11
+    inc rax
+    movq xmm12, rax
+    punpcklqdq xmm12, xmm12
+    inc rax
+    movq xmm13, rax
+    punpcklqdq xmm13, xmm13
+    inc rax
+    movq xmm14, rax
+    punpcklqdq xmm14, xmm14
+    inc rax
+    movq xmm15, rax
+    punpcklqdq xmm15, xmm15
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz AsyncExtendedStateWorkload
+    vinsertf128 ymm0, ymm0, xmm0, 1
+    vinsertf128 ymm1, ymm1, xmm1, 1
+    vinsertf128 ymm2, ymm2, xmm2, 1
+    vinsertf128 ymm3, ymm3, xmm3, 1
+    vinsertf128 ymm4, ymm4, xmm4, 1
+    vinsertf128 ymm5, ymm5, xmm5, 1
+    vinsertf128 ymm6, ymm6, xmm6, 1
+    vinsertf128 ymm7, ymm7, xmm7, 1
+    vinsertf128 ymm8, ymm8, xmm8, 1
+    vinsertf128 ymm9, ymm9, xmm9, 1
+    vinsertf128 ymm10, ymm10, xmm10, 1
+    vinsertf128 ymm11, ymm11, xmm11, 1
+    vinsertf128 ymm12, ymm12, xmm12, 1
+    vinsertf128 ymm13, ymm13, xmm13, 1
+    vinsertf128 ymm14, ymm14, xmm14, 1
+    vinsertf128 ymm15, ymm15, xmm15, 1
+AsyncExtendedStateWorkload:
+    mov ecx, 30000000
+AsyncExtendedStateLoop:
+    inc qword ptr [r12 + r13 * 8]
+    loop AsyncExtendedStateLoop
+    mov qword ptr [r12 + 48 + r13 * 8], 1
+    mov ecx, 30000000
+AsyncExtendedStateFinishBarrier:
+    mov rax, r13
+    xor rax, 1
+    cmp qword ptr [r12 + 48 + rax * 8], 1
+    je AsyncExtendedStateFinishBarrierPassed
+    pause
+    loop AsyncExtendedStateFinishBarrier
+    jmp AsyncExtendedStateFailed
+AsyncExtendedStateFinishBarrierPassed:
+    mov rax, r13
+    xor rax, 1
+    mov rdx, qword ptr [r12 + rax * 8]
+    mov qword ptr [r12 + 16 + r13 * 8], rdx
+    fxsave64 [rsp + 1152]
+    mov dword ptr [rsp + 48], 0
+    mov ax, word ptr [rsp + 1152]
+    cmp ax, word ptr [rsp + 2176]
+    jne AsyncExtendedStateCheckSse
+    mov ax, word ptr [rsp + 1154]
+    cmp ax, word ptr [rsp + 2178]
+    jne AsyncExtendedStateCheckSse
+    cmp byte ptr [rsp + 1156], 0FFh
+    jne AsyncExtendedStateCheckSse
+    fistp qword ptr [rsp + 2248]
+    fistp qword ptr [rsp + 2256]
+    fistp qword ptr [rsp + 2264]
+    fistp qword ptr [rsp + 2272]
+    fistp qword ptr [rsp + 2280]
+    fistp qword ptr [rsp + 2288]
+    fistp qword ptr [rsp + 2296]
+    fistp qword ptr [rsp + 2304]
+    test r13, r13
+    jnz AsyncExtendedStateX87PatternTwo
+    cmp qword ptr [rsp + 2248], 107
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2256], 106
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2264], 105
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2272], 104
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2280], 103
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2288], 102
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2296], 101
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2304], 100
+    jne AsyncExtendedStateCheckSse
+    jmp AsyncExtendedStateX87Passed
+AsyncExtendedStateX87PatternTwo:
+    cmp qword ptr [rsp + 2248], 207
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2256], 206
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2264], 205
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2272], 204
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2280], 203
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2288], 202
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2296], 201
+    jne AsyncExtendedStateCheckSse
+    cmp qword ptr [rsp + 2304], 200
+    jne AsyncExtendedStateCheckSse
+AsyncExtendedStateX87Passed:
+    or dword ptr [rsp + 48], 1
+AsyncExtendedStateCheckSse:
+    mov eax, dword ptr [rsp + 1176]
+    cmp eax, dword ptr [rsp + 2180]
+    jne AsyncExtendedStateCheckAvx
+    mov rsi, rsp
+    add rsi, 1312
+    mov r14, qword ptr [rsp + 1104]
+    mov r15d, 16
+AsyncExtendedStateXmmCheck:
+    mov rax, qword ptr [rsi]
+    cmp rax, r14
+    jne AsyncExtendedStateCheckAvx
+    mov rax, qword ptr [rsi + 8]
+    cmp rax, r14
+    jne AsyncExtendedStateCheckAvx
+    add rsi, 16
+    inc r14
+    dec r15d
+    jnz AsyncExtendedStateXmmCheck
+    or dword ptr [rsp + 48], 2
+AsyncExtendedStateCheckAvx:
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz AsyncExtendedStateX87Check
+    vmovdqu ymmword ptr [rsp + 1664], ymm0
+    vmovdqu ymmword ptr [rsp + 1696], ymm1
+    vmovdqu ymmword ptr [rsp + 1728], ymm2
+    vmovdqu ymmword ptr [rsp + 1760], ymm3
+    vmovdqu ymmword ptr [rsp + 1792], ymm4
+    vmovdqu ymmword ptr [rsp + 1824], ymm5
+    vmovdqu ymmword ptr [rsp + 1856], ymm6
+    vmovdqu ymmword ptr [rsp + 1888], ymm7
+    vmovdqu ymmword ptr [rsp + 1920], ymm8
+    vmovdqu ymmword ptr [rsp + 1952], ymm9
+    vmovdqu ymmword ptr [rsp + 1984], ymm10
+    vmovdqu ymmword ptr [rsp + 2016], ymm11
+    vmovdqu ymmword ptr [rsp + 2048], ymm12
+    vmovdqu ymmword ptr [rsp + 2080], ymm13
+    vmovdqu ymmword ptr [rsp + 2112], ymm14
+    vmovdqu ymmword ptr [rsp + 2144], ymm15
+    lea rsi, [rsp + 1680]
+    mov r14, qword ptr [rsp + 1104]
+    mov r15d, 16
+AsyncExtendedStateYmmCheck:
+    mov rax, qword ptr [rsi]
+    cmp rax, r14
+    jne AsyncExtendedStateX87Check
+    mov rax, qword ptr [rsi + 8]
+    cmp rax, r14
+    jne AsyncExtendedStateX87Check
+    add rsi, 32
+    inc r14
+    dec r15d
+    jnz AsyncExtendedStateYmmCheck
+    or dword ptr [rsp + 48], 4
+AsyncExtendedStateX87Check:
+    mov rax, r13
+    shl rax, 2
+    mov ecx, dword ptr [rsp + 48]
+    mov dword ptr [r12 + 64 + rax], ecx
+    jmp AsyncExtendedStateRestore
+AsyncExtendedStateFailed:
+    mov rax, r13
+    shl rax, 2
+    mov dword ptr [r12 + 64 + rax], 0
+AsyncExtendedStateRestore:
+    fxrstor64 [rsp + 64]
+    test dword ptr [InterruptXStateSaveFeatures], 2
+    jz AsyncExtendedStateRestored
+    vmovdqu ymm0, ymmword ptr [rsp + 576]
+    vmovdqu ymm1, ymmword ptr [rsp + 608]
+    vmovdqu ymm2, ymmword ptr [rsp + 640]
+    vmovdqu ymm3, ymmword ptr [rsp + 672]
+    vmovdqu ymm4, ymmword ptr [rsp + 704]
+    vmovdqu ymm5, ymmword ptr [rsp + 736]
+    vmovdqu ymm6, ymmword ptr [rsp + 768]
+    vmovdqu ymm7, ymmword ptr [rsp + 800]
+    vmovdqu ymm8, ymmword ptr [rsp + 832]
+    vmovdqu ymm9, ymmword ptr [rsp + 864]
+    vmovdqu ymm10, ymmword ptr [rsp + 896]
+    vmovdqu ymm11, ymmword ptr [rsp + 928]
+    vmovdqu ymm12, ymmword ptr [rsp + 960]
+    vmovdqu ymm13, ymmword ptr [rsp + 992]
+    vmovdqu ymm14, ymmword ptr [rsp + 1024]
+    vmovdqu ymm15, ymmword ptr [rsp + 1056]
+AsyncExtendedStateRestored:
+    mov eax, dword ptr [r12 + 64 + r13 * 4]
+    mov rsp, qword ptr [rsp + 32]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    ret
+RunAsyncExtendedStateDiagnostic ENDP
+
+INCLUDE System\IO\KernelSerialX64.inc
 
 END

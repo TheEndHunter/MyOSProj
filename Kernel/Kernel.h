@@ -18,12 +18,15 @@ extern "C" void CDECL TriggerKernelPageFault();
 extern "C" void CDECL TriggerKernelNmiVector();
 #endif
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-extern "C" UINT64 CDECL ReadCurrentPageTableRoot();
-extern "C" UINT64 CDECL ReadCpuFlagsX64();
-extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
-extern "C" UINT32 CDECL RunThreadExtendedStatePattern(UINT32(CDECL* yieldFunction)(), UINT32 pattern);
+extern "C" UINT32 CDECL RunAsyncExtendedStateDiagnostic(VOID_PTR state, UINTN threadIndex);
 extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
+extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
+extern "C" UINT32 CDECL RunX64NonvolatileStatePattern(UINT32(CDECL* callback)());
+extern "C" UINT64 CDECL ReadCpuFlagsX64();
+extern "C" UINT64 CDECL ReadCurrentPageTableRoot();
 extern "C" void CDECL ClobberKernelExtendedState();
+extern "C" void CDECL RunInitialExtendedStateDiagnosticThread(VOID_PTR argument);
+
 #endif
 #if defined(KERNEL_ARCH_ARM64)
 extern "C" UINT64 VmmArm64ReadTcr();

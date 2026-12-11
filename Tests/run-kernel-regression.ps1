@@ -33,6 +33,12 @@ $exceptionDispatchCommonDiagnostics = @(
 $x64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry: PASS'
 )
+$x64SerialReceiveDiagnostics = @(
+    '[KTEST] serial polling receive capability, empty state, and input validation:'
+)
+$arm64SerialReceiveDiagnostics = @(
+    '[KTEST] serial polling receive capability, empty state, and input validation:'
+)
 $arm64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS'
 )
@@ -49,6 +55,17 @@ $timedWaitDiagnostics = @(
     '[KTEST] timed sleep cancellation prevents a second wake: PASS',
     '[KTEST] timed expiry is delivered after interrupts are masked: PASS',
     '[KTEST] clock loss wakes blocked timed waits with an error: PASS'
+)
+$x64ExtendedStateDiagnostics = @(
+    '[KTEST] ordinary ABI call preserves nonvolatile registers and control state: PASS',
+    '[KTEST] x87 state survives interrupt-handler clobber: PASS',
+    '[KTEST] SSE and MXCSR state survive interrupt-handler clobber: PASS',
+    '[KTEST] extended-state interrupt diagnostics: PASS',
+    '[KTEST] Per-thread extended-state ownership across cooperative switches: PASS',
+    '[KTEST] new threads start with initialized x87 and SSE state: PASS',
+    '[KTEST] timer preemption preserves GPRs, RFLAGS, and stack state while both CPU-bound threads progress: PASS',
+    '[KTEST] x87 state survives asynchronous preemption: PASS',
+    '[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS'
 )
 
 function Remove-KTestAnsi {
@@ -302,7 +319,7 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 context and thread diagnostic coverage: PASS',
     $executionContextDiagnostic,
     $persistentExecutionDiagnostic
-) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
+) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics + $arm64SerialReceiveDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(
@@ -450,7 +467,8 @@ function Invoke-Arm64RegressionCapture {
             -SuiteName 'ARM64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) {
                 @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
+                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
+                    $arm64SerialReceiveDiagnostics
             } else { @() })
     }
     finally {
@@ -474,7 +492,7 @@ function Invoke-Arm64RegressionCapture {
         @($arm64RequiredDiagnostics) + @("[KTEST] ARM64 GICv$GicVersion backend selected: PASS")
     }
     $report = Get-KTestReport -Text $serialText -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedFatalRegex $ExpectedFatalRegex -ExpectedSkipPatterns @('(?i)\bAHCI\b') `
+        -ExpectedFatalRegex $ExpectedFatalRegex -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') `
         -RequiredDiagnostics $requiredDiagnostics
     $profileErrors = @()
     $qemuCommandPath = Get-ChildItem -LiteralPath $runDirectory -Filter 'qemu_command_*.txt' -File |
@@ -617,6 +635,30 @@ function Invoke-SelfTest {
     Assert-Condition ($validReport.PassCount -eq 2 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
     Assert-Condition ($validReport.UnsupportedSkipCount -eq 2 -and $validReport.OtherSkipCount -eq 0) 'AVX/TSC skips must be identified separately.'
 
+    $x64ExtendedStatePassLog = @'
+[KTEST] ordinary ABI call preserves nonvolatile registers and control state: PASS
+[KTEST] x87 state survives interrupt-handler clobber: PASS
+[KTEST] SSE and MXCSR state survive interrupt-handler clobber: PASS
+[KTEST] extended-state interrupt diagnostics: PASS
+[KTEST] Per-thread extended-state ownership across cooperative switches: PASS
+[KTEST] new threads start with initialized x87 and SSE state: PASS
+[KTEST] timer preemption preserves GPRs, RFLAGS, and stack state while both CPU-bound threads progress: PASS
+[KTEST] x87 state survives asynchronous preemption: PASS
+[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS
+[KTEST] AVX YMM state survives asynchronous preemption: SKIP (CPU or bounded state unavailable)
+[KTEST] x64 kernel diagnostic suite: PASS
+'@
+    $x64ExtendedStateReport = Get-KTestReport -Text $x64ExtendedStatePassLog `
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64ExtendedStateDiagnostics
+    Assert-Condition $x64ExtendedStateReport.Success `
+        'The x64 extended-state suite must require ABI, cooperative, initial-state, and asynchronous diagnostics while allowing capability-gated AVX SKIP.'
+    $missingX64ExtendedStateReport = Get-KTestReport -Text $x64ExtendedStatePassLog.Replace(
+        '[KTEST] x87 state survives asynchronous preemption: PASS', '') `
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64ExtendedStateDiagnostics
+    Assert-Condition (-not $missingX64ExtendedStateReport.Success -and
+        $missingX64ExtendedStateReport.MissingRequiredDiagnostics.Count -eq 1) `
+        'A missing asynchronous x87 preservation marker must fail the x64 regression harness.'
+
     $escape = [char]27
     $coloredLog = "${escape}[32m[KTEST] colored diagnostic: PASS${escape}[0m`n${escape}[33m[KTEST] colored skip: SKIP (optional)${escape}[0m`n${escape}[32m[KTEST] x64 kernel diagnostic suite: PASS${escape}[0m`n"
     $coloredReport = Get-KTestReport -Text $coloredLog -ExpectedSkipPatterns @('optional')
@@ -635,10 +677,14 @@ function Invoke-SelfTest {
 [KTEST] AHCI completion interrupt: SKIP (AHCI not active)
 [KTEST] ARM64 kernel diagnostic suite: PASS
 '@
+    $arm64PassLog = $arm64PassLog.Replace(
+        '[KTEST] ARM64 kernel diagnostic suite: PASS',
+        '[KTEST] serial polling receive capability, empty state, and input validation: PASS' + "`n" +
+        '[KTEST] ARM64 kernel diagnostic suite: PASS')
     $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedSkipPatterns @('(?i)\bAHCI\b') -RequiredDiagnostics (@(
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') -RequiredDiagnostics (@(
             '[KTEST] boot handoff validation: PASS', $executionContextDiagnostic,
-            $persistentExecutionDiagnostic) + $arm64ExceptionDispatchDiagnostics)
+            $persistentExecutionDiagnostic) + $arm64ExceptionDispatchDiagnostics + $arm64SerialReceiveDiagnostics)
     Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
@@ -835,7 +881,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedFatalPattern)) {
     $expectedFatalRegex = [regex]::new($ExpectedFatalPattern)
 }
 
-$allowedX64Skips = @('(?i)\b(AVX|YMM|XSAVE|TSC)\b', '(?i)\bAHCI\b')
+$allowedX64Skips = @('(?i)\b(AVX|YMM|XSAVE|TSC)\b', '(?i)\bAHCI\b', '(?i)\bCOM1 unavailable\b')
 $allResults = @()
 foreach ($cpuModel in $CpuModels) {
     $runName = '{0}-{1}-{2}' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), $cpuModel, [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -888,7 +934,8 @@ foreach ($cpuModel in $CpuModels) {
             -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
                 @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
+                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
+                     $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
             } else { @() })
     }
     finally {
@@ -907,7 +954,8 @@ foreach ($cpuModel in $CpuModels) {
         -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
         -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
             @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
+                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
+                 $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
         } else { @() })
     if ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false

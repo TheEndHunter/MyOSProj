@@ -274,6 +274,7 @@
   <ItemGroup>
     <None Include="CRT\StackProbeRISCV.asm" />
     <None Include="System\Environment\Unicode\GenerateCaseFolding.tt" />
+    <None Include="System\IO\KernelSerialX64.inc" />
   </ItemGroup>
   <ItemGroup Condition="'$(Platform)' == 'x64'">
     <MASM Include="System\MemoryManagement\GDT\X64\GDTLoadX64.asm" />

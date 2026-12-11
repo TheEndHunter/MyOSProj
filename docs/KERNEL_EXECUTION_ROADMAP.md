@@ -2,6 +2,12 @@
 
 This document records implementation status for kernel execution and stack-lifecycle work. The task manifest remains authoritative for scope, dependencies, architecture parity and checkpoint gates; detailed acceptance evidence is maintained in the linked task records.
 
+## Immediate development priority — serial and console parity (SER01–SER16)
+
+- SER01's common receive contract is verified. SER02's COM1 polling backend has prior x64 Debug/Release and max/qemu64 empty-read evidence; byte-transfer, full-duplex and hardware-error validation remains open. SER03 now implements PL011 polling reception and the shared KTest/harness diagnostic, but current-source ARM64 Debug/Release builds and GICv2/GICv3 captures are pending. The Visual Studio build result did not identify its active configuration, and native MSBuild C++ targets are unavailable in the command environment; no ARM64 build is inferred. Next are SER04's bounded common buffer, SER05 host-input regression support, and SER06 persistent service and blocking reads.
+- Phase 1 is not complete until current-source bidirectional host/guest transport is demonstrated on both x64 and ARM64. At task-series creation, no serial receive or host-to-guest runtime evidence is claimed.
+- SER07–SER09 cover interrupt routing and reception; SER10–SER14 cover common console/session, terminal, authorization and opt-in headless command processing; SER15–SER16 cover device input and protected user services. They must not be used to bypass prerequisite ownership, capability, process or syscall gates.
+
 ## Persistent kernel idle and worker execution (S01) - VERIFIED shared x64/ARM64 scope (2026-12-10)
 
 - Normal boot completes diagnostics, starts a persistent timer-sleeping kernel worker and enters the scheduler. Idle waits with x64 interrupt-enable-and-HLT and ARM64 IRQ-masked WFI; event/timer wakeup and timer preemption remain enabled. The harness requires both suite and persistent-worker markers before controlled stop; fatal faults remain terminal.
@@ -62,3 +68,10 @@ This document records implementation status for kernel execution and stack-lifec
 - Shared source descriptors, source-to-vector ownership, allocation and completion rules pass equivalent diagnostics on x64 and ARM64. Required masking failures do not EOI; unknown APIC sources are fail-stopped because the x64 controller cannot identify/mask the originating device. Timer EOI precedes deferred scheduling. AHCI MSI and DMA delivery pass on x64; ARM64 QEMU provides no AHCI device.
 - Native x64/ARM64 Debug/Release builds pass. Final x64 QEMU `max` x3 and `qemu64` x3 pass (113/1/0 and 110/4/0 respectively); ARM64 GICv2/v3 baseline/no-framebuffer pass (50/0/0 and 49/0/0 each). Exact run IDs, hashes, retained failed captures and limitations are in [I02 task evidence](Tasks/I02-source-aware-irq-acknowledgment.md).
 - Single-CPU QEMU TCG only; external-device ARM64 level IRQs, ARM64 AHCI, physical hardware and SMP are not validated. P09 remains a proposed common processor inventory/topology task; no P09 implementation, work-queue, SMP, user-mode or syscall work began.
+
+## x64 extended-state preservation diagnostics (S11) - VERIFIED x64 scope (2026-12-11)
+
+- Ordinary ABI preservation, cooperative context switching and asynchronous preemption have separate diagnostics. Controlled assembly validates enabled x87/SSE/MXCSR/AVX state without intervening C++ calls; bounded assembly handshakes verify initialized new-thread state and prevent peer-progress sampling before both workloads complete.
+- The retained intermittent qemu64 failure had correct xstate result masks and completed workloads but sampled one peer before it finished. The finish rendezvous repairs that diagnostic race; historical I02 failures and the failed intermediate capture remain retained and are not represented as passes. Production interrupt/context-save policy was unchanged.
+- Native x64 Debug/Release builds pass. Ten QEMU 11.1.0 TCG/q35 runs per CPU model pass: qemu64 122 PASS/5 expected unsupported SKIP/0 FAIL each; max 126/1/0 each. Run IDs, image/source hashes, exact commands and limitations are in the [S11 task record](Tasks/S11-repair-and-verify-x64-extended-state-preservation.md).
+- ARM64 was audited for ABI-invalid assertions; none were found. No ARM64 or shared behavior changed, and there is no new ARM64 build/runtime, physical-hardware or SMP claim. qemu64's FXSAVE/AVX limitations and max's HPET-backed invariant-TSC SKIP are explicit.

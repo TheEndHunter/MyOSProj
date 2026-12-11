@@ -1,6 +1,7 @@
 // Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
 
 #include "TypeDefs.h"
+#include "Kernel.h"
 #include "KTest/KTest.h"
 #include<CRT/CRT_Stubs.h>
 #include <LibCommon/CheckedArithmetic.h>
@@ -30,6 +31,7 @@
 #include <System/IO/FileSystems/FAT.h>
 #include <System/IO/FileSystems/Ext.h>
 #include <FileSystem/VirtualFileSystem.h>
+#include "Diagnostics/StorageDiagnostics.h"
 
 #if defined(_MSC_VER) && defined(CRT_FORMAT_PE)
 #pragma section(".CRT$XIB", long, read)
@@ -45,15 +47,15 @@ extern "C" void CDECL TriggerKernelPageFault();
 extern "C" void CDECL TriggerKernelNmiVector();
 #endif
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-extern "C" UINT64 CDECL ReadCurrentPageTableRoot();
-extern "C" UINT64 CDECL ReadCpuFlagsX64();
-extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
-extern "C" UINT32 CDECL RunThreadExtendedStatePattern(UINT32(CDECL* yieldFunction)(), UINT32 pattern);
-extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
-extern "C" void CDECL ClobberKernelExtendedState();
+
 extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
 {
 	return static_cast<UINT32>(Kernel::System::Processes::ThreadManager::Yield());
+}
+extern "C" UINT32 CDECL ClobberKernelExtendedStateDiagnosticCallback()
+{
+	ClobberKernelExtendedState();
+	return 0;
 }
 #endif
 #if defined(KERNEL_ARCH_ARM64)
@@ -354,6 +356,63 @@ namespace
 	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value);
 	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result);
 
+	BOOLEAN RunSerialReceiveDiagnostics(Kernel::System::Console& console,
+		Kernel::System::KernelSerialStatus serialInitializationStatus)
+	{
+		const CHAR8* unavailableResult = nullptr;
+#if defined(KERNEL_ARCH_X64)
+		unavailableResult = u8"SKIP (COM1 unavailable)";
+#elif defined(KERNEL_ARCH_ARM64)
+		unavailableResult = u8"SKIP (PL011 unavailable)";
+#endif
+		if (!Kernel::System::KernelSerial::IsInitialized() &&
+			serialInitializationStatus == Kernel::System::KernelSerialStatus::UnsupportedDevice)
+		{
+			WriteDiagnosticResult(console,
+				u8"serial polling receive capability, empty state, and input validation",
+				unavailableResult);
+			return TRUE;
+		}
+
+		BOOLEAN receiveSupported = FALSE;
+		const auto receiveSupportStatus = Kernel::System::KernelSerial::IsReceiveSupported(&receiveSupported);
+		if (receiveSupportStatus == Kernel::System::KernelSerialStatus::UnsupportedDevice && !receiveSupported)
+		{
+			WriteDiagnosticResult(console,
+				u8"serial polling receive capability, empty state, and input validation",
+				unavailableResult);
+			return TRUE;
+		}
+		const auto receiveInitializeStatus = receiveSupportStatus ==
+			Kernel::System::KernelSerialStatus::Success && receiveSupported
+			? Kernel::System::KernelSerial::InitializeReceive() : receiveSupportStatus;
+		UINT8 receivedByte = 0xA5;
+		UINT8 receiveErrors = 0xFF;
+		const auto emptyReadStatus = receiveInitializeStatus == Kernel::System::KernelSerialStatus::Success
+			? Kernel::System::KernelSerial::TryReadByte(&receivedByte, &receiveErrors)
+			: receiveInitializeStatus;
+		UINTN zeroLengthRead = 1;
+		UINTN invalidRead = 0;
+		const auto zeroLengthStatus = Kernel::System::KernelSerial::Read(nullptr, 0, &zeroLengthRead);
+		const auto invalidReadStatus = Kernel::System::KernelSerial::Read(nullptr, 1, &invalidRead);
+		const auto invalidByteStatus = Kernel::System::KernelSerial::TryReadByte(nullptr);
+		Kernel::System::KernelSerialCapabilities receiveCapabilities{};
+		const auto capabilityStatus = Kernel::System::KernelSerial::GetCapabilities(&receiveCapabilities);
+		const BOOLEAN passed = receiveInitializeStatus == Kernel::System::KernelSerialStatus::Success &&
+			emptyReadStatus == Kernel::System::KernelSerialStatus::ReceiveBufferEmpty &&
+			receivedByte == 0 && receiveErrors == 0 &&
+			zeroLengthStatus == Kernel::System::KernelSerialStatus::Success && zeroLengthRead == 0 &&
+			invalidReadStatus == Kernel::System::KernelSerialStatus::InvalidParameters &&
+			invalidByteStatus == Kernel::System::KernelSerialStatus::InvalidParameters &&
+			capabilityStatus == Kernel::System::KernelSerialStatus::Success &&
+			receiveCapabilities.ReceiveSupported && receiveCapabilities.ReceiveEnabled &&
+			receiveCapabilities.PollingSupported;
+		WriteDiagnosticResult(console,
+			u8"serial polling receive capability, empty state, and input validation",
+			passed ? u8"PASS" : u8"FAIL");
+		return passed;
+	}
+
 	BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Kernel::System::Console& console)
 	{
 		using Kernel::System::Processes::ThreadManager;
@@ -435,7 +494,7 @@ namespace
 
 		return firstUpperGuard + pageSize <= secondLowerGuard ||
 			secondUpperGuard + pageSize <= firstLowerGuard;
-	}
+}
 #endif
 
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
@@ -493,7 +552,7 @@ namespace
 	}
 
 	void ExtendedStateDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
-	{
+{
 		g_extendedStateInterruptCount = g_extendedStateInterruptCount + 1;
 		ClobberKernelExtendedState();
 	}
@@ -537,15 +596,22 @@ namespace
 
 	struct AsyncExtendedStateDiagnosticState
 	{
-		UINT32 Results[2]{};
 		volatile UINT64 Progress[2]{};
 		UINT64 PeerProgressAtFinish[2]{};
+		volatile UINT64 Ready[2]{};
+		volatile UINT64 Finished[2]{};
+		UINT32 Results[2]{};
 	};
+	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Progress) == 0);
+	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, PeerProgressAtFinish) == 16);
+	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Ready) == 32);
+	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Finished) == 48);
+	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Results) == 64);
 
 	struct AsyncExtendedStateDiagnosticThreadArgument
 	{
 		AsyncExtendedStateDiagnosticState* State = nullptr;
-		UINT32 Pattern = 0;
+		UINTN ThreadIndex = 0;
 	};
 
 	struct DeferredPreemptionDiagnosticState
@@ -561,8 +627,6 @@ namespace
 		volatile UINT64 ProgressAfterRelease = 0;
 	};
 
-	AsyncExtendedStateDiagnosticState* g_asyncExtendedStateDiagnosticState = nullptr;
-
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 	void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument)
 	{
@@ -570,8 +634,8 @@ namespace
 		if (threadArgument == nullptr || threadArgument->State == nullptr ||
 			threadArgument->Pattern == 0 || threadArgument->Pattern > 2)
 			return;
-		threadArgument->State->Results[threadArgument->Pattern - 1] = RunThreadExtendedStatePattern(
-			&YieldForExtendedStateDiagnostic, threadArgument->Pattern);
+		threadArgument->State->Results[threadArgument->Pattern - 1] =
+			RunX64NonvolatileStatePattern(&YieldForExtendedStateDiagnostic);
 	}
 
 	BOOLEAN WaitForAsyncDiagnosticTimerTicks(UINT64 durationTicks)
@@ -593,49 +657,13 @@ namespace
 		return FALSE;
 	}
 
-	UINT32 AsyncExtendedStateBusyWait(UINTN threadIndex)
-	{
-		if (g_asyncExtendedStateDiagnosticState == nullptr || threadIndex > 1)
-			return 1;
-
-		UINT64 startTicks = 0;
-		if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&startTicks) !=
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
-			return 1;
-		UINT64 currentTicks = startTicks;
-		UINTN spin = 0;
-		while (currentTicks < startTicks || currentTicks - startTicks < 3)
-		{
-			++g_asyncExtendedStateDiagnosticState->Progress[threadIndex];
-			if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) !=
-				Kernel::System::Interrupts::InterruptArchitectureStatus::Success || ++spin == 100000000)
-				return 1;
-		}
-		g_asyncExtendedStateDiagnosticState->PeerProgressAtFinish[threadIndex] =
-			g_asyncExtendedStateDiagnosticState->Progress[threadIndex ^ 1];
-		return 0;
-	}
-
-	UINT32 CDECL AsyncExtendedStateBusyWaitThreadZero()
-	{
-		return AsyncExtendedStateBusyWait(0);
-	}
-
-	UINT32 CDECL AsyncExtendedStateBusyWaitThreadOne()
-	{
-		return AsyncExtendedStateBusyWait(1);
-	}
-
 	void AsyncExtendedStateDiagnosticEntry(VOID_PTR argument)
 	{
 		auto* threadArgument = static_cast<AsyncExtendedStateDiagnosticThreadArgument*>(argument);
-		if (threadArgument == nullptr || threadArgument->State == nullptr ||
-			threadArgument->Pattern == 0 || threadArgument->Pattern > 2)
+		if (threadArgument == nullptr || threadArgument->State == nullptr || threadArgument->ThreadIndex > 1)
 			return;
-		UINT32(CDECL * busyWait)() = threadArgument->Pattern == 1
-			? &AsyncExtendedStateBusyWaitThreadZero : &AsyncExtendedStateBusyWaitThreadOne;
-		threadArgument->State->Results[threadArgument->Pattern - 1] =
-			RunThreadExtendedStatePattern(busyWait, threadArgument->Pattern);
+		threadArgument->State->Results[threadArgument->ThreadIndex] =
+			RunAsyncExtendedStateDiagnostic(threadArgument->State, threadArgument->ThreadIndex);
 	}
 
 	void AsyncRegisterDiagnosticEntry(VOID_PTR argument)
@@ -3083,10 +3111,9 @@ namespace
 		AsyncExtendedStateDiagnosticState extendedState{};
 		AsyncExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
 		{
-			{ &extendedState, 1 },{ &extendedState, 2 }
+			{ &extendedState, 0 },{ &extendedState, 1 }
 		};
 		KernelThreadId extendedStateThreadIds[2]{};
-		g_asyncExtendedStateDiagnosticState = &extendedState;
 		const ThreadManagerStatus extendedStateCreateStatus = ThreadManager::CreateKernelThread(
 			&AsyncExtendedStateDiagnosticEntry, &extendedStateArguments[0], &extendedStateThreadIds[0]);
 		const ThreadManagerStatus extendedStateSecondCreateStatus =
@@ -3096,7 +3123,6 @@ namespace
 		const ThreadManagerStatus extendedStateRunStatus =
 			extendedStateCreateStatus == ThreadManagerStatus::Success
 			? ThreadManager::Run() : extendedStateCreateStatus;
-		g_asyncExtendedStateDiagnosticState = nullptr;
 		BOOLEAN extendedStateReleasePassed = TRUE;
 		for (UINTN index = 0; index < 2; ++index)
 		{
@@ -3109,16 +3135,25 @@ namespace
 				? ThreadManager::Release(extendedStateThreadIds[index]) : ThreadManagerStatus::InvalidState;
 			extendedStateReleasePassed = extendedStateReleasePassed && releaseStatus == ThreadManagerStatus::Success;
 		}
-		const BOOLEAN extendedStatePreemptionPassed =
+		const UINT8 extendedStateFeatures =
+			Kernel::System::Interrupts::InterruptArchitecture::GetExtendedStateFeatureMask();
+		const BOOLEAN avxAvailable = (extendedStateFeatures & static_cast<UINT8>(
+			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
+		const BOOLEAN extendedStateExecutionPassed =
 			extendedStateCreateStatus == ThreadManagerStatus::Success &&
 			extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
 			extendedStateRunStatus == ThreadManagerStatus::Success && extendedStateReleasePassed &&
-			extendedState.Results[0] == 1 && extendedState.Results[1] == 1 &&
 			extendedState.Progress[0] != 0 && extendedState.Progress[1] != 0 &&
 			extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0;
+		const BOOLEAN x87SseResultsPassed =
+			(extendedState.Results[0] & 0x3u) == 0x3u && (extendedState.Results[1] & 0x3u) == 0x3u;
+		const BOOLEAN extendedStatePreemptionPassed = extendedStateExecutionPassed && x87SseResultsPassed;
+		const BOOLEAN avxResultsPassed = extendedStateExecutionPassed &&
+			(extendedState.Results[0] & 0x4u) != 0 && (extendedState.Results[1] & 0x4u) != 0;
+		const BOOLEAN extendedStateAvxPassed = !avxAvailable || avxResultsPassed;
 		WriteDiagnosticResult(console, u8"x87/SSE state survives asynchronous switches between CPU-bound threads",
 			extendedStatePreemptionPassed ? u8"PASS" : u8"FAIL");
-		if (!extendedStatePreemptionPassed)
+		if (!extendedStatePreemptionPassed || (avxAvailable && !avxResultsPassed))
 		{
 			WriteDiagnosticText(console, u8"[KTEST detail] async xstate run/status=");
 			WriteDiagnosticHex64(console, static_cast<UINT64>(extendedStateRunStatus));
@@ -3136,13 +3171,9 @@ namespace
 			WriteDiagnosticHex64(console, extendedState.PeerProgressAtFinish[1]);
 			WriteDiagnosticText(console, u8"\r\n");
 		}
-		const UINT8 extendedStateFeatures =
-			Kernel::System::Interrupts::InterruptArchitecture::GetExtendedStateFeatureMask();
-		const BOOLEAN avxAvailable = (extendedStateFeatures & static_cast<UINT8>(
-			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
 		WriteDiagnosticResult(console, u8"AVX YMM state survives asynchronous thread switches",
 			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
-			(extendedStatePreemptionPassed ? u8"PASS" : u8"FAIL"));
+			(avxResultsPassed ? u8"PASS" : u8"FAIL"));
 
 		DeferredPreemptionDiagnosticState deferredState{};
 		KernelThreadId deferredThreadIds[2]{};
@@ -3194,7 +3225,7 @@ namespace
 			executionContextPassed ? u8"PASS" : u8"FAIL");
 
 		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && extendedStatePreemptionPassed &&
-			(!avxAvailable || extendedStatePreemptionPassed) && deferredPreemptionPassed && accountingPassed &&
+			extendedStateAvxPassed && deferredPreemptionPassed && accountingPassed &&
 			executionContextPassed;
 		return g_asyncPreemptionDiagnosticsPassed;
 	}
@@ -3923,7 +3954,6 @@ namespace
 	BOOLEAN RunLocalTimerDiagnostics(Kernel::System::Console& console);
 #endif
 }
-
 namespace kernel
 {
 	static void WriteEarlyText(const CHAR8* text)
@@ -4603,6 +4633,8 @@ namespace kernel
 			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
 				arm64ExecutionContextPassed ? u8"PASS" : u8"FAIL");
 			const BOOLEAN arm64ExceptionDispatchPassed = RunExceptionDispatchDiagnostics(console);
+			const BOOLEAN arm64SerialReceiveDiagnosticsPassed =
+				RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 			const CHAR8* arm64InterruptResult =
 				g_arm64InterruptBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
@@ -4628,7 +4660,8 @@ namespace kernel
 				arm64VmmDiagnosticsPassed && partitionPassed && fat12Passed && extPassed && exFatPassed &&
 				g_freestandingRuntimeDiagnosticsPassed && arm64ContextThreadPassed &&
 				arm64InterruptBackendPassed && arm64TimerBackendPassed && arm64TimerPreemptionPassed &&
-				g_timedWaitDiagnosticsPassed && arm64ExecutionContextPassed && arm64ExceptionDispatchPassed;
+				g_timedWaitDiagnosticsPassed && arm64ExecutionContextPassed && arm64ExceptionDispatchPassed &&
+				arm64SerialReceiveDiagnosticsPassed;
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite",
 				allArm64DiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
 			WriteDiagnosticResult(console, u8"ARM64 context and thread diagnostic coverage",
@@ -4885,6 +4918,8 @@ namespace kernel
 		WriteDiagnosticResult(console, u8"syscall safety diagnostics",
 			g_syscallDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		g_exceptionDispatchDiagnosticsPassed = RunExceptionDispatchDiagnostics(console);
+		const BOOLEAN serialReceiveDiagnosticsPassed =
+			RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
 			g_cpuTopologyDiagnosticsPassed &&
 			g_guardedEntryStackDiagnosticsPassed && g_kernelClockDiagnosticsPassed &&
@@ -4896,7 +4931,8 @@ namespace kernel
 			g_ahciInterruptDiagnosticPassed && g_partitionDiagnosticsPassed && g_fat12DiagnosticsPassed &&
 			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&
 			g_threadManagerDiagnosticsPassed && g_timedWaitDiagnosticsPassed && g_asyncPreemptionDiagnosticsPassed;
-		const CHAR8* suiteResult = allDiagnosticsPassed
+		const BOOLEAN serialAndKernelDiagnosticsPassed = allDiagnosticsPassed && serialReceiveDiagnosticsPassed;
+		const CHAR8* suiteResult = serialAndKernelDiagnosticsPassed
 			? u8"PASS"
 			: g_ahciInterruptDiagnosticExecuted ? u8"FAIL (see individual results)"
 			: u8"INCOMPLETE (AHCI MSI unavailable)";
@@ -5331,21 +5367,27 @@ namespace
 		Kernel::Memory::UserPage wxPage;
 		const BOOLEAN wxPageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(wxPage) ==
 			Kernel::Memory::Status::Success;
+		const VOID_PTR wxPageAddress = wxPageAllocated ? wxPage.GetAddress() : nullptr;
 		const auto wxStatus = wxPageAllocated
 			? Kernel::Memory::VirtualMemoryManager::MapUserPage(addressSpace, base,
 				static_cast<Kernel::Memory::UserPage&&>(wxPage),
 				Kernel::Memory::PagePermissions::Writable | Kernel::Memory::PagePermissions::Executable)
 			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
 		const BOOLEAN wxRejected = wxPageAllocated &&
-			wxStatus == Kernel::Memory::VirtualMemoryStatus::InvalidParameters && wxPage.IsValid();
-		if (wxPage.IsValid())
-			passed = Kernel::Memory::Status::Success == wxPage.Release() && passed;
+			wxStatus == Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		const BOOLEAN wxPageCleanupSucceeded = wxStatus == Kernel::Memory::VirtualMemoryStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::UnmapUserPage(addressSpace, base) ==
+			Kernel::Memory::VirtualMemoryStatus::Success
+			: !wxPageAllocated || Kernel::Memory::PageAllocator::FreePages(wxPageAddress, 1) ==
+			Kernel::Memory::Status::Success;
+		passed = wxPageCleanupSucceeded && passed;
 		WriteDiagnosticResult(console, u8"W^X mapping rejection", wxRejected ? u8"PASS" : u8"FAIL");
 		passed = wxRejected && passed;
 
 		Kernel::Memory::UserPage userPage;
 		const BOOLEAN pageAllocated = Kernel::Memory::PageAllocator::AllocateUserPage(userPage) ==
 			Kernel::Memory::Status::Success;
+		const VOID_PTR userPageAddress = pageAllocated ? userPage.GetAddress() : nullptr;
 		const UINT64 expectedPhysicalAddress = pageAllocated ? userPage.GetPhysicalAddress() : 0;
 		if (pageAllocated)
 			*static_cast<volatile UINT8*>(userPage.GetAddress()) = 0xA5;
@@ -5354,8 +5396,9 @@ namespace
 				static_cast<Kernel::Memory::UserPage&&>(userPage), Kernel::Memory::PagePermissions::None)
 			: Kernel::Memory::VirtualMemoryStatus::OutOfMemory;
 		const BOOLEAN mapped = pageAllocated && mapStatus == Kernel::Memory::VirtualMemoryStatus::Success;
-		if (userPage.IsValid())
-			passed = Kernel::Memory::Status::Success == userPage.Release() && passed;
+		if (pageAllocated && !mapped)
+			passed = Kernel::Memory::PageAllocator::FreePages(userPageAddress, 1) ==
+			Kernel::Memory::Status::Success && passed;
 
 		UINT64 translatedAddress = 0;
 		const auto translateStatus = mapped
@@ -5377,7 +5420,8 @@ namespace
 			Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot() == activeRoot;
 		const BOOLEAN pageReadable = switched &&
 			*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(base)) == 0xA5;
-		const BOOLEAN cr3Matches = switched && activeRoot == Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
+		const BOOLEAN cr3Matches = switched &&
+			activeRoot == Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
 		WriteDiagnosticResult(console, u8"address-space switch and mapped-page access",
 			pageReadable && cr3Matches ? u8"PASS" : u8"FAIL");
 		passed = pageReadable && cr3Matches && passed;
@@ -5447,7 +5491,7 @@ namespace
 		};
 		const ProcessCreateRequest createRequest = {
 			ProcessEnvironment::UserMode, SyscallAbi::NativeMyOS, 0,
-			0x4D4F534449414701ULL, requests, sizeof(requests) / sizeof(requests[0])
+			0x4D4F534149414701ULL, requests, sizeof(requests) / sizeof(requests[0])
 		};
 		ProcessId processId = 0;
 		const BOOLEAN processCreated = ProcessManager::Create(createRequest, &processId) == ProcessStatus::Success;
@@ -5481,13 +5525,18 @@ namespace
 				Kernel::Memory::UserPage page;
 				if (Kernel::Memory::PageAllocator::AllocateUserPage(page) != Kernel::Memory::Status::Success)
 					return FALSE;
+				const VOID_PTR pageAddress = page.GetAddress();
 				const ProcessStatus status = ProcessManager::MapUserPage(processId, address,
 					static_cast<Kernel::Memory::UserPage&&>(page), permissions, &memoryStatus);
-				if (status == ProcessStatus::Success)
-					ProcessManager::UnmapUserPage(processId, address, &memoryStatus);
+				const ProcessStatus cleanupStatus = status == ProcessStatus::Success
+					? ProcessManager::UnmapUserPage(processId, address, &memoryStatus)
+					: ProcessStatus::Success;
+				const BOOLEAN pageCleanupSucceeded = status == ProcessStatus::Success
+					? cleanupStatus == ProcessStatus::Success
+					: Kernel::Memory::PageAllocator::FreePages(pageAddress, 1) ==
+					Kernel::Memory::Status::Success;
 				const BOOLEAN denied = status == ProcessStatus::CapabilityDenied;
-				const BOOLEAN released = !page.IsValid() || page.Release() == Kernel::Memory::Status::Success;
-				return denied && released;
+				return denied && pageCleanupSucceeded;
 			};
 
 		const BOOLEAN automaticGrantDenied = expectDeniedMap(requests[0].ResourceId,
@@ -5643,6 +5692,11 @@ namespace
 
 	BOOLEAN RunExtendedStateDiagnostics(Kernel::System::Console& console)
 	{
+		const BOOLEAN abiNonvolatileStatePassed =
+			RunX64NonvolatileStatePattern(&ClobberKernelExtendedStateDiagnosticCallback) == 1;
+		WriteDiagnosticResult(console, u8"ordinary ABI call preserves nonvolatile registers and control state",
+			abiNonvolatileStatePassed ? u8"PASS" : u8"FAIL");
+
 		g_extendedStateInterruptCount = 0;
 		const auto registrationStatus = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
 			ExtendedStateDiagnosticVector, ExtendedStateDiagnosticHandler, nullptr);
@@ -5653,22 +5707,27 @@ namespace
 			Kernel::System::Interrupts::ExtendedStateFeature::Xsave)) != 0;
 		const BOOLEAN avxAvailable = (featureMask & static_cast<UINT8>(
 			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
-		const BOOLEAN scalarStateRestored = registered && (stateResult & 1) != 0 &&
+		const BOOLEAN x87StateRestored = registered && (stateResult & 1) != 0 &&
 			g_extendedStateInterruptCount == 1;
-		const BOOLEAN avxStateRestored = !avxAvailable || (stateResult & 2) != 0;
+		const BOOLEAN sseMxcsrStateRestored = registered && (stateResult & 2) != 0 &&
+			g_extendedStateInterruptCount == 1;
+		const BOOLEAN avxStateRestored = !avxAvailable || (stateResult & 4) != 0;
 		const auto removalStatus = registered
 			? Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(ExtendedStateDiagnosticVector)
 			: Kernel::System::Interrupts::InterruptStatus::HandlerNotRegistered;
 		const BOOLEAN removed = removalStatus == Kernel::System::Interrupts::InterruptStatus::Success;
-		g_extendedStateDiagnosticsPassed = scalarStateRestored && avxStateRestored && removed;
-		WriteDiagnosticResult(console, u8"x87/SSE state survives interrupt-handler clobber",
-			scalarStateRestored ? u8"PASS" : u8"FAIL");
+		g_extendedStateDiagnosticsPassed = abiNonvolatileStatePassed && x87StateRestored &&
+			sseMxcsrStateRestored && avxStateRestored && removed;
+		WriteDiagnosticResult(console, u8"x87 state survives interrupt-handler clobber",
+			x87StateRestored ? u8"PASS" : u8"FAIL");
+		WriteDiagnosticResult(console, u8"SSE and MXCSR state survive interrupt-handler clobber",
+			sseMxcsrStateRestored ? u8"PASS" : u8"FAIL");
 		WriteDiagnosticResult(console, u8"XSAVE state restoration",
 			!xsaveAvailable ? u8"SKIP (FXSAVE fallback)" :
-			(scalarStateRestored ? u8"PASS" : u8"FAIL"));
+			(x87StateRestored && sseMxcsrStateRestored ? u8"PASS" : u8"FAIL"));
 		WriteDiagnosticResult(console, u8"AVX YMM state survives interrupt-handler clobber",
 			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
-			((stateResult & 2) != 0 ? u8"PASS" : u8"FAIL"));
+			((stateResult & 4) != 0 ? u8"PASS" : u8"FAIL"));
 		return g_extendedStateDiagnosticsPassed;
 	}
 
