@@ -6,77 +6,152 @@
 
 namespace Kernel
 {
+	namespace Memory
+	{
+		class KernelStack;
+	}
+}
+
+namespace Kernel
+{
 	namespace System
 	{
 		namespace KTest
 		{
-			inline void WriteSerialText(const CHAR8* text);
-
-			inline const CHAR8* GetResultColor(const CHAR8* result)
+			struct ThreadExtendedStateDiagnosticState
 			{
-				if (result == nullptr)
-					return nullptr;
-				if (result[0] == u8'P' && result[1] == u8'A' && result[2] == u8'S' && result[3] == u8'S')
-					return u8"\x1B[32m";
-				if (result[0] == u8'S' && result[1] == u8'K' && result[2] == u8'I' && result[3] == u8'P')
-					return u8"\x1B[33m";
-				return u8"\x1B[31m";
-			}
+				UINT32 Results[2]{};
+			};
 
-			inline ConsoleColour GetResultConsoleColour(const CHAR8* result)
+			struct ThreadExtendedStateDiagnosticThreadArgument
 			{
-				if (result != nullptr && result[0] == u8'P' && result[1] == u8'A' && result[2] == u8'S' && result[3] == u8'S')
-					return ConsoleColour::LightGreen;
-				if (result != nullptr && result[0] == u8'S' && result[1] == u8'K' && result[2] == u8'I' && result[3] == u8'P')
-					return ConsoleColour::LightBrown;
+				ThreadExtendedStateDiagnosticState* State = nullptr;
+				UINT32 Pattern = 0;
+			};
 
-				return ConsoleColour::LightRed;
-			}
-
-			inline void WriteResult(Console& console, const CHAR8* name, const CHAR8* result)
+			struct AsyncRegisterDiagnosticState
 			{
-				const CHAR8* color = GetResultColor(result);
-				if (color != nullptr)
-					WriteSerialText(color);
-				const BOOLEAN consoleColorSet = color != nullptr &&
-					console.SetConsoleForeground(GetResultConsoleColour(result)) == Console::Status::Success;
-				console.Write(u8"[KTEST] ");
-				console.Write(name);
-				console.Write(u8": ");
-				console.Write(result);
-				if (color != nullptr)
-				{
-					if (consoleColorSet)
-						console.ResetConsoleColour();
-					WriteSerialText(u8"\x1B[0m");
-				}
-				console.Write(u8"\r\n");
-			}
+				volatile UINT64 Counts[2]{};
+				UINT64 RegisterResults[2]{};
+				UINT64 SavedFlags[2]{};
+				UINT64 PeerProgressAtFinish[2]{};
+				UINT64 StackResults[2]{};
+				UINT64 InitialFlags[2]{};
+				volatile UINT64 Ready[2]{};
+				UINT64 BarrierResults[2]{};
+			};
 
-			inline void WriteSerialText(const CHAR8* text)
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, RegisterResults) == 16);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, SavedFlags) == 32);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, PeerProgressAtFinish) == 48);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, StackResults) == 64);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, InitialFlags) == 80);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, Ready) == 96);
+			static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, BarrierResults) == 112);
+
+			struct AsyncRegisterDiagnosticThreadArgument
 			{
-				if (text == nullptr || !KernelSerial::IsInitialized())
-					return;
+				AsyncRegisterDiagnosticState* State = nullptr;
+				UINTN ThreadIndex = 0;
+			};
 
-				UINTN length = 0;
-				while (text[length] != u8'\0')
-					++length;
-				KernelSerial::Write(text, length);
-			}
-
-			inline void WriteEarlyResult(const CHAR8* name, const CHAR8* result)
+			struct AsyncExtendedStateDiagnosticState
 			{
-				const CHAR8* color = GetResultColor(result);
-				if (color != nullptr)
-					WriteSerialText(color);
-				WriteSerialText(u8"[KTEST] ");
-				WriteSerialText(name);
-				WriteSerialText(u8": ");
-				WriteSerialText(result);
-				if (color != nullptr)
-					WriteSerialText(u8"\x1B[0m");
-				WriteSerialText(u8"\r\n");
-			}
+				volatile UINT64 Progress[2]{};
+				UINT64 PeerProgressAtFinish[2]{};
+				volatile UINT64 Ready[2]{};
+				volatile UINT64 Finished[2]{};
+				UINT32 Results[2]{};
+			};
+			static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Progress) == 0);
+			static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, PeerProgressAtFinish) == 16);
+			static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Ready) == 32);
+			static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Finished) == 48);
+			static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Results) == 64);
+
+			struct AsyncExtendedStateDiagnosticThreadArgument
+			{
+				AsyncExtendedStateDiagnosticState* State = nullptr;
+				UINTN ThreadIndex = 0;
+			};
+
+			struct DeferredPreemptionDiagnosticState
+			{
+				volatile BOOLEAN PeerReady = FALSE;
+				volatile BOOLEAN LockHeld = FALSE;
+				volatile BOOLEAN LockEverHeld = FALSE;
+				volatile BOOLEAN HolderDone = FALSE;
+				volatile BOOLEAN HolderTimingPassed = FALSE;
+				volatile BOOLEAN PeerTimedOut = FALSE;
+				volatile UINT64 PeerProgress = 0;
+				volatile UINT64 ProgressWhileHeld = 0;
+				volatile UINT64 ProgressAfterRelease = 0;
+			};
+
+			void WriteSerialText(const CHAR8* text);
+
+			const CHAR8* GetResultColor(const CHAR8* result);
+
+			ConsoleColour GetResultConsoleColour(const CHAR8* result);
+
+			void WriteResult(Console& console, const CHAR8* name, const CHAR8* result);		
+
+			void WriteEarlyResult(const CHAR8* name, const CHAR8* result);
+
+#if defined(_DEBUG)
+			BOOLEAN RunSerialReceiveDiagnostics(Console& console, KernelSerialStatus serialInitializationStatus);
+			BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Console& console);
+			BOOLEAN RunSchedulerStackOwnershipDiagnostic(Console& console);
+			BOOLEAN RunFreestandingRuntimeDiagnostics(Console& console, UINT32& crtProbeCount,
+				UINT32& crtPhase, BOOLEAN* runtimeDiagnosticsPassed);
+			BOOLEAN RunContextSwitchTest(Console& console);
+			BOOLEAN RunTimedWaitDiagnostics(Console& console);
+			BOOLEAN RunThreadManagerDiagnostics(Console& console);
+			BOOLEAN RunKernelRangeReservationDiagnostics(Console& console);
+			BOOLEAN RunUserMemoryRangeDiagnostics(Console& console);
+			BOOLEAN RunInterruptSourceDiagnostics();
+			BOOLEAN RunExceptionDispatchDiagnostics(Console& console);
+			BOOLEAN RunPartitionDiagnostics(Console& console);
+			BOOLEAN RunFat12Diagnostics(Console& console);
+			BOOLEAN RunExtDiagnostics(Console& console);
+			BOOLEAN RunExFatDiagnostics(Console& console);
+#if defined(KERNEL_ARCH_ARM64)
+			BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console);
+			BOOLEAN RunArm64ContextSwitchDiagnostics(Console& console);
+			BOOLEAN RunArm64CooperativeThreadDiagnostics(Console& console);
+			BOOLEAN RunArm64TimerPreemptionDiagnostics(Console& console, BOOLEAN timerAvailable);
+#endif
+#if defined(KERNEL_ARCH_X64)
+			using GuardedEntryStackInitializationFailureCallback = BOOLEAN (*)(VOID_PTR);
+
+			struct GuardedEntryStackRollbackDiagnosticInputs
+			{
+				const UINTN* BootstrapStackTops = nullptr;
+				Kernel::Memory::KernelStack* const* Stacks = nullptr;
+				UINTN StackCount = 0;
+				const BOOLEAN* Configured = nullptr;
+				GuardedEntryStackInitializationFailureCallback InitializeAndReportAllocationFailure = nullptr;
+				VOID_PTR Context = nullptr;
+			};
+
+			BOOLEAN RunGuardedEntryStackVerificationDiagnostics(Console& console,
+				Kernel::Memory::KernelStack* const* stacks, UINTN stackCount, UINT64 expectedStackSize,
+				BOOLEAN configured);
+			BOOLEAN RunGuardedEntryStackAllocationRollbackDiagnostics(Console& console,
+				const GuardedEntryStackRollbackDiagnosticInputs& inputs);
+			BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
+				UINT64* userAddressBase);
+			BOOLEAN RunVfsDiagnostics(Console& console, const UINTN* mountedVolumeIndices,
+				UINTN mountedVolumeCount);
+			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
+			BOOLEAN RunAsyncPreemptionDiagnostics(Console& console);
+			BOOLEAN RunExtendedStateDiagnostics(Console& console);
+			BOOLEAN RunSyscallSafetyDiagnostics(Console& console);
+			BOOLEAN RunCpuContextDiagnostics(Console& console);
+			BOOLEAN RunIrqSpinLockDiagnostics(Console& console);
+			BOOLEAN RunLocalTimerDiagnostics(Console& console, BOOLEAN* interruptWaitPassed);
+#endif
+#endif
 		}
 	}
 }
