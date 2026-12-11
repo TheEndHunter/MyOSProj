@@ -90,6 +90,11 @@ namespace
 	ThreadManagerStatus SchedulerRunResult = ThreadManagerStatus::ContextFailure;
 #if defined(_DEBUG)
 	Kernel::System::Processes::KernelSchedulerStackBoundsForTesting LastSchedulerStackBounds{};
+	volatile BOOLEAN FailNextWakeDeadlineClockRead = FALSE;
+	volatile BOOLEAN FailNextWakeDeadlineTimerRead = FALSE;
+	volatile BOOLEAN FailNextTimedWakeClockRead = FALSE;
+	KernelThreadEntry TimedWaitContextSwitchHook = nullptr;
+	VOID_PTR TimedWaitContextSwitchHookArgument = nullptr;
 	struct ExecutionContextDiagnosticProbe
 	{
 		BOOLEAN CanBlock = TRUE;
@@ -322,37 +327,31 @@ namespace
 			return ThreadManagerStatus::Success;
 
 		Kernel::System::Time::MonotonicClockReading reading{};
+#if defined(_DEBUG)
+		if (FailNextWakeDeadlineClockRead)
+		{
+			FailNextWakeDeadlineClockRead = FALSE;
+			return ThreadManagerStatus::ClockUnavailable;
+		}
+#endif
 		if (Kernel::System::Time::KernelClock::ReadMonotonicClock(&reading) !=
 			Kernel::System::Time::MonotonicClockStatus::Success || reading.FrequencyHz == 0)
 			return ThreadManagerStatus::ClockUnavailable;
 		UINT64 timerTicks = 0;
+#if defined(_DEBUG)
+		if (FailNextWakeDeadlineTimerRead)
+		{
+			FailNextWakeDeadlineTimerRead = FALSE;
+			return ThreadManagerStatus::TimerUnavailable;
+		}
+#endif
 		if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&timerTicks) !=
 			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			return ThreadManagerStatus::TimerUnavailable;
-
-		constexpr UINT64 maximum = ~static_cast<UINT64>(0);
-		const UINT64 wholeSeconds = durationMilliseconds / 1000;
-		const UINT64 remainingMilliseconds = durationMilliseconds % 1000;
-		if (wholeSeconds != 0 && reading.FrequencyHz > maximum / wholeSeconds)
-			return ThreadManagerStatus::InvalidParameters;
-		UINT64 durationTicks = wholeSeconds * reading.FrequencyHz;
-		if (remainingMilliseconds != 0)
-		{
-			if (reading.FrequencyHz > maximum / remainingMilliseconds)
-				return ThreadManagerStatus::InvalidParameters;
-			const UINT64 fractionalProduct = remainingMilliseconds * reading.FrequencyHz;
-			const UINT64 fractionalTicks = fractionalProduct / 1000 +
-				(fractionalProduct % 1000 != 0 ? 1 : 0);
-			if (durationTicks > maximum - fractionalTicks)
-				return ThreadManagerStatus::InvalidParameters;
-			durationTicks += fractionalTicks;
-		}
-		if (durationTicks == 0)
-			durationTicks = 1;
-		if (reading.Ticks > maximum - durationTicks)
-			return ThreadManagerStatus::InvalidParameters;
-		*deadlineTicks = reading.Ticks + durationTicks;
-		return ThreadManagerStatus::Success;
+		(void)timerTicks;
+		return Kernel::System::Time::KernelClock::ComputeDeadlineTicks(reading,
+			durationMilliseconds, deadlineTicks) == Kernel::System::Time::MonotonicClockStatus::Success
+			? ThreadManagerStatus::Success : ThreadManagerStatus::InvalidParameters;
 	}
 
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
@@ -1164,6 +1163,16 @@ namespace Kernel::System::Processes
 			waitingThread->HasWakeDeadline = hasDeadline;
 			waitingThread->State = KernelThreadState::Blocked;
 		}
+	#if defined(_DEBUG)
+		if (TimedWaitContextSwitchHook != nullptr)
+		{
+			const KernelThreadEntry callback = TimedWaitContextSwitchHook;
+			VOID_PTR callbackArgument = TimedWaitContextSwitchHookArgument;
+			TimedWaitContextSwitchHook = nullptr;
+			TimedWaitContextSwitchHookArgument = nullptr;
+			callback(callbackArgument);
+		}
+	#endif
 
 		const CpuArchitectureStatus contextStatus =
 			CpuArchitecture::SwitchContext(&waitingThread->Context, &SchedulerContext);
@@ -1199,24 +1208,44 @@ namespace Kernel::System::Processes
 	ThreadManagerStatus ThreadManager::WaitForEventFor(KernelEvent& event,
 		UINT64 durationMilliseconds)
 	{
-		if (durationMilliseconds == 0)
+	#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)event;
+		(void)durationMilliseconds;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+	#else
 		{
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 			if (!lock.Acquired())
 				return ThreadManagerStatus::UnsupportedArchitecture;
 			if (!IsInitialized)
 				return ThreadManagerStatus::NotInitialized;
-			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::TimedOut;
+			if (event.Signaled)
+				return ThreadManagerStatus::Success;
+			if (durationMilliseconds == 0)
+				return ThreadManagerStatus::TimedOut;
 		}
 		UINT64 deadlineTicks = 0;
 		const ThreadManagerStatus deadlineStatus = ComputeWakeDeadline(durationMilliseconds,
 			&deadlineTicks);
-		return deadlineStatus == ThreadManagerStatus::Success
-			? BlockCurrentUntil(&event, deadlineTicks, TRUE) : deadlineStatus;
+		if (deadlineStatus != ThreadManagerStatus::Success)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : deadlineStatus;
+		}
+		return BlockCurrentUntil(&event, deadlineTicks, TRUE);
+	#endif
 	}
 
 	ThreadManagerStatus ThreadManager::SleepForMilliseconds(UINT64 durationMilliseconds)
 	{
+	#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)durationMilliseconds;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+	#else
 		if (durationMilliseconds == 0)
 			return ThreadManagerStatus::Success;
 		UINT64 deadlineTicks = 0;
@@ -1224,6 +1253,7 @@ namespace Kernel::System::Processes
 			&deadlineTicks);
 		return deadlineStatus == ThreadManagerStatus::Success
 			? BlockCurrentUntil(nullptr, deadlineTicks, TRUE) : deadlineStatus;
+	#endif
 	}
 
 	void ThreadManager::NotifyTimerInterrupt()
@@ -1232,7 +1262,15 @@ namespace Kernel::System::Processes
 		if (!IsInitialized)
 			return;
 		UINT64 currentTicks = 0;
-		const BOOLEAN clockAvailable =
+		BOOLEAN clockAvailable = TRUE;
+#if defined(_DEBUG)
+		if (FailNextTimedWakeClockRead)
+		{
+			FailNextTimedWakeClockRead = FALSE;
+			clockAvailable = FALSE;
+		}
+#endif
+		clockAvailable = clockAvailable &&
 			Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) ==
 			Kernel::System::Time::MonotonicClockStatus::Success;
 		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
@@ -1602,6 +1640,46 @@ namespace Kernel::System::Processes
 		if (FailNextContextInitialization)
 			return ThreadManagerStatus::InvalidState;
 		FailNextContextInitialization = TRUE;
+		return ThreadManagerStatus::Success;
+	}
+
+	ThreadManagerStatus ThreadManager::FailNextWakeDeadlineClockReadForTesting()
+	{
+		if (FailNextWakeDeadlineClockRead)
+			return ThreadManagerStatus::InvalidState;
+		FailNextWakeDeadlineClockRead = TRUE;
+		return ThreadManagerStatus::Success;
+	}
+
+	ThreadManagerStatus ThreadManager::FailNextWakeDeadlineTimerReadForTesting()
+	{
+		if (FailNextWakeDeadlineTimerRead)
+			return ThreadManagerStatus::InvalidState;
+		FailNextWakeDeadlineTimerRead = TRUE;
+		return ThreadManagerStatus::Success;
+	}
+
+	ThreadManagerStatus ThreadManager::FailNextTimedWakeClockReadForTesting()
+	{
+		CpuInterruptState savedState{};
+		if (CpuArchitecture::SaveAndDisableInterrupts(&savedState) != CpuArchitectureStatus::Success)
+			return ThreadManagerStatus::UnsupportedArchitecture;
+		InterruptStateRestore restore(savedState);
+		if (FailNextTimedWakeClockRead)
+			return ThreadManagerStatus::InvalidState;
+		FailNextTimedWakeClockRead = TRUE;
+		return ThreadManagerStatus::Success;
+	}
+
+	ThreadManagerStatus ThreadManager::SetTimedWaitContextSwitchHookForTesting(
+		KernelThreadEntry callback, VOID_PTR argument)
+	{
+		if (callback == nullptr)
+			return ThreadManagerStatus::InvalidParameters;
+		if (TimedWaitContextSwitchHook != nullptr)
+			return ThreadManagerStatus::InvalidState;
+		TimedWaitContextSwitchHookArgument = argument;
+		TimedWaitContextSwitchHook = callback;
 		return ThreadManagerStatus::Success;
 	}
 

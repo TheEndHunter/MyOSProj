@@ -37,7 +37,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 165 separate task fi
 | 4 | [M08 — Migrate BSP RSP0 and IST stacks](Tasks/M08-migrate-bsp-rsp0-and-ist-stacks.md) | M03 | VERIFIED (x64 build/runtime) |
 | 4 | [M09 — Move scheduler dispatcher onto a guarded stack](Tasks/M09-move-scheduler-dispatcher-onto-a-guarded-stack.md) | M03, S01 | VERIFIED (x64/ARM64 builds and runtime) |
 | 4 | [P07 — Legacy x86 scope and RISC-V64 bootstrap plan](Tasks/P07-legacy-x86-scope-and-risc-v64-bootstrap-plan.md) | B01, I01 | Verify |
-| 4 | [S02 — Timed wait hardening and common time conversions](Tasks/S02-timed-wait-hardening-and-common-time-conversions.md) | S01 | Verify |
+| 4 | [S02 — Timed wait hardening and common time conversions](Tasks/S02-timed-wait-hardening-and-common-time-conversions.md) | S01 | VERIFIED (x64/ARM64 Debug/Release; x64 max/qemu64 and ARM64 GICv2/v3 repeated runtime; see task evidence) |
 | 4 | [S04 — Kernel work queues](Tasks/S04-kernel-work-queues.md) | S01 | Verify |
 | 5 | [D07 — Parse and validate driver manifests](Tasks/D07-parse-and-validate-driver-manifests.md) | D01 | Verify |
 | 5 | [D08 — Logical rings and principal identity](Tasks/D08-logical-rings-and-principal-identity.md) | D01, O01 | Verify |

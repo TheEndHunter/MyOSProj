@@ -241,4 +241,44 @@ namespace Kernel::System::Time
 		reading->FrequencyHz = CounterFrequencyHz;
 		return MonotonicClockStatus::Success;
 	}
+
+	MonotonicClockStatus KernelClock::ComputeDeadlineTicks(const MonotonicClockReading& reading,
+		UINT64 durationMilliseconds, UINT64* deadlineTicks)
+	{
+		if (deadlineTicks == nullptr)
+			return MonotonicClockStatus::InvalidParameters;
+		*deadlineTicks = 0;
+		if (durationMilliseconds == 0)
+		{
+			*deadlineTicks = reading.Ticks;
+			return MonotonicClockStatus::Success;
+		}
+		if (reading.FrequencyHz == 0)
+			return MonotonicClockStatus::InvalidParameters;
+
+		constexpr UINT64 maximum = ~static_cast<UINT64>(0);
+		const UINT64 wholeSeconds = durationMilliseconds / 1000;
+		const UINT64 remainingMilliseconds = durationMilliseconds % 1000;
+		if (wholeSeconds != 0 && reading.FrequencyHz > maximum / wholeSeconds)
+			return MonotonicClockStatus::InvalidParameters;
+
+		UINT64 durationTicks = wholeSeconds * reading.FrequencyHz;
+		if (remainingMilliseconds != 0)
+		{
+			if (reading.FrequencyHz > maximum / remainingMilliseconds)
+				return MonotonicClockStatus::InvalidParameters;
+			const UINT64 fractionalProduct = remainingMilliseconds * reading.FrequencyHz;
+			const UINT64 fractionalTicks = fractionalProduct / 1000 +
+				(fractionalProduct % 1000 != 0 ? 1 : 0);
+			if (durationTicks > maximum - fractionalTicks)
+				return MonotonicClockStatus::InvalidParameters;
+			durationTicks += fractionalTicks;
+		}
+		if (durationTicks == 0)
+			durationTicks = 1;
+		if (reading.Ticks > maximum - durationTicks)
+			return MonotonicClockStatus::InvalidParameters;
+		*deadlineTicks = reading.Ticks + durationTicks;
+		return MonotonicClockStatus::Success;
+	}
 }

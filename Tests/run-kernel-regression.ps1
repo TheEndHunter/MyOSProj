@@ -40,6 +40,16 @@ $schedulerStackDiagnostics = @(
     '[KTEST] scheduler stack allocation failure rolls back before retry: PASS',
     '[KTEST] scheduler executes on guarded owned bootstrap stack: PASS'
 )
+$timedWaitDiagnostics = @(
+    '[KTEST] checked monotonic deadline conversion and overflow rejection: PASS',
+    '[KTEST] zero-duration operations and unavailable clock/timer status: PASS',
+    '[KTEST] timed-wait block-to-context-switch wake boundary: PASS',
+    '[KTEST] event signal wins before timed-wait expiry: PASS',
+    '[KTEST] timeout wins before timer-boundary event signal: PASS',
+    '[KTEST] timed sleep cancellation prevents a second wake: PASS',
+    '[KTEST] timed expiry is delivered after interrupts are masked: PASS',
+    '[KTEST] clock loss wakes blocked timed waits with an error: PASS'
+)
 
 function Remove-KTestAnsi {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
@@ -292,7 +302,7 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 context and thread diagnostic coverage: PASS',
     $executionContextDiagnostic,
     $persistentExecutionDiagnostic
-) + $arm64ExceptionDispatchDiagnostics
+) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(
@@ -440,7 +450,7 @@ function Invoke-Arm64RegressionCapture {
             -SuiteName 'ARM64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) {
                 @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics
+                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
             } else { @() })
     }
     finally {
@@ -878,7 +888,7 @@ foreach ($cpuModel in $CpuModels) {
             -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
                 @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics
+                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
             } else { @() })
     }
     finally {
@@ -897,7 +907,7 @@ foreach ($cpuModel in $CpuModels) {
         -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
         -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
             @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics
+                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics
         } else { @() })
     if ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false

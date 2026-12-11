@@ -25,5 +25,7 @@ namespace Kernel::System::Time
 		static MonotonicClockStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static MonotonicClockStatus ReadMonotonicTicks(UINT64* ticks);
 		static MonotonicClockStatus ReadMonotonicClock(MonotonicClockReading* reading);
+		static MonotonicClockStatus ComputeDeadlineTicks(const MonotonicClockReading& reading,
+			UINT64 durationMilliseconds, UINT64* deadlineTicks);
 	};
 }

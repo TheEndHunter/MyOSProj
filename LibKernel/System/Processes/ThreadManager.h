@@ -135,6 +135,11 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus FailNextStackAllocationForTesting();
 		static ThreadManagerStatus FailNextSchedulerStackAllocationForTesting();
 		static ThreadManagerStatus FailNextContextInitializationForTesting();
+		static ThreadManagerStatus FailNextWakeDeadlineClockReadForTesting();
+		static ThreadManagerStatus FailNextWakeDeadlineTimerReadForTesting();
+		static ThreadManagerStatus FailNextTimedWakeClockReadForTesting();
+		static ThreadManagerStatus SetTimedWaitContextSwitchHookForTesting(
+			KernelThreadEntry callback, VOID_PTR argument);
 		static ThreadManagerStatus RunWithSpinLockForTesting(KernelThreadEntry callback, VOID_PTR argument);
 		static BOOLEAN VerifyPreemptionAccountingForTesting();
 		static BOOLEAN VerifyExecutionContextForTesting();
