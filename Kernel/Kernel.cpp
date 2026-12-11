@@ -37,34 +37,7 @@
 #pragma section(".CRT$XIB", long, read)
 #endif
 
-#if defined(KERNEL_ARCH_X64) && (defined(MYOS_TEST_KERNEL_BREAKPOINT) || defined(_DEBUG))
-extern "C" void CDECL TriggerKernelBreakpoint();
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_PAGE_FAULT)
-extern "C" void CDECL TriggerKernelPageFault();
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(MYOS_TEST_KERNEL_NMI_VECTOR)
-extern "C" void CDECL TriggerKernelNmiVector();
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 
-extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
-{
-	return static_cast<UINT32>(Kernel::System::Processes::ThreadManager::Yield());
-}
-extern "C" UINT32 CDECL ClobberKernelExtendedStateDiagnosticCallback()
-{
-	ClobberKernelExtendedState();
-	return 0;
-}
-#endif
-#if defined(KERNEL_ARCH_ARM64)
-extern "C" UINT64 VmmArm64ReadTcr();
-extern "C" UINT32 CDECL Arm64RunExceptionFrameDiagnostic();
-#if defined(_DEBUG)
-extern "C" UINT32 CDECL Arm64RunKnownBreakpointDiagnostic();
-#endif
-#endif
 
 #if defined(_DEBUG)
 static UINT32 g_crtInitializationProbeCount = 0;
@@ -557,17 +530,6 @@ namespace
 		ClobberKernelExtendedState();
 	}
 
-	struct ThreadExtendedStateDiagnosticState
-	{
-		UINT32 Results[2]{};
-	};
-
-	struct ThreadExtendedStateDiagnosticThreadArgument
-	{
-		ThreadExtendedStateDiagnosticState* State = nullptr;
-		UINT32 Pattern = 0;
-	};
-
 	struct AsyncRegisterDiagnosticState
 	{
 		volatile UINT64 Counts[2]{};
@@ -630,7 +592,7 @@ namespace
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 	void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument)
 	{
-		auto* threadArgument = static_cast<ThreadExtendedStateDiagnosticThreadArgument*>(argument);
+		auto* threadArgument = static_cast<Kernel::System::KTest::ThreadExtendedStateDiagnosticThreadArgument*>(argument);
 		if (threadArgument == nullptr || threadArgument->State == nullptr ||
 			threadArgument->Pattern == 0 || threadArgument->Pattern > 2)
 			return;
@@ -3251,8 +3213,8 @@ namespace
 #endif
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		ThreadExtendedStateDiagnosticState extendedState{};
-		ThreadExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
+		Kernel::System::KTest::ThreadExtendedStateDiagnosticState extendedState{};
+		Kernel::System::KTest::ThreadExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
 		{
 			{ &extendedState, 1 },{ &extendedState, 2 }
 		};
@@ -4203,7 +4165,7 @@ namespace kernel
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		WriteDiagnosticResult(console, u8"boot handoff validation", bootInformationValidationTestsPassed ? u8"PASS" : u8"FAIL");
 		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
-		g_extendedStateDiagnosticsPassed = RunExtendedStateDiagnostics(console);
+		g_extendedStateDiagnosticsPassed = Kernel::System::KTest::RunExtendedStateDiagnostics(console);
 		WriteDiagnosticResult(console, u8"extended-state interrupt diagnostics",
 			g_extendedStateDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 #elif defined(_DEBUG)

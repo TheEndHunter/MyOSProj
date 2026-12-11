@@ -1,7 +1,6 @@
 
 #include "KTest.h"
 
-#include "KTest/KTest.h"
 #include<CRT/CRT_Stubs.h>
 #include <LibCommon/CheckedArithmetic.h>
 #include <System/Boot/BootInformation.h>
@@ -32,19 +31,17 @@
 #include <FileSystem/VirtualFileSystem.h>
 #include "Diagnostics/StorageDiagnostics.h"
 
-#if defined(KERNEL_ARCH_X64)
-extern "C" UINT32 CDECL ClobberKernelExtendedStateDiagnosticCallback();
-extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic();
-#if defined(_DEBUG)
-extern "C" UINT32 CDECL RunKernelExtendedStateDiagnostic();
-extern "C" UINT32 CDECL RunX64NonvolatileStatePattern(UINT32(CDECL* callback)());
-#endif
-#if defined(MYOS_TEST_KERNEL_BREAKPOINT) || defined(_DEBUG)
-extern "C" void CDECL TriggerKernelBreakpoint();
-#endif
-#endif
-#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
-extern "C" UINT32 CDECL Arm64RunKnownBreakpointDiagnostic();
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
+{
+	return static_cast<UINT32>(Kernel::System::Processes::ThreadManager::Yield());
+}
+
+extern "C" UINT32 CDECL ClobberKernelExtendedStateDiagnosticCallback()
+{
+	ClobberKernelExtendedState();
+	return 0;
+}
 #endif
 
 namespace Kernel
@@ -53,6 +50,7 @@ namespace Kernel
 	{
 		namespace KTest
 		{
+#if defined(_DEBUG)
 			void WriteDiagnosticText(Console& console, const CHAR8* text)
 			{
 				console.Write(text);
@@ -78,6 +76,7 @@ namespace Kernel
 				while (length != 0)
 					console.Write(&digits[--length], 1);
 			}
+#endif
 
 			void WriteSerialText(const CHAR8* text)
 			{
@@ -145,6 +144,7 @@ namespace Kernel
 				WriteSerialText(u8"\r\n");
 			}
 
+#if defined(_DEBUG)
 			namespace
 			{
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
@@ -2728,6 +2728,7 @@ namespace Kernel
 				return passed;
 			}
 
+#endif
 #if defined(KERNEL_ARCH_X64)
 			namespace
 			{
@@ -2750,18 +2751,6 @@ namespace Kernel
 						(request.ResourceId == g_capabilityDiagnosticAddressA ||
 							request.ResourceId == g_capabilityDiagnosticAddressC);
 				}
-				struct AsyncRegisterDiagnosticState
-				{
-					volatile UINT64 Counts[2]{};
-					UINT64 RegisterResults[2]{};
-					UINT64 SavedFlags[2]{};
-					UINT64 PeerProgressAtFinish[2]{};
-					UINT64 StackResults[2]{};
-					UINT64 InitialFlags[2]{};
-					volatile UINT64 Ready[2]{};
-					UINT64 BarrierResults[2]{};
-				};
-
 				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, RegisterResults) == 16);
 				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, SavedFlags) == 32);
 				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, PeerProgressAtFinish) == 48);
@@ -2770,39 +2759,6 @@ namespace Kernel
 				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, Ready) == 96);
 				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, BarrierResults) == 112);
 
-				struct AsyncRegisterDiagnosticThreadArgument
-				{
-					AsyncRegisterDiagnosticState* State = nullptr;
-					UINTN ThreadIndex = 0;
-				};
-
-				struct AsyncExtendedStateDiagnosticState
-				{
-					volatile UINT64 Progress[2]{};
-					UINT64 PeerProgressAtFinish[2]{};
-					volatile UINT64 Ready[2]{};
-					volatile UINT64 Finished[2]{};
-					UINT32 Results[2]{};
-				};
-
-				struct AsyncExtendedStateDiagnosticThreadArgument
-				{
-					AsyncExtendedStateDiagnosticState* State = nullptr;
-					UINTN ThreadIndex = 0;
-				};
-
-				struct DeferredPreemptionDiagnosticState
-				{
-					volatile BOOLEAN PeerReady = FALSE;
-					volatile BOOLEAN LockHeld = FALSE;
-					volatile BOOLEAN LockEverHeld = FALSE;
-					volatile BOOLEAN HolderDone = FALSE;
-					volatile BOOLEAN HolderTimingPassed = FALSE;
-					volatile BOOLEAN PeerTimedOut = FALSE;
-					volatile UINT64 PeerProgress = 0;
-					volatile UINT64 ProgressWhileHeld = 0;
-					volatile UINT64 ProgressAfterRelease = 0;
-				};
 				alignas(16) UINT8 g_contextSwitchStack[16 * 1024]{};
 				alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchContext{};
 				alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchReturnContext{};
@@ -2849,24 +2805,14 @@ namespace Kernel
 				void IrqLockDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
 				{}
 
-				SyscallStatus SyscallDiagnosticHandler(const SyscallContext&, UINT64*, VOID_PTR)
+				Kernel::System::Processes::SyscallStatus SyscallDiagnosticHandler(
+					const Kernel::System::Processes::SyscallContext&, UINT64*, VOID_PTR)
 				{
-					return SyscallStatus::Success;
+					return Kernel::System::Processes::SyscallStatus::Success;
 				}
 
 				void ReservedVectorDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
 				{}
-
-				struct ThreadExtendedStateDiagnosticState
-				{
-					UINT32 Results[2]{};
-				};
-
-				struct ThreadExtendedStateDiagnosticThreadArgument
-				{
-					ThreadExtendedStateDiagnosticState* State = nullptr;
-					UINT32 Pattern = 0;
-				};
 
 				void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument)
 				{
@@ -3472,6 +3418,10 @@ namespace Kernel
 				passed = rangeReused && releaseReusedStatus == VirtualMemoryStatus::Success && passed;
 
 				KernelStack stack;
+				const BOOLEAN invalidStackParametersRejected =
+					stack.Allocate(0) == KernelStackStatus::InvalidParameters &&
+					stack.Allocate(VirtualMemoryPageSize, 24) == KernelStackStatus::InvalidParameters &&
+					stack.Allocate(1023 * VirtualMemoryPageSize) == KernelStackStatus::InvalidParameters;
 				const KernelStackStatus stackStatus = stack.Allocate(2 * VirtualMemoryPageSize + 1, 64);
 				const UINT64 stackBase = stack.GetUsableBaseAddress();
 				const UINT64 stackTop = stack.GetTopAddress();
