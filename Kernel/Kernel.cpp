@@ -1104,54 +1104,104 @@ namespace
 
 	struct FakeInterruptControllerState
 	{
+		UINT8 Operations[4]{};
+		UINTN OperationCount = 0;
+		Kernel::System::Interrupts::InterruptArchitectureStatus MaskStatus =
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		Kernel::System::Interrupts::InterruptArchitectureStatus CompleteStatus =
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		UINT32 ReadPendingCount = 0;
 		UINT32 MaskCount = 0;
-		UINT32 AcknowledgeCount = 0;
 		UINT32 CompleteCount = 0;
 		UINT32 ExpectedHardwareId = 0;
 		UINT32 ExpectedAcknowledgeToken = 0;
 		BOOLEAN CallsValid = TRUE;
 	};
 
+	enum class FakeInterruptOperation : UINT8
+	{
+		ReadPending = 1,
+		Mask = 2,
+		Complete = 3
+	};
+
+	void RecordFakeInterruptOperation(FakeInterruptControllerState& state,
+		FakeInterruptOperation operation)
+	{
+		if (state.OperationCount < sizeof(state.Operations))
+			state.Operations[state.OperationCount++] = static_cast<UINT8>(operation);
+		else
+			state.CallsValid = FALSE;
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus FakeReadPendingInterrupt(
+		UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR context)
+	{
+		auto& state = *static_cast<FakeInterruptControllerState*>(context);
+		RecordFakeInterruptOperation(state, FakeInterruptOperation::ReadPending);
+		++state.ReadPendingCount;
+		*hardwareId = state.ExpectedHardwareId;
+		*acknowledgeToken = state.ExpectedAcknowledgeToken;
+		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	}
+
 	Kernel::System::Interrupts::InterruptArchitectureStatus FakeMaskInterruptSource(
 		UINT32 hardwareId, VOID_PTR context)
 	{
 		auto& state = *static_cast<FakeInterruptControllerState*>(context);
+		RecordFakeInterruptOperation(state, FakeInterruptOperation::Mask);
 		++state.MaskCount;
 		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId;
-		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		return state.MaskStatus;
 	}
 
 	Kernel::System::Interrupts::InterruptArchitectureStatus FakeCompleteInterrupt(
 		UINT32 hardwareId, UINT32 acknowledgeToken, VOID_PTR context)
 	{
 		auto& state = *static_cast<FakeInterruptControllerState*>(context);
+		RecordFakeInterruptOperation(state, FakeInterruptOperation::Complete);
 		++state.CompleteCount;
 		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId &&
 			acknowledgeToken == state.ExpectedAcknowledgeToken;
-		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+		return state.CompleteStatus;
 	}
 
 	BOOLEAN VerifyFakeCompletionCase(
 		const Kernel::System::Interrupts::InterruptSourceDescriptor* source,
 		BOOLEAN sourceKnown, BOOLEAN handlerSucceeded, BOOLEAN sourceCleared, BOOLEAN spurious,
-		UINT32 expectedMasks, UINT32 expectedCompletions)
+		BOOLEAN readPending, Kernel::System::Interrupts::InterruptArchitectureStatus maskStatus,
+		Kernel::System::Interrupts::InterruptArchitectureStatus expectedStatus,
+		const UINT8* expectedOperations, UINTN expectedOperationCount,
+		UINT32 expectedReads, UINT32 expectedMasks, UINT32 expectedCompletions)
 	{
 		using namespace Kernel::System::Interrupts;
 		FakeInterruptControllerState state{};
 		state.ExpectedHardwareId = sourceKnown && source != nullptr ? source->HardwareId : 0xA5700001;
 		state.ExpectedAcknowledgeToken = 0x51A7;
-		++state.AcknowledgeCount;
+		state.MaskStatus = maskStatus;
 		InterruptControllerOperations operations{};
 		operations.Mask = &FakeMaskInterruptSource;
+		operations.Acknowledge = &FakeReadPendingInterrupt;
 		operations.Complete = &FakeCompleteInterrupt;
 		operations.Context = &state;
+		UINT32 hardwareId = state.ExpectedHardwareId;
+		UINT32 acknowledgeToken = state.ExpectedAcknowledgeToken;
+		if (readPending && operations.Acknowledge(&hardwareId, &acknowledgeToken,
+			operations.Context) != InterruptArchitectureStatus::Success)
+			return FALSE;
 		const InterruptCompletionPlan plan = BuildInterruptCompletionPlan(
 			source, sourceKnown, handlerSucceeded, sourceCleared, spurious);
-		const auto status = ApplyInterruptCompletionPlan(plan, state.ExpectedHardwareId,
-			state.ExpectedAcknowledgeToken, operations);
-		return status == InterruptArchitectureStatus::Success && state.CallsValid &&
-			state.MaskCount == expectedMasks && state.AcknowledgeCount == 1 &&
-			state.CompleteCount == expectedCompletions;
+		const auto status = ApplyInterruptCompletionPlan(plan, hardwareId,
+			acknowledgeToken, operations);
+		if (status != expectedStatus)
+			return FALSE;
+		if (state.OperationCount != expectedOperationCount)
+			return FALSE;
+		for (UINTN index = 0; index < expectedOperationCount; ++index)
+			if (state.Operations[index] != expectedOperations[index])
+				return FALSE;
+		return state.CallsValid && state.ReadPendingCount == expectedReads &&
+			state.MaskCount == expectedMasks && state.CompleteCount == expectedCompletions;
 	}
 
 	BOOLEAN RunInterruptSourceDiagnostics()
@@ -1177,6 +1227,19 @@ namespace
 		BOOLEAN sourceRegistryPassed = firstRegistration == InterruptStatus::Success &&
 			edgeSource.Vector >= 32 && edgeSource.Vector < 48 &&
 			edgeSource.Vector != edgeSource.HardwareId;
+#if defined(KERNEL_ARCH_X64)
+		constexpr UINTN reservedVectors[] = { 14, LocalTimerInterruptVector, 0x80, 0xFF };
+		for (const UINTN vector : reservedVectors)
+			sourceRegistryPassed = sourceRegistryPassed &&
+				InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler,
+					nullptr) == InterruptStatus::ReservedVector;
+#elif defined(KERNEL_ARCH_ARM64)
+		for (UINTN vector = 0; vector < InterruptDispatcher::VectorCount; ++vector)
+			if (InterruptArchitecture::IsLocalTimerInterrupt(static_cast<UINT32>(vector)))
+				sourceRegistryPassed = sourceRegistryPassed &&
+					InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler,
+						nullptr) == InterruptStatus::ReservedVector;
+#endif
 		UINTN resolvedVector = 0;
 		InterruptSourceDescriptor storedSource{};
 		sourceRegistryPassed = sourceRegistryPassed &&
@@ -1221,6 +1284,9 @@ namespace
 				sourceRegistryPassed = FALSE;
 				break;
 			}
+			for (UINTN previous = 0; previous < allocatedCount; ++previous)
+				if (allocatedSources[previous].Vector == source.Vector)
+					sourceRegistryPassed = FALSE;
 			++allocatedCount;
 		}
 		InterruptSourceDescriptor exhaustedSource = edgeSource;
@@ -1231,6 +1297,15 @@ namespace
 		for (UINTN index = 0; index < allocatedCount; ++index)
 			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(allocatedSources[index].Vector) ==
 				InterruptStatus::Success && sourceRegistryPassed;
+		InterruptSourceDescriptor reusedSource = edgeSource;
+		reusedSource.HardwareId = 0xA5720002;
+		const auto reuseStatus = InterruptDispatcher::RegisterSourceHandler(&reusedSource,
+			&ExceptionDispatchDiagnosticHandler, nullptr);
+		sourceRegistryPassed = sourceRegistryPassed && reuseStatus == InterruptStatus::Success &&
+			reusedSource.Vector >= 32 && reusedSource.Vector < 48;
+		if (reuseStatus == InterruptStatus::Success)
+			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(reusedSource.Vector) ==
+				InterruptStatus::Success && sourceRegistryPassed;
 
 		InterruptSourceDescriptor edgePolicySource{};
 		edgePolicySource.HardwareId = 0xA5700001;
@@ -1238,12 +1313,45 @@ namespace
 		InterruptSourceDescriptor levelPolicySource = edgePolicySource;
 		levelPolicySource.HardwareId = 0xA5700002;
 		levelPolicySource.Trigger = InterruptTriggerMode::Level;
+		constexpr UINT8 edgeOperations[] = {
+			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
+			static_cast<UINT8>(FakeInterruptOperation::Complete)
+		};
+		constexpr UINT8 levelFailureOperations[] = {
+			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
+			static_cast<UINT8>(FakeInterruptOperation::Mask),
+			static_cast<UINT8>(FakeInterruptOperation::Complete)
+		};
+		constexpr UINT8 maskFailureOperations[] = {
+			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
+			static_cast<UINT8>(FakeInterruptOperation::Mask)
+		};
+		constexpr UINT8 spuriousOperations[] = {
+			static_cast<UINT8>(FakeInterruptOperation::ReadPending)
+		};
 		const BOOLEAN completionPolicyPassed =
-			VerifyFakeCompletionCase(&edgePolicySource, TRUE, TRUE, TRUE, FALSE, 0, 1) &&
-			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, TRUE, FALSE, 0, 1) &&
-			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, FALSE, FALSE, 1, 1) &&
-			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, FALSE, 1, 1) &&
-			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, 0, 0);
+			VerifyFakeCompletionCase(&edgePolicySource, TRUE, TRUE, TRUE, FALSE, TRUE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				edgeOperations, 2, 1, 0, 1) &&
+			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, TRUE, FALSE, TRUE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				edgeOperations, 2, 1, 0, 1) &&
+			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, FALSE, FALSE, TRUE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				levelFailureOperations, 3, 1, 1, 1) &&
+			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, FALSE, TRUE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				levelFailureOperations, 3, 1, 1, 1) &&
+			VerifyFakeCompletionCase(&levelPolicySource, TRUE, FALSE, FALSE, FALSE, TRUE,
+				InterruptArchitectureStatus::UnsupportedArchitecture,
+				InterruptArchitectureStatus::UnsupportedArchitecture,
+				maskFailureOperations, 2, 1, 1, 0) &&
+			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, TRUE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				spuriousOperations, 1, 1, 0, 0) &&
+			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, FALSE,
+				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
+				nullptr, 0, 0, 0, 0);
 		return sourceRegistryPassed && completionPolicyPassed;
 	}
 

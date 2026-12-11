@@ -42,10 +42,16 @@ This document records implementation status for kernel execution and stack-lifec
 
 - Shared context classification and dispatch admission now cover passive thread, syscall, maskable interrupt, synchronous fault and emergency/NMI contexts. Preemption-disabled scheduling, nested state restoration, fail-closed accounting, forbidden-context dispatch, IRQ lifecycle restrictions and passive-worker eligibility pass the same diagnostic on x64 and ARM64. Scheduling after an interrupt remains after EOI and outer-context exit.
 - Native x64/ARM64 Debug/Release Kernel builds pass. Runtime: x64 QEMU `max` 108 PASS/1 unsupported SKIP/0 FAIL and `qemu64` 105/4/0; ARM64 QemuRunner GICv3 baseline 45/0/0 and no-framebuffer 44/0/0. Captures, commands and artifact hashes are in [I06 task evidence](Tasks/I06-execution-context-tracking-and-dispatch-rules.md).
-- Runs use single-CPU QEMU TCG. Syscall services, physical-hardware validation and SMP are not claimed. I07 is now verified; I02 remains the interrupt-checkpoint gate. No concurrent SMP scheduling was started.
+- Runs use single-CPU QEMU TCG. Syscall services, physical-hardware validation and SMP are not claimed. I07 and I02 are now verified; all required interrupts-gate tasks I01/I05/I06/I07/I02 pass, so the `interrupts` checkpoint is closed. No concurrent SMP scheduling was started.
 
 ## Exception and interrupt dispatch separation (I07) - VERIFIED x64/ARM64 (2026-12-11)
 
 - Native classifiers route exceptions and syscall/emergency traps separately from maskable IRQs. x64 captures CR2 immediately, protects reserved vectors and dispatches its local timer directly. ARM64 keeps vector-table exceptions separate from GIC IRQ/FIQ/SError, dispatches and reserves the local timer PPI outside the generic handler registry, keeps SPI 48 registerable, and does not acknowledge spurious IDs. The only breakpoint recovery is the explicit debug diagnostic allowlist.
 - Native x64/ARM64 Debug/Release builds pass. Runtime: x64 QEMU `max` 112 PASS/1 unsupported SKIP/0 FAIL and `qemu64` 109/4/0; ARM64 QemuRunner GICv2 and GICv3 baseline each 49/0/0 and no-framebuffer each 48/0/0. See [I07 task evidence](Tasks/I07-split-exception-dispatch-from-interrupt-dispatch-on-x64.md).
-- Runtime uses single-CPU TCG. Syscall services, user-fault delivery, physical hardware and SMP remain unvalidated; I02 remains required before closing the interrupts checkpoint.
+- Runtime uses single-CPU TCG. Syscall services, user-fault delivery, physical hardware, alternate GIC/platform combinations and SMP are not claimed. I02 is now verified; with I01/I05/I06/I07/I02 passing, the `interrupts` checkpoint is closed.
+
+## Source-aware IRQ acknowledgment (I02) - VERIFIED shared x64/ARM64 scope (2026-12-11)
+
+- Shared source descriptors, source-to-vector ownership, allocation and completion rules pass equivalent diagnostics on x64 and ARM64. Required masking failures do not EOI; unknown APIC sources are fail-stopped because the x64 controller cannot identify/mask the originating device. Timer EOI precedes deferred scheduling. AHCI MSI and DMA delivery pass on x64; ARM64 QEMU provides no AHCI device.
+- Native x64/ARM64 Debug/Release builds pass. Final x64 QEMU `max` x3 and `qemu64` x3 pass (113/1/0 and 110/4/0 respectively); ARM64 GICv2/v3 baseline/no-framebuffer pass (50/0/0 and 49/0/0 each). Exact run IDs, hashes, retained failed captures and limitations are in [I02 task evidence](Tasks/I02-source-aware-irq-acknowledgment.md).
+- Single-CPU QEMU TCG only; external-device ARM64 level IRQs, ARM64 AHCI, physical hardware and SMP are not validated. P09 remains a proposed common processor inventory/topology task; no P09 implementation, work-queue, SMP, user-mode or syscall work began.

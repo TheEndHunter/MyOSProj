@@ -399,7 +399,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFIED",
+      "status": "VERIFICATION_REQUIRED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
@@ -478,7 +478,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFIED",
+      "status": "VERIFICATION_REQUIRED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#O01"
@@ -511,7 +511,7 @@
         "B02"
       ],
       "wave": 3,
-      "status": "VERIFIED",
+      "status": "VERIFICATION_REQUIRED",
       "kind": "new",
       "source_documents": [
         "Project conversation: VirtualBox QEMU Support (6 Dec 2026); proposed new work"
@@ -2052,7 +2052,7 @@
         "I07"
       ],
       "wave": 6,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#I02",
@@ -2066,17 +2066,29 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native x64 Debug/Release PASS; final Debug/Release Kernel.bin hashes are recorded in the task document. Three current-source QEMU max runs each PASS=113/SKIP=1/FAIL=0 and three qemu64 runs each PASS=110/SKIP=4/FAIL=0. Earlier retained x87/SSE failures are documented and were not reproduced; no root-cause claim is made for those unrelated failures.",
+          "evidenceRef": {
+            "commit": "f5299069c9b3d3c7a3d987b0cdf84883a9715f3b",
+            "document": "Tasks/I02-source-aware-irq-acknowledgment.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native ARM64 Debug/Release PASS. Final QemuRunner GICv2 and GICv3 baseline/no-framebuffer runs each pass with 50/0/0 and 49/0/0. Source-aware policy and local timer completion/preemption pass. QEMU exposes no AHCI device; see task evidence for hashes and captures.",
+          "evidenceRef": {
+            "commit": "f5299069c9b3d3c7a3d987b0cdf84883a9715f3b",
+            "document": "Tasks/I02-source-aware-irq-acknowledgment.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
-      "parityScopeNote": "Implement controller/source-aware acknowledgement on x64 and ARM64, including spurious IDs and completion ordering; hardware-specific details differ.",
+      "parityScopeNote": "Shared source ownership and completion policy pass on x64 and ARM64. x64 APIC cannot mask an unknown origin and fails stop without EOI; ARM GICv2/v3 masks identifiable unknown IDs. Physical-device level IRQ and ARM64 AHCI delivery were unavailable in QEMU and are not claimed.",
       "parityGaps": []
     },
     {
@@ -2646,6 +2658,63 @@
           "followUpTask": "P06",
           "acceptanceCriteria": "Pass the equivalent architecture-specific acceptance criteria and shared security/ownership contract at P06.",
           "reason": "Architecture-specific staged implementation; shared checkpoint requires both backends."
+        }
+      ]
+    },
+    {
+      "id": "P09",
+      "title": "Common processor inventory and topology",
+      "file": "Tasks/P09-common-processor-inventory-and-topology.md",
+      "prerequisites": [
+        "P01"
+      ],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": [
+        "Architecture parity checkpoint proposal: separate processor inventory/topology from ARM64 startup and SMP"
+      ],
+      "parityRequired": true,
+      "architectureScope": "shared",
+      "requiredArchitectures": [
+        "x64",
+        "ARM64"
+      ],
+      "architectureStatus": {
+        "x64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED",
+          "evidenceNote": "Proposed parity verification; no P09 implementation or acceptance evidence is claimed."
+        },
+        "ARM64": {
+          "implementation": "NOT_ASSESSED",
+          "build": "NOT_ASSESSED",
+          "runtime": "NOT_ASSESSED",
+          "evidenceNote": "Proposed parity implementation; ARM64 inventory/topology work has not started."
+        }
+      },
+      "parityRelatedTasks": [
+        "P01",
+        "P06"
+      ],
+      "parityScopeNote": "Proposal only. Inventory/topology discovery and common CPU records; no secondary CPU startup, per-CPU runtime initialization, IPI/TLB work or concurrent scheduling.",
+      "parityGaps": [
+        {
+          "architecture": "x64",
+          "feature": "Common processor inventory and topology",
+          "status": "PENDING",
+          "followUpTask": "P09",
+          "acceptanceCriteria": "Verify the existing x64 inventory and topology against the shared CPU information, identity, unknown-value, and failure contract.",
+          "reason": "Proposed task; x64 parity verification has not started."
+        },
+        {
+          "architecture": "ARM64",
+          "feature": "Common processor inventory and topology",
+          "status": "PENDING",
+          "followUpTask": "P09",
+          "acceptanceCriteria": "Implement and validate full-width MPIDR plus ACPI/Device Tree topology discovery under the shared CPU information contract.",
+          "reason": "Proposed task; implementation and runtime validation have not started."
         }
       ]
     },
@@ -3794,7 +3863,8 @@
         "I05",
         "S07",
         "P03",
-        "P04"
+        "P04",
+        "P09"
       ],
       "wave": 12,
       "status": "VERIFICATION_REQUIRED",
@@ -6262,7 +6332,7 @@
         "S01",
         "M09"
       ],
-      "wave": 4,
+      "wave": 5,
       "status": "VERIFIED",
       "kind": "new",
       "source_documents": [

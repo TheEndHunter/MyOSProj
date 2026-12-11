@@ -412,8 +412,7 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 		const auto completionStatus = Kernel::System::Interrupts::ApplyInterruptCompletionPlan(
 			completionPlan, sourceKnown ? source.HardwareId : static_cast<UINT32>(vector), 0,
 			NativeControllerOperations);
-		if ((sourceKnown && completionStatus !=
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success) ||
+		if (completionStatus != Kernel::System::Interrupts::InterruptArchitectureStatus::Success ||
 			(status != Kernel::System::Interrupts::InterruptStatus::Success &&
 				status != Kernel::System::Interrupts::InterruptStatus::NoHandler))
 			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);

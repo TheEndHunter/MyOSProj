@@ -576,7 +576,9 @@ namespace
 				interruptSource.Vector, &messageAddress, &messageData) !=
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			{
-				Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(interruptSource.Vector);
+				if (Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(
+					interruptSource.Vector) != Kernel::System::Interrupts::InterruptStatus::Success)
+					return FALSE;
 				controller.InterruptVector = 0;
 			}
 			else if (ConfigureMsi(region, device, messageAddress, messageData))
@@ -589,6 +591,13 @@ namespace
 							PortInterruptTaskFileError | 1U);
 				WriteRegister(controller.Registers, HbaGlobalHostControl,
 					HbaControlAhciEnable | HbaControlInterruptEnable);
+			}
+			else
+			{
+				if (Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(
+					interruptSource.Vector) != Kernel::System::Interrupts::InterruptStatus::Success)
+					return FALSE;
+				controller.InterruptVector = 0;
 			}
 		}
 		return TRUE;

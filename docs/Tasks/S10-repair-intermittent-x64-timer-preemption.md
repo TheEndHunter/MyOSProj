@@ -4,7 +4,7 @@
 
 **Prerequisites:** S01, M09
 
-**Wave:** 4 | **Status:** VERIFIED (x64 paired-backend scope)
+**Wave:** 5 | **Status:** VERIFIED (x64 paired-backend scope)
 
 **Architecture scope:** `paired_backend`; x64 regression only. ARM64 timer preemption remains governed by S01/I05 and is not modified here. If the repair changes shared scheduling policy, expand the task scope and validate both primary architectures.
 

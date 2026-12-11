@@ -75,23 +75,23 @@ namespace Kernel::System::Interrupts
 	};
 
 	using InterruptMaskOperation = InterruptArchitectureStatus (*)(UINT32 hardwareId, VOID_PTR context);
-using InterruptConfigureOperation = InterruptArchitectureStatus (*)(
-	const InterruptSourceDescriptor& source, VOID_PTR context);
-using InterruptAcknowledgeOperation = InterruptArchitectureStatus (*)(
-	UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR context);
+	using InterruptConfigureOperation = InterruptArchitectureStatus (*)(
+		const InterruptSourceDescriptor& source, VOID_PTR context);
+	using InterruptAcknowledgeOperation = InterruptArchitectureStatus (*)(
+		UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR context);
 	using InterruptCompleteOperation = InterruptArchitectureStatus (*)(UINT32 hardwareId,
 		UINT32 acknowledgeToken, VOID_PTR context);
-using InterruptQueryOperation = InterruptArchitectureStatus (*)(
-	UINT32 hardwareId, BOOLEAN* enabled, VOID_PTR context);
+	using InterruptQueryOperation = InterruptArchitectureStatus (*)(
+		UINT32 hardwareId, BOOLEAN* enabled, VOID_PTR context);
 
 	struct InterruptControllerOperations
 	{
 		InterruptMaskOperation Mask = nullptr;
-	InterruptMaskOperation Unmask = nullptr;
-	InterruptConfigureOperation Configure = nullptr;
-	InterruptAcknowledgeOperation Acknowledge = nullptr;
+		InterruptMaskOperation Unmask = nullptr;
+		InterruptConfigureOperation Configure = nullptr;
+		InterruptAcknowledgeOperation Acknowledge = nullptr;
 		InterruptCompleteOperation Complete = nullptr;
-	InterruptQueryOperation Query = nullptr;
+		InterruptQueryOperation Query = nullptr;
 		VOID_PTR Context = nullptr;
 	};
 
@@ -115,6 +115,8 @@ using InterruptQueryOperation = InterruptArchitectureStatus (*)(
 			maskStatus = operations.Mask == nullptr
 				? InterruptArchitectureStatus::UnsupportedArchitecture
 				: operations.Mask(hardwareId, operations.Context);
+		if (maskStatus != InterruptArchitectureStatus::Success)
+			return maskStatus;
 		if (!plan.Complete)
 			return maskStatus;
 		const auto completeStatus = operations.Complete == nullptr
