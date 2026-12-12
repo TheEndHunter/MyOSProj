@@ -2025,33 +2025,6 @@ namespace
 		return runStatus == ThreadManagerStatus::Success && TestFinished;
 	}
 
-	struct PartitionDiagnosticDisk
-	{
-		UINT8 Bytes[8 * 512]{};
-		UINTN ReadCount = 0;
-	};
-
-	PartitionDiagnosticDisk g_partitionDiagnosticDisk{};
-
-	Kernel::IO::BlockIoStatus ReadPartitionDiagnosticDisk(void* context, UINT64 firstBlock,
-		UINTN blockCount, void* buffer)
-	{
-		auto* disk = static_cast<PartitionDiagnosticDisk*>(context);
-		if (disk == nullptr || buffer == nullptr || firstBlock >= 8 || blockCount > 8 - firstBlock)
-			return Kernel::IO::BlockIoStatus::OutOfRange;
-		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
-		const UINTN byteCount = blockCount * 512;
-		auto* destination = static_cast<UINT8*>(buffer);
-		for (UINTN index = 0; index < byteCount; ++index)
-			destination[index] = disk->Bytes[offset + index];
-		++disk->ReadCount;
-		return Kernel::IO::BlockIoStatus::Success;
-	}
-
-	const Kernel::IO::BlockDeviceOperations PartitionDiagnosticOperations = {
-		&ReadPartitionDiagnosticDisk, nullptr, nullptr
-	};
-
 	struct Fat12DiagnosticDisk
 	{
 		UINT8 Bytes[16 * 512]{};
@@ -2139,78 +2112,6 @@ namespace
 	{
 		bytes[0] = static_cast<UINT8>(value);
 		bytes[1] = static_cast<UINT8>(value >> 8);
-	}
-
-	BOOLEAN RunPartitionDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::IO::BlockIoStatus;
-		using Kernel::IO::BlockDevice;
-		using Kernel::IO::Partitions::PartitionBlockDevice;
-		using Kernel::IO::Partitions::PartitionInfo;
-		using Kernel::IO::Partitions::PartitionParser;
-		using Kernel::IO::Partitions::PartitionScheme;
-
-		for (UINTN index = 0; index < sizeof(g_partitionDiagnosticDisk.Bytes); ++index)
-			g_partitionDiagnosticDisk.Bytes[index] = 0;
-		g_partitionDiagnosticDisk.ReadCount = 0;
-		UINT8* const mbr = g_partitionDiagnosticDisk.Bytes;
-		mbr[446 + 4] = 0x0C;
-		WriteDiagnosticUInt32LE(mbr + 446 + 8, 1);
-		WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
-		mbr[462 + 4] = 0x83;
-		WriteDiagnosticUInt32LE(mbr + 462 + 8, 4);
-		WriteDiagnosticUInt32LE(mbr + 462 + 12, 2);
-		mbr[510] = 0x55;
-		mbr[511] = 0xAA;
-		g_partitionDiagnosticDisk.Bytes[2 * 512] = 0xA5;
-
-		const BlockDevice parent = {
-			&g_partitionDiagnosticDisk, &PartitionDiagnosticOperations, 8, 512, TRUE
-		};
-		PartitionInfo partitions[2]{};
-		UINTN partitionCount = 0;
-		const BlockIoStatus parseStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
-		const BOOLEAN parsed = parseStatus == BlockIoStatus::Success && partitionCount == 2 &&
-			partitions[0].Scheme == PartitionScheme::MBR && partitions[0].StartingLba == 1 &&
-			partitions[0].SectorCount == 3 && partitions[0].MbrType == 0x0C &&
-			partitions[1].StartingLba == 4 && partitions[1].SectorCount == 2;
-
-		PartitionInfo unchanged{};
-		unchanged.Scheme = PartitionScheme::GPT;
-		unchanged.StartingLba = 0x1234;
-		UINTN requiredCount = 0;
-		const BlockIoStatus capacityStatus = PartitionParser::QueryMap(parent, &unchanged, 1, &requiredCount);
-		const BOOLEAN capacityReported = capacityStatus == BlockIoStatus::BufferTooSmall &&
-			requiredCount == 2 && unchanged.Scheme == PartitionScheme::GPT && unchanged.StartingLba == 0x1234;
-
-		PartitionBlockDevice partitionDevice;
-		const BlockIoStatus createStatus = PartitionBlockDevice::Create(parent, partitions[0], &partitionDevice);
-		UINT8 readBuffer[512]{};
-		const UINTN readsBefore = g_partitionDiagnosticDisk.ReadCount;
-		const BlockIoStatus inRangeStatus = createStatus == BlockIoStatus::Success
-			? partitionDevice.Device.ReadBlocks(1, 1, readBuffer) : BlockIoStatus::NotReady;
-		const BOOLEAN translated = inRangeStatus == BlockIoStatus::Success && readBuffer[0] == 0xA5;
-		const UINTN readsAfterTranslated = g_partitionDiagnosticDisk.ReadCount;
-		const BlockIoStatus outOfRangeStatus = createStatus == BlockIoStatus::Success
-			? partitionDevice.Device.ReadBlocks(3, 1, readBuffer) : BlockIoStatus::NotReady;
-		const BOOLEAN bounded = outOfRangeStatus == BlockIoStatus::OutOfRange &&
-			readsAfterTranslated == readsBefore + 1 && g_partitionDiagnosticDisk.ReadCount == readsAfterTranslated;
-
-		WriteDiagnosticResult(console, u8"partition parser validates MBR entries and capacity",
-			parsed && capacityReported ? u8"PASS" : u8"FAIL");
-		WriteDiagnosticResult(console, u8"partition block device translates and bounds reads",
-			translated && bounded ? u8"PASS" : u8"FAIL");
-
-		WriteDiagnosticUInt32LE(mbr + 446 + 8, 7);
-		WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
-		partitionCount = 0;
-		const BlockIoStatus invalidRangeStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
-		const BOOLEAN invalidRangeRejected = invalidRangeStatus == BlockIoStatus::IoError && partitionCount == 0;
-		WriteDiagnosticResult(console, u8"partition parser rejects out-of-device extents",
-			invalidRangeRejected ? u8"PASS" : u8"FAIL");
-
-		g_partitionDiagnosticsPassed = parsed && capacityReported && translated && bounded && invalidRangeRejected;
-		return g_partitionDiagnosticsPassed;
 	}
 
 	BOOLEAN RunFat12Diagnostics(Kernel::System::Console& console)
@@ -3106,16 +3007,21 @@ namespace
 			extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
 			extendedStateRunStatus == ThreadManagerStatus::Success && extendedStateReleasePassed &&
 			extendedState.Progress[0] != 0 && extendedState.Progress[1] != 0 &&
-			extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0;
-		const BOOLEAN x87SseResultsPassed =
-			(extendedState.Results[0] & 0x3u) == 0x3u && (extendedState.Results[1] & 0x3u) == 0x3u;
-		const BOOLEAN extendedStatePreemptionPassed = extendedStateExecutionPassed && x87SseResultsPassed;
+			extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0 &&
+			extendedState.Ready[0] == 1 && extendedState.Ready[1] == 1 &&
+			extendedState.Finished[0] == 1 && extendedState.Finished[1] == 1;
+		const BOOLEAN x87ResultsPassed = extendedStateExecutionPassed &&
+			(extendedState.Results[0] & 0x1u) != 0 && (extendedState.Results[1] & 0x1u) != 0;
+		const BOOLEAN sseResultsPassed = extendedStateExecutionPassed &&
+			(extendedState.Results[0] & 0x2u) != 0 && (extendedState.Results[1] & 0x2u) != 0;
 		const BOOLEAN avxResultsPassed = extendedStateExecutionPassed &&
 			(extendedState.Results[0] & 0x4u) != 0 && (extendedState.Results[1] & 0x4u) != 0;
 		const BOOLEAN extendedStateAvxPassed = !avxAvailable || avxResultsPassed;
-		WriteDiagnosticResult(console, u8"x87/SSE state survives asynchronous switches between CPU-bound threads",
-			extendedStatePreemptionPassed ? u8"PASS" : u8"FAIL");
-		if (!extendedStatePreemptionPassed || (avxAvailable && !avxResultsPassed))
+		WriteDiagnosticResult(console, u8"x87 state survives asynchronous preemption",
+			x87ResultsPassed ? u8"PASS" : u8"FAIL");
+		WriteDiagnosticResult(console, u8"SSE and MXCSR state survive asynchronous preemption",
+			sseResultsPassed ? u8"PASS" : u8"FAIL");
+		if (!x87ResultsPassed || !sseResultsPassed || (avxAvailable && !avxResultsPassed))
 		{
 			WriteDiagnosticText(console, u8"[KTEST detail] async xstate run/status=");
 			WriteDiagnosticHex64(console, static_cast<UINT64>(extendedStateRunStatus));
@@ -3133,8 +3039,8 @@ namespace
 			WriteDiagnosticHex64(console, extendedState.PeerProgressAtFinish[1]);
 			WriteDiagnosticText(console, u8"\r\n");
 		}
-		WriteDiagnosticResult(console, u8"AVX YMM state survives asynchronous thread switches",
-			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
+		WriteDiagnosticResult(console, u8"AVX YMM state survives asynchronous preemption",
+			!avxAvailable ? u8"SKIP (validated AVX extended-state capability unavailable)" :
 			(avxResultsPassed ? u8"PASS" : u8"FAIL"));
 
 		DeferredPreemptionDiagnosticState deferredState{};
@@ -3186,7 +3092,7 @@ namespace
 		WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
 			executionContextPassed ? u8"PASS" : u8"FAIL");
 
-		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && extendedStatePreemptionPassed &&
+		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && x87ResultsPassed && sseResultsPassed &&
 			extendedStateAvxPassed && deferredPreemptionPassed && accountingPassed &&
 			executionContextPassed;
 		return g_asyncPreemptionDiagnosticsPassed;
@@ -3246,9 +3152,11 @@ namespace
 			extendedStateRunStatus == ThreadManagerStatus::Success &&
 			extendedState.Results[0] == 1 && extendedState.Results[1] == 1 &&
 			extendedStateReleasePassed;
-		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && perThreadExtendedStatePassed;
-		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership",
+		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership across cooperative switches",
 			perThreadExtendedStatePassed ? u8"PASS" : u8"FAIL");
+		const BOOLEAN initialExtendedStatePassed =
+			Kernel::System::KTest::RunInitialExtendedStateDiagnostics(console);
+		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && initialExtendedStatePassed;
 #endif
 
 		ThreadManagerDiagnosticState firstState{};
@@ -4566,7 +4474,7 @@ namespace kernel
 #if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
-			const BOOLEAN partitionPassed = RunPartitionDiagnostics(console);
+			const BOOLEAN partitionPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
 			const BOOLEAN fat12Passed = RunFat12Diagnostics(console);
 			const BOOLEAN extPassed = RunExtDiagnostics(console);
 			const BOOLEAN exFatPassed = RunExFatDiagnostics(console);
@@ -4857,7 +4765,7 @@ namespace kernel
 			}
 		}
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		RunPartitionDiagnostics(console);
+		g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
 		RunFat12Diagnostics(console);
 		RunExtDiagnostics(console);
 		RunExFatDiagnostics(console);

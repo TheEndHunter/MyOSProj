@@ -25,11 +25,9 @@
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
-#include <System/IO/Partitions/Partitioning.h>	
 #include <System/IO/FileSystems/FAT.h>
 #include <System/IO/FileSystems/Ext.h>
 #include <FileSystem/VirtualFileSystem.h>
-#include "Diagnostics/StorageDiagnostics.h"
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 extern "C" UINT32 CDECL YieldForExtendedStateDiagnostic()
@@ -148,7 +146,31 @@ namespace Kernel
 			namespace
 			{
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-				BOOLEAN g_extendedStateDiagnosticsPassed = FALSE;
+				struct InitialExtendedStateDiagnosticState
+				{
+					volatile UINT64 ThreadZeroSeeded = 0;
+					volatile UINT64 ThreadOneChecked = 0;
+					UINT32 Results[2]{};
+				};
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticState, ThreadZeroSeeded) == 0);
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticState, ThreadOneChecked) == 8);
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticState, Results) == 16);
+				static_assert(sizeof(UINT64) == 8);
+				static_assert(sizeof(UINT32) == 4);
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticState, Results) + sizeof(UINT32) == 20);
+				static_assert(sizeof(InitialExtendedStateDiagnosticState) == 24);
+
+				struct InitialExtendedStateDiagnosticThreadArgument
+				{
+					UINT64 StateAddress = 0;
+					UINT64 ThreadIndex = 0;
+				};
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticThreadArgument, StateAddress) == 0);
+				static_assert(__builtin_offsetof(InitialExtendedStateDiagnosticThreadArgument, ThreadIndex) == 8);
+				static_assert(sizeof(InitialExtendedStateDiagnosticThreadArgument) == 16);
+
+				constexpr UINT32 InitialX87SseResult = 1u;
+				constexpr UINT32 InitialAvxResult = 2u;
 				void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument);
 #endif
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
@@ -933,6 +955,82 @@ namespace Kernel
 					timeoutWinsPassed && wakeCancellationPassed && maskedExpiryPassed && clockLossPassed;
 			}
 
+#if defined(KERNEL_ARCH_X64)
+			BOOLEAN RunInitialExtendedStateDiagnostics(Console& console)
+			{
+				using Kernel::System::Interrupts::ExtendedStateFeature;
+				using Kernel::System::Interrupts::InterruptArchitecture;
+				using Kernel::System::Processes::KernelThreadId;
+				using Kernel::System::Processes::KernelThreadInformation;
+				using Kernel::System::Processes::KernelThreadState;
+				using Kernel::System::Processes::ThreadManager;
+				using Kernel::System::Processes::ThreadManagerStatus;
+
+				InitialExtendedStateDiagnosticState state{};
+				const UINT64 stateAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(&state));
+				InitialExtendedStateDiagnosticThreadArgument arguments[2] =
+				{
+					{ stateAddress, 0 }, { stateAddress, 1 }
+				};
+				KernelThreadId threadIds[2]{};
+				const ThreadManagerStatus createStatus = ThreadManager::CreateKernelThread(
+					&RunInitialExtendedStateDiagnosticThread, &arguments[0], &threadIds[0]);
+				const ThreadManagerStatus secondCreateStatus = createStatus == ThreadManagerStatus::Success
+					? ThreadManager::CreateKernelThread(&RunInitialExtendedStateDiagnosticThread,
+						&arguments[1], &threadIds[1]) : createStatus;
+				const ThreadManagerStatus runStatus = createStatus == ThreadManagerStatus::Success
+					? ThreadManager::Run() : createStatus;
+
+				BOOLEAN releasePassed = TRUE;
+				for (UINTN index = 0; index < 2; ++index)
+				{
+					KernelThreadInformation information{};
+					const ThreadManagerStatus informationStatus = threadIds[index] != 0
+						? ThreadManager::GetInformation(threadIds[index], &information)
+						: ThreadManagerStatus::InvalidThread;
+					const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
+						information.State == KernelThreadState::Terminated
+						? ThreadManager::Release(threadIds[index]) : ThreadManagerStatus::InvalidState;
+					releasePassed = releasePassed && releaseStatus == ThreadManagerStatus::Success;
+				}
+
+				const BOOLEAN threadsCreatedAndCleaned = createStatus == ThreadManagerStatus::Success &&
+					secondCreateStatus == ThreadManagerStatus::Success &&
+					runStatus == ThreadManagerStatus::Success && releasePassed;
+				const BOOLEAN rendezvousPassed = state.ThreadZeroSeeded == 1 && state.ThreadOneChecked == 1;
+				const BOOLEAN executionAndRendezvousPassed = threadsCreatedAndCleaned && rendezvousPassed;
+				const BOOLEAN initialX87SsePassed = executionAndRendezvousPassed &&
+					(state.Results[0] & InitialX87SseResult) != 0 &&
+					(state.Results[1] & InitialX87SseResult) != 0;
+				const UINT8 featureMask = InterruptArchitecture::GetExtendedStateFeatureMask();
+				const BOOLEAN avxAvailable = (featureMask & static_cast<UINT8>(ExtendedStateFeature::Avx)) != 0;
+				const BOOLEAN initialAvxPassed = !avxAvailable || (executionAndRendezvousPassed &&
+					(state.Results[0] & InitialAvxResult) != 0 &&
+					(state.Results[1] & InitialAvxResult) != 0);
+
+				if (createStatus != ThreadManagerStatus::Success ||
+					secondCreateStatus != ThreadManagerStatus::Success ||
+					runStatus != ThreadManagerStatus::Success || !releasePassed)
+					WriteSerialText(u8"[KTEST detail] fresh-thread extended-state creation, execution, termination, or cleanup failed.\r\n");
+				if (!rendezvousPassed)
+					WriteSerialText(u8"[KTEST detail] fresh-thread extended-state bounded seed/check rendezvous failed.\r\n");
+				if ((state.Results[0] & InitialX87SseResult) == 0 ||
+					(state.Results[1] & InitialX87SseResult) == 0)
+					WriteSerialText(u8"[KTEST detail] fresh-thread initial x87/SSE state check failed for at least one thread.\r\n");
+				if (avxAvailable && ((state.Results[0] & InitialAvxResult) == 0 ||
+					(state.Results[1] & InitialAvxResult) == 0))
+					WriteSerialText(u8"[KTEST detail] fresh-thread initial AVX/YMM state check failed for at least one thread.\r\n");
+				WriteResult(console, u8"fresh-thread extended-state creation, bounded rendezvous, and cleanup",
+					executionAndRendezvousPassed ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"new threads start with initialized x87 and SSE state",
+					initialX87SsePassed ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"new threads start with initialized AVX upper state",
+					!avxAvailable ? u8"SKIP (validated AVX extended-state capability unavailable)" :
+					initialAvxPassed ? u8"PASS" : u8"FAIL");
+				return initialX87SsePassed && initialAvxPassed;
+			}
+#endif
+
 			BOOLEAN RunThreadManagerDiagnostics(Console& console)
 			{
 				using namespace Kernel::System::Processes;
@@ -970,8 +1068,7 @@ namespace Kernel
 					extendedSecondCreateStatus == ThreadManagerStatus::Success &&
 					extendedRunStatus == ThreadManagerStatus::Success && extendedReleasePassed &&
 					extendedState.Results[0] == 1 && extendedState.Results[1] == 1;
-				g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && perThreadExtendedStatePassed;
-				WriteResult(console, u8"Per-thread extended-state ownership",
+				WriteResult(console, u8"Per-thread extended-state ownership across cooperative switches",
 					perThreadExtendedStatePassed ? u8"PASS" : u8"FAIL");
 #endif
 
@@ -1846,33 +1943,6 @@ namespace Kernel
 
 			namespace
 			{
-				struct PartitionDiagnosticDisk
-				{
-					UINT8 Bytes[8 * 512]{};
-					UINTN ReadCount = 0;
-				};
-
-				PartitionDiagnosticDisk g_partitionDiagnosticDisk{};
-
-				Kernel::IO::BlockIoStatus ReadPartitionDiagnosticDisk(void* context, UINT64 firstBlock,
-					UINTN blockCount, void* buffer)
-				{
-					auto* disk = static_cast<PartitionDiagnosticDisk*>(context);
-					if (disk == nullptr || buffer == nullptr || firstBlock >= 8 || blockCount > 8 - firstBlock)
-						return Kernel::IO::BlockIoStatus::OutOfRange;
-					const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
-					const UINTN byteCount = blockCount * 512;
-					auto* destination = static_cast<UINT8*>(buffer);
-					for (UINTN index = 0; index < byteCount; ++index)
-						destination[index] = disk->Bytes[offset + index];
-					++disk->ReadCount;
-					return Kernel::IO::BlockIoStatus::Success;
-				}
-
-				const Kernel::IO::BlockDeviceOperations PartitionDiagnosticOperations = {
-					&ReadPartitionDiagnosticDisk, nullptr, nullptr
-				};
-
 				void WriteDiagnosticUInt32LE(UINT8* bytes, UINT32 value)
 				{
 					bytes[0] = static_cast<UINT8>(value);
@@ -1880,77 +1950,6 @@ namespace Kernel
 					bytes[2] = static_cast<UINT8>(value >> 16);
 					bytes[3] = static_cast<UINT8>(value >> 24);
 				}
-			}
-
-			BOOLEAN RunPartitionDiagnostics(Console& console)
-			{
-				using Kernel::IO::BlockIoStatus;
-				using Kernel::IO::BlockDevice;
-				using Kernel::IO::Partitions::PartitionBlockDevice;
-				using Kernel::IO::Partitions::PartitionInfo;
-				using Kernel::IO::Partitions::PartitionParser;
-				using Kernel::IO::Partitions::PartitionScheme;
-
-				for (UINTN index = 0; index < sizeof(g_partitionDiagnosticDisk.Bytes); ++index)
-					g_partitionDiagnosticDisk.Bytes[index] = 0;
-				g_partitionDiagnosticDisk.ReadCount = 0;
-				UINT8* const mbr = g_partitionDiagnosticDisk.Bytes;
-				mbr[446 + 4] = 0x0C;
-				WriteDiagnosticUInt32LE(mbr + 446 + 8, 1);
-				WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
-				mbr[462 + 4] = 0x83;
-				WriteDiagnosticUInt32LE(mbr + 462 + 8, 4);
-				WriteDiagnosticUInt32LE(mbr + 462 + 12, 2);
-				mbr[510] = 0x55;
-				mbr[511] = 0xAA;
-				g_partitionDiagnosticDisk.Bytes[2 * 512] = 0xA5;
-
-				const BlockDevice parent = {
-					&g_partitionDiagnosticDisk, &PartitionDiagnosticOperations, 8, 512, TRUE
-				};
-				PartitionInfo partitions[2]{};
-				UINTN partitionCount = 0;
-				const BlockIoStatus parseStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
-				const BOOLEAN parsed = parseStatus == BlockIoStatus::Success && partitionCount == 2 &&
-					partitions[0].Scheme == PartitionScheme::MBR && partitions[0].StartingLba == 1 &&
-					partitions[0].SectorCount == 3 && partitions[0].MbrType == 0x0C &&
-					partitions[1].StartingLba == 4 && partitions[1].SectorCount == 2;
-
-				PartitionInfo unchanged{};
-				unchanged.Scheme = PartitionScheme::GPT;
-				unchanged.StartingLba = 0x1234;
-				UINTN requiredCount = 0;
-				const BlockIoStatus capacityStatus = PartitionParser::QueryMap(parent, &unchanged, 1, &requiredCount);
-				const BOOLEAN capacityReported = capacityStatus == BlockIoStatus::BufferTooSmall &&
-					requiredCount == 2 && unchanged.Scheme == PartitionScheme::GPT && unchanged.StartingLba == 0x1234;
-
-				PartitionBlockDevice partitionDevice;
-				const BlockIoStatus createStatus = PartitionBlockDevice::Create(parent, partitions[0], &partitionDevice);
-				UINT8 readBuffer[512]{};
-				const UINTN readsBefore = g_partitionDiagnosticDisk.ReadCount;
-				const BlockIoStatus inRangeStatus = createStatus == BlockIoStatus::Success
-					? partitionDevice.Device.ReadBlocks(1, 1, readBuffer) : BlockIoStatus::NotReady;
-				const BOOLEAN translated = inRangeStatus == BlockIoStatus::Success && readBuffer[0] == 0xA5;
-				const UINTN readsAfterTranslated = g_partitionDiagnosticDisk.ReadCount;
-				const BlockIoStatus outOfRangeStatus = createStatus == BlockIoStatus::Success
-					? partitionDevice.Device.ReadBlocks(3, 1, readBuffer) : BlockIoStatus::NotReady;
-				const BOOLEAN bounded = outOfRangeStatus == BlockIoStatus::OutOfRange &&
-					readsAfterTranslated == readsBefore + 1 && g_partitionDiagnosticDisk.ReadCount == readsAfterTranslated;
-
-				WriteResult(console, u8"partition parser validates MBR entries and capacity",
-					parsed && capacityReported ? u8"PASS" : u8"FAIL");
-				WriteResult(console, u8"partition block device translates and bounds reads",
-					translated && bounded ? u8"PASS" : u8"FAIL");
-
-				WriteDiagnosticUInt32LE(mbr + 446 + 8, 7);
-				WriteDiagnosticUInt32LE(mbr + 446 + 12, 3);
-				partitionCount = 0;
-				const BlockIoStatus invalidRangeStatus = PartitionParser::QueryMap(parent, partitions, 2, &partitionCount);
-				const BOOLEAN invalidRangeRejected = invalidRangeStatus == BlockIoStatus::IoError && partitionCount == 0;
-				WriteResult(console, u8"partition parser rejects out-of-device extents",
-					invalidRangeRejected ? u8"PASS" : u8"FAIL");
-
-				return parsed && capacityReported && translated && bounded && invalidRangeRejected;
 			}
 
 			namespace
@@ -3199,16 +3198,21 @@ namespace Kernel
 					extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
 					extendedStateRunStatus == ThreadManagerStatus::Success && extendedStateReleasePassed &&
 					extendedState.Progress[0] != 0 && extendedState.Progress[1] != 0 &&
-					extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0;
-				const BOOLEAN x87SseResultsPassed = (extendedState.Results[0] & 0x3u) == 0x3u &&
-					(extendedState.Results[1] & 0x3u) == 0x3u;
-				const BOOLEAN extendedStatePreemptionPassed = extendedStateExecutionPassed && x87SseResultsPassed;
+					extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0 &&
+					extendedState.Ready[0] == 1 && extendedState.Ready[1] == 1 &&
+					extendedState.Finished[0] == 1 && extendedState.Finished[1] == 1;
+				const BOOLEAN x87ResultsPassed = extendedStateExecutionPassed &&
+					(extendedState.Results[0] & 0x1u) != 0 && (extendedState.Results[1] & 0x1u) != 0;
+				const BOOLEAN sseResultsPassed = extendedStateExecutionPassed &&
+					(extendedState.Results[0] & 0x2u) != 0 && (extendedState.Results[1] & 0x2u) != 0;
 				const BOOLEAN avxResultsPassed = extendedStateExecutionPassed &&
 					(extendedState.Results[0] & 0x4u) != 0 && (extendedState.Results[1] & 0x4u) != 0;
-				WriteResult(console, u8"x87/SSE state survives asynchronous switches between CPU-bound threads",
-					extendedStatePreemptionPassed ? u8"PASS" : u8"FAIL");
-				WriteResult(console, u8"AVX YMM state survives asynchronous thread switches",
-					!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
+				WriteResult(console, u8"x87 state survives asynchronous preemption",
+					x87ResultsPassed ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"SSE and MXCSR state survive asynchronous preemption",
+					sseResultsPassed ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"AVX YMM state survives asynchronous preemption",
+					!avxAvailable ? u8"SKIP (validated AVX extended-state capability unavailable)" :
 					(avxResultsPassed ? u8"PASS" : u8"FAIL"));
 
 				DeferredPreemptionDiagnosticState deferredState{};
@@ -3235,7 +3239,7 @@ namespace Kernel
 				const BOOLEAN executionContextPassed = ThreadManager::VerifyExecutionContextForTesting();
 				WriteResult(console, u8"execution-context classification and dispatch restrictions",
 					executionContextPassed ? u8"PASS" : u8"FAIL");
-				return registerAndStackStatePassed && extendedStatePreemptionPassed &&
+				return registerAndStackStatePassed && x87ResultsPassed && sseResultsPassed &&
 					(!avxAvailable || avxResultsPassed) && deferredPreemptionPassed &&
 					accountingPassed && executionContextPassed;
 			}
@@ -3791,8 +3795,7 @@ namespace Kernel
 				WriteResult(console, u8"AVX YMM state survives interrupt-handler clobber",
 					!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
 					((stateResult & 4) != 0 ? u8"PASS" : u8"FAIL"));
-				g_extendedStateDiagnosticsPassed = passed;
-				return g_extendedStateDiagnosticsPassed;
+				return passed;
 			}
 
 			BOOLEAN RunSyscallSafetyDiagnostics(Console& console)

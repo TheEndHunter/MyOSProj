@@ -141,7 +141,6 @@ namespace Kernel
 			BOOLEAN RunUserMemoryRangeDiagnostics(Console& console);
 			BOOLEAN RunInterruptSourceDiagnostics();
 			BOOLEAN RunExceptionDispatchDiagnostics(Console& console);
-			BOOLEAN RunPartitionDiagnostics(Console& console);
 			BOOLEAN RunFat12Diagnostics(Console& console);
 			BOOLEAN RunExtDiagnostics(Console& console);
 			BOOLEAN RunExFatDiagnostics(Console& console);
@@ -174,6 +173,7 @@ namespace Kernel
 			BOOLEAN RunVfsDiagnostics(Console& console, const UINTN* mountedVolumeIndices,
 				UINTN mountedVolumeCount);
 			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
+			BOOLEAN RunInitialExtendedStateDiagnostics(Console& console);
 			BOOLEAN RunAsyncPreemptionDiagnostics(Console& console);
 			BOOLEAN RunExtendedStateDiagnostics(Console& console);
 			BOOLEAN RunSyscallSafetyDiagnostics(Console& console);

@@ -67,6 +67,9 @@ $x64ExtendedStateDiagnostics = @(
     '[KTEST] x87 state survives asynchronous preemption: PASS',
     '[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS'
 )
+$x64RequiredDiagnostics = @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
+    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
+    $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
 
 function Remove-KTestAnsi {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
@@ -176,7 +179,7 @@ function Get-KTestReport {
             $message = 'One or more KTEST skips were not classified as expected.'
         }
         elseif ($missingRequiredDiagnostics.Count -gt 0) {
-            $message = 'One or more required KTEST diagnostics are missing or did not pass.'
+            $message = 'Missing required KTEST diagnostics: {0}' -f ($missingRequiredDiagnostics -join '; ')
         }
         elseif (-not $suiteMarker) {
             $message = 'Overall kernel diagnostic completion marker is missing.'
@@ -235,16 +238,27 @@ function Wait-QemuOutput {
         if ($null -ne $ExpectedFatalRegex -and $ExpectedFatalRegex.IsMatch($text)) {
             return [pscustomobject]@{ Reason = 'ExpectedFatal'; Text = $text }
         }
+        if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, '(?m)^\[KTEST\].*:\s*.*\bFAIL\b')) {
+            return [pscustomobject]@{ Reason = 'KTestFailure'; Text = $text }
+        }
         if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, $suiteMarkerPattern)) {
             $missingDiagnostics = @($RequiredDiagnostics | Where-Object {
                 -not [regex]::IsMatch($text, '(?m)^' + [regex]::Escape($_))
             })
             if ($missingDiagnostics.Count -eq 0) {
-                return [pscustomobject]@{ Reason = 'PersistentExecutionComplete'; Text = $text }
+                return [pscustomobject]@{
+                    Reason = 'PersistentExecutionComplete'
+                    Text = $text
+                    MissingRequiredDiagnostics = @()
+                }
             }
-        }
-        if ($null -eq $ExpectedFatalRegex -and [regex]::IsMatch($text, '(?m)^\[KTEST\].*:\s*.*\bFAIL\b')) {
-            return [pscustomobject]@{ Reason = 'KTestFailure'; Text = $text }
+            if ($text.Contains($persistentExecutionDiagnostic)) {
+                return [pscustomobject]@{
+                    Reason = 'RequiredDiagnosticsMissing'
+                    Text = $text
+                    MissingRequiredDiagnostics = $missingDiagnostics
+                }
+            }
         }
         if ($Process.HasExited) {
             return [pscustomobject]@{ Reason = 'ProcessExited'; Text = $text }
@@ -635,29 +649,27 @@ function Invoke-SelfTest {
     Assert-Condition ($validReport.PassCount -eq 2 -and $validReport.SkipCount -eq 2) 'SKIP lines must not be counted as PASS.'
     Assert-Condition ($validReport.UnsupportedSkipCount -eq 2 -and $validReport.OtherSkipCount -eq 0) 'AVX/TSC skips must be identified separately.'
 
-    $x64ExtendedStatePassLog = @'
-[KTEST] ordinary ABI call preserves nonvolatile registers and control state: PASS
-[KTEST] x87 state survives interrupt-handler clobber: PASS
-[KTEST] SSE and MXCSR state survive interrupt-handler clobber: PASS
-[KTEST] extended-state interrupt diagnostics: PASS
-[KTEST] Per-thread extended-state ownership across cooperative switches: PASS
-[KTEST] new threads start with initialized x87 and SSE state: PASS
-[KTEST] timer preemption preserves GPRs, RFLAGS, and stack state while both CPU-bound threads progress: PASS
-[KTEST] x87 state survives asynchronous preemption: PASS
-[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS
-[KTEST] AVX YMM state survives asynchronous preemption: SKIP (CPU or bounded state unavailable)
-[KTEST] x64 kernel diagnostic suite: PASS
-'@
+    $x64ExtendedStatePassLog = @(
+        $x64RequiredDiagnostics +
+        '[KTEST] new threads start with initialized AVX upper state: SKIP (validated AVX extended-state capability unavailable)' +
+        '[KTEST] AVX YMM state survives asynchronous preemption: SKIP (validated AVX extended-state capability unavailable)' +
+        '[KTEST] x64 kernel diagnostic suite: PASS'
+    ) -join "`n"
     $x64ExtendedStateReport = Get-KTestReport -Text $x64ExtendedStatePassLog `
-        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64ExtendedStateDiagnostics
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64RequiredDiagnostics
     Assert-Condition $x64ExtendedStateReport.Success `
-        'The x64 extended-state suite must require ABI, cooperative, initial-state, and asynchronous diagnostics while allowing capability-gated AVX SKIP.'
-    $missingX64ExtendedStateReport = Get-KTestReport -Text $x64ExtendedStatePassLog.Replace(
-        '[KTEST] x87 state survives asynchronous preemption: PASS', '') `
-        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64ExtendedStateDiagnostics
+        'A complete x64 capture with all applicable diagnostics and capability-gated AVX SKIPs must pass.'
+    $missingX64ExtendedStateLog = $x64ExtendedStatePassLog.Replace(
+        '[KTEST] new threads start with initialized x87 and SSE state: PASS', '').Replace(
+        '[KTEST] x87 state survives asynchronous preemption: PASS', '').Replace(
+        '[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS', '')
+    $missingX64ExtendedStateReport = Get-KTestReport -Text $missingX64ExtendedStateLog `
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') -RequiredDiagnostics $x64RequiredDiagnostics
     Assert-Condition (-not $missingX64ExtendedStateReport.Success -and
-        $missingX64ExtendedStateReport.MissingRequiredDiagnostics.Count -eq 1) `
-        'A missing asynchronous x87 preservation marker must fail the x64 regression harness.'
+        $missingX64ExtendedStateReport.MissingRequiredDiagnostics.Count -eq 3 -and
+        $missingX64ExtendedStateReport.Message.Contains('new threads start with initialized x87 and SSE state') -and
+        $missingX64ExtendedStateReport.Message.Contains('x87 state survives asynchronous preemption')) `
+        'A completed suite and persistent-worker capture missing mandatory extended-state diagnostics must fail and name each missing marker.'
 
     $escape = [char]27
     $coloredLog = "${escape}[32m[KTEST] colored diagnostic: PASS${escape}[0m`n${escape}[33m[KTEST] colored skip: SKIP (optional)${escape}[0m`n${escape}[32m[KTEST] x64 kernel diagnostic suite: PASS${escape}[0m`n"
@@ -766,6 +778,19 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
             -RequiredDiagnostics @($executionContextDiagnostic, $persistentExecutionDiagnostic)
         Assert-Condition ($persistentResult.Reason -eq 'PersistentExecutionComplete') `
             'A suite marker followed by persistent-worker evidence must be accepted before controlled stop.'
+
+        [System.IO.File]::WriteAllText($probeLog, $missingX64ExtendedStateLog)
+        $missingExtendedStateResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
+            -SuiteName 'x64 kernel diagnostic suite' -RequiredDiagnostics $x64RequiredDiagnostics
+        Assert-Condition ($missingExtendedStateResult.Reason -eq 'RequiredDiagnosticsMissing' -and
+            $missingExtendedStateResult.MissingRequiredDiagnostics.Count -eq 3) `
+            'A completed x64 suite with persistent-worker output but missing extended-state markers must stop with an explicit missing-marker result.'
+
+        [System.IO.File]::WriteAllText($probeLog, $x64ExtendedStatePassLog)
+        $completeExtendedStateResult = Wait-QemuOutput -Process $probe -SerialPath $probeLog -Timeout 1 `
+            -SuiteName 'x64 kernel diagnostic suite' -RequiredDiagnostics $x64RequiredDiagnostics
+        Assert-Condition ($completeExtendedStateResult.Reason -eq 'PersistentExecutionComplete') `
+            'A complete x64 diagnostic capture must be accepted for controlled termination.'
     }
     finally {
         Stop-OwnedProcess -Process $probe
@@ -775,7 +800,7 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
         $probe.Dispose()
     }
 
-    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, required context diagnostics, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
+    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, completed-suite missing extended-state evidence, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
 }
 
 if ($SelfTest) {
@@ -953,11 +978,14 @@ foreach ($cpuModel in $CpuModels) {
     $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex `
         -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
         -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
-            @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
-                 $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
+            $x64RequiredDiagnostics
         } else { @() })
-    if ($waitResult.Reason -eq 'Timeout') {
+    if ($waitResult.Reason -eq 'RequiredDiagnosticsMissing') {
+        $report.Success = $false
+        $report.Message = 'Completed suite and persistent-worker markers were observed, but required diagnostics are missing: {0}' -f `
+            ($report.MissingRequiredDiagnostics -join '; ')
+    }
+    elseif ($waitResult.Reason -eq 'Timeout') {
         $report.Success = $false
         $report.Message = "QEMU exceeded the $TimeoutSeconds-second timeout without suite completion and persistent-worker evidence."
     }
@@ -978,6 +1006,7 @@ foreach ($cpuModel in $CpuModels) {
         ExpectedSkipLines = $report.ExpectedSkipLines
         UnexpectedSkipCount = $report.UnexpectedSkipCount
         UnexpectedSkipLines = $report.UnexpectedSkipLines
+        MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
         FailCount = $report.FailCount
         SuiteMarker = $report.SuiteMarker
         PersistentExecutionMarkerObserved = $serialText.Contains($persistentExecutionDiagnostic)
