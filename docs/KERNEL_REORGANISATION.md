@@ -364,3 +364,144 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 - Both IRQ result markers, `[KTEST] IRQ spin-lock diagnostics: PASS`, and the overall x64 suite marker appeared exactly once in each redirected and post-removal capture. QEMU used TCG with its default single-CPU setup; these results do not establish SMP or physical-hardware behavior. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
 - The final ARM64 GICv3 baseline used QemuRunner with Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, source diff SHA-256 `F02ED6E4A82CA56F4AD784EE5922A7C2882BF61A72C24CA26C7F6284BDCA952E`, and `SYS\Kernel.bin` SHA-256 `803C4D7AF70069B37E7593B4E66CDA76A65A011D439B87D419FB101C6353FFCB`. The ARM64 context suspend/resume, context/thread coverage, suite and persistent-execution markers each appeared once.
 - No task-manifest status or parity gap changed and no follow-up task identifier was added. The context and IRQ diagnostic migrations remain uncommitted at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`; no commit or push was made.
+
+## KR03 checkpoint — x64 local timer diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `ecc568750485a7389c1ec7f04f91341c7a94f67b`, which contains the preceding context and IRQ diagnostic extractions. Moved the active x64 Debug local APIC timer and atomic enable-and-wait checks into `Diagnostics/X64LocalTimerDiagnostics.cpp/.h`. Kernel retains the boot-suite call position and result aggregation; the module reports the interrupt-wait result through the existing output flag. Removed the old Kernel implementation and the unused duplicate KTest helper only after redirected-call captures passed. No timer subsystem or `KrnlMain` behavior changed.
+- The diagnostic is x64-only and guarded by `_DEBUG` and `KERNEL_ARCH_X64`; ARM64's local-timer PPI and timer-preemption diagnostics remain unchanged. The x64-specific check is NOT_APPLICABLE on ARM64, while an ARM64 GICv3 baseline suite passed against the final source.
+- Native Visual Studio 18 Insiders MSBuild 18.14.0 `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, regression-harness self-tests and `git diff --check` passed. Build warning counts were 13, 6, 12 and 2 respectively; all four builds reported zero errors.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `AE2F0546593DFA03A3284C3FA1AE149B98B0975A4AE21CB417A57DBFF56F96FB` | `518D56B9AB4A2CFB32887A27A513C9A1B36D1047AE3A705C51EF77013AAFF266` | PASS | QEMU `max` and `qemu64` PASS |
+| ARM64 | `C35169B50BB5688E937641B28AFC578B19227A7E29D6A6A76FF2C5145C50BE81` | `9849303F6F4CB73336B89F023ED5DA941ED360F1EFE7903AAEE28B0DB505DC87` | PASS | GICv3 baseline suite PASS; x64-specific diagnostic NOT_APPLICABLE |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Before redirect | x64 `max` | `20261212-192023-361-max-15fa857d` | 128/1/0 | PASS |
+| Before redirect | x64 `qemu64` | `20261212-192046-467-qemu64-8d152af0` | 124/5/0 | PASS |
+| Redirected, duplicates retained | x64 `max` | `20261212-192616-825-max-a54b53dd` | 128/1/0 | PASS |
+| Redirected, duplicates retained | x64 `qemu64` | `20261212-192634-862-qemu64-40412844` | 124/5/0 | PASS |
+| Post-removal | x64 `max` | `20261212-192831-882-max-4f8137a6` | 128/1/0 | PASS |
+| Post-removal | x64 `qemu64` | `20261212-192847-071-qemu64-6ad7a9f9` | 124/5/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-192907-157-d6ec1f61` | 59/0/0 | PASS |
+
+- Both x64 timer result markers, `[KTEST] local timer diagnostics: PASS`, the architecture suite marker and persistent-execution marker appeared exactly once in each redirected and post-removal capture. The final ARM64 capture contained the ARM64 suite, context/thread coverage and persistent-execution markers. QEMU used TCG with one CPU; no SMP or physical-hardware behavior is claimed. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
+- The final ARM64 baseline used QemuRunner with `virt,gic-version=3`, Cortex-A710, TCG and one CPU. It was sourced from revision `ecc568750485a7389c1ec7f04f91341c7a94f67b`, source diff SHA-256 `521F781FD0F602D3B395779BF77CBCC7EF6121004DE1F539C73DBFBF89659ADD`, and `SYS\Kernel.bin` SHA-256 `C35169B50BB5688E937641B28AFC578B19227A7E29D6A6A76FF2C5145C50BE81`.
+- No task-manifest status or parity gap changed and no follow-up task identifier was added. This extraction remains uncommitted; no commit or push was made.
+
+## KR03 checkpoint — shared serial receive diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `ecc568750485a7389c1ec7f04f91341c7a94f67b`. Moved the shared x64/ARM64 serial polling receive, empty-buffer, invalid-input and capability checks into `Diagnostics/SerialReceiveDiagnostics.cpp/.h`. Both architecture call sites retain their original boot order and suite aggregation. The Kernel implementation and unused KTest copy/declaration were removed only after redirected-call captures passed; the now-unused serial header dependency was also removed from `KTest.h`. No serial driver behavior changed.
+- Preserved the common result marker and the architecture-specific conditional SKIPs (`COM1 unavailable` and `PL011 unavailable`). The shared implementation uses `KernelSerial` APIs and KTest reporting; no backend behavior or permission was altered.
+- Native Visual Studio 18 Insiders MSBuild 18.14.0 `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build` passed; every matrix build reported zero errors. Existing D9025, LNK4210 and Release LTCG warnings remain.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `B2FCF29DF1D93CC9FF87EB73F4D98378CA536E3EC8A2B389461B3BC87B6B13A6` | `C70F7CDC05DD6991957F39B1E39CF9817C3FF67E12DD1318FC70D6C517933CD0` | PASS | QEMU `max` and `qemu64` PASS |
+| ARM64 | `4AEE80D6EE106C41CEF515E2E2554B9F887348B93C619D49E83953121DFDF219` | `28B0824BF692E0863436AA1F6461E2CCB89D4D9AF359F06E107E21A4CE731F3E` | PASS | GICv2 and GICv3 baseline PASS |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Before redirect | x64 `max` | `20261212-192831-882-max-4f8137a6` | 128/1/0 | PASS |
+| Before redirect | x64 `qemu64` | `20261212-192847-071-qemu64-6ad7a9f9` | 124/5/0 | PASS |
+| Before redirect | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-192907-157-d6ec1f61` | 59/0/0 | PASS |
+| Redirected, duplicates retained | x64 `max` | `20261212-193913-832-max-9a097221` | 128/1/0 | PASS |
+| Redirected, duplicates retained | x64 `qemu64` | `20261212-193928-988-qemu64-5351813e` | 124/5/0 | PASS |
+| Redirected, duplicates retained | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-193950-716-7d50ce60` | 59/0/0 | PASS |
+| Redirected, duplicates retained | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-193958-350-e83b6312` | 59/0/0 | PASS |
+| Post-removal | x64 `max` | `20261212-194054-343-max-cc8480eb` | 128/1/0 | PASS |
+| Post-removal | x64 `qemu64` | `20261212-194109-733-qemu64-5ce228a7` | 124/5/0 | PASS |
+| Post-removal | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-194130-503-233241dc` | 59/0/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-194138-165-f296bf4f` | 59/0/0 | PASS |
+
+- The serial receive result marker and each architecture's suite/persistent-execution markers appeared exactly once in all listed captures. QEMU used TCG with one CPU; no SMP or physical-hardware behavior is claimed. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
+- The final ARM64 GICv3 baseline used QemuRunner with Cortex-A710, TCG and one CPU. It was sourced from revision `ecc568750485a7389c1ec7f04f91341c7a94f67b`, source diff SHA-256 `6D83BBB9568CC6855E159259C247A11C56F04CADFA8FB62A330F233CAE06680D`, and `SYS\Kernel.bin` SHA-256 `4AEE80D6EE106C41CEF515E2E2554B9F887348B93C619D49E83953121DFDF219`.
+- No task-manifest status or parity gap changed and no follow-up task identifier was added. This extraction remains uncommitted; no commit or push was made.
+
+## KR03 checkpoint — shared timed-wait diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `ecc568750485a7389c1ec7f04f91341c7a94f67b`. Redirected the x64 and ARM64 boot-suite call sites to the existing `Kernel::System::KTest::RunTimedWaitDiagnostics` implementation. After redirected captures passed, removed the duplicate Kernel-local timed-wait fixtures and implementation. Kernel retains the original invocation order and `g_timedWaitDiagnosticsPassed` aggregation. No production clock, timer, or thread-manager behavior changed.
+- Preserved all eight shared S02 diagnostic checks: deadline conversion/overflow, zero-duration and unavailable clock/timer status, block-to-switch wake boundary, early signal, timeout-boundary ordering, cancellation/double-wake, masked-interrupt expiry, and clock-loss wake. All eight markers appeared exactly once in every before-redirect, redirected-with-duplicates, and post-removal capture on both primary architectures.
+- Native Visual Studio 18 Insiders MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, `git diff --check`, and `Tests/run-kernel-regression.ps1 -SelfTest` passed. Existing D9025, LNK4210, and Release LTCG warnings remain.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `439C8290FA5B572CBA679BFDFE8755329764AADB303E82CA6F6EB8C4BC5FE104` | `BFE88F7AA97D823C1ED00EEF644F66C6DC11FC20F073C853C9761788B7D65B40` | PASS | QEMU `max` and `qemu64` PASS |
+| ARM64 | `51DD9B152533603C0D080F26434FC0D8B9ED417F41B9D8495448D7242EF845DD` | `E639F7988390895919A9929DCB3043E5FC43A5760E876EA64A65F719819E2D39` | PASS | QemuRunner GICv2 and GICv3 baseline PASS |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Before redirect | x64 `max` | `20261212-194054-343-max-cc8480eb` | 128/1/0 | PASS |
+| Before redirect | x64 `qemu64` | `20261212-194109-733-qemu64-5ce228a7` | 124/5/0 | PASS |
+| Before redirect | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-194130-503-233241dc` | 59/0/0 | PASS |
+| Before redirect | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-194138-165-f296bf4f` | 59/0/0 | PASS |
+| Redirected, duplicates retained | x64 `max` | `20261212-194359-365-max-f4b6ea12` | 128/1/0 | PASS |
+| Redirected, duplicates retained | x64 `qemu64` | `20261212-194414-399-qemu64-882a745f` | 124/5/0 | PASS |
+| Redirected, duplicates retained | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-194437-194-4b42132d` | 59/0/0 | PASS |
+| Redirected, duplicates retained | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-194441-991-d16a3642` | 59/0/0 | PASS |
+| Post-removal | x64 `max` | `20261212-200137-147-max-072b7f2c` | 128/1/0 | PASS |
+| Post-removal | x64 `qemu64` | `20261212-200152-365-qemu64-b384d1fc` | 124/5/0 | PASS |
+| Post-removal | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-200215-418-78280076` | 59/0/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-200223-008-f120f648` | 59/0/0 | PASS |
+
+- Runtime used QEMU TCG with one CPU; no SMP or physical-hardware behavior is claimed. ARM64 used the existing Visual Studio QemuRunner workflow with Cortex-A710. S02 remains `VERIFIED` as shared x64/ARM64 functionality; this diagnostic-ownership change adds no parity gap or follow-up task. The migration remains uncommitted; no commit or push was made.
+
+## KR03 checkpoint — ThreadManager and ARM64 diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `ecc568750485a7389c1ec7f04f91341c7a94f67b`. Consolidated the x64/ARM64 ThreadManager diagnostic ownership in KTest while retaining its x64-only extended-state result, failure details, capacity progress reporting, result aggregation and scheduler-success-gated cleanup.
+- Redirected the ARM64 context suspend/resume and virtual-memory boot diagnostics to KTest, preserving invocation order and aggregate results. The virtual-memory diagnostic continues to include its kernel-range reservation and user-memory range checks.
+- Redirected ARM64 cooperative-thread lifecycle and timer-preemption diagnostics to KTest. Removed the Kernel-local duplicates only after the redirected-with-duplicates ARM64 GICv2 and GICv3 baseline captures passed. The timer diagnostic retains the original timer-availability gate. Production scheduler, context-switch, timer and virtual-memory implementations were not changed.
+- The final ARM64 GICv2 and GICv3 captures contain the scheduler-stack, failure rollback, guarded-thread-stack, cooperative-thread, timer-preemption, context/thread-coverage, suite and persistent-execution PASS markers exactly once. The final x64 `max` and `qemu64` captures contain all required x64 extended-state markers, suite and persistent-execution markers exactly once.
+- Native Visual Studio 18 Insiders MSBuild 18.14 `Rebuild` passed for all four configurations. `Tests/run-kernel-regression.ps1 -SelfTest` passed, and `git diff --check` passed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build |
+|---|---|---|---|
+| x64 | `891C88285CED7C1F98B597A6C0DFD981B7EF9BF785D622BC835EB080A5DC05B1` | `920869F83BE0801DC34CC40F193D51E6C0DF3427219760004FB9519455EA30BE` | PASS |
+| ARM64 | `169788862412C22318F6E982402E7EEA98D687E8F34E9588CB48E4B8B36FFEDD` | `894C490BAAC58C7FC73492D79A1BD701F18F9AAC28D26C4FF6944D38B7872C61` | PASS |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Redirected, duplicates retained | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-201220-987-a1ca4825` | 59/0/0 | PASS |
+| Redirected, duplicates retained | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-201225-940-a1eb4b67` | 59/0/0 | PASS |
+| Post-removal | ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261212-201351-838-1b58df98` | 59/0/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-201356-850-2dd34a30` | 59/0/0 | PASS |
+| Final source | x64 `max` | `20261212-201441-316-max-435f06d7` | 128/1/0 | PASS |
+| Final source | x64 `qemu64` | `20261212-201456-556-qemu64-4d250877` | 124/5/0 | PASS |
+
+- Existing build warnings remain: x64 D9025 (`/sdl` overridden by `/GS-`), LNK4210 (`.CRT` section), and Release LTCG notices. No warning suppression or security-setting change was made.
+- ARM64 validation used the existing QemuRunner GICv2/GICv3 profiles; x64 used QEMU `max` and `qemu64`. QEMU used TCG with one CPU, so these captures do not establish SMP or physical-hardware behavior. The x64 conditional feature SKIPs are reported by the harness as unsupported; no unsupported feature is treated as PASS.
+- Both primary architectures passed their applicable current-source build and runtime checks. No task-manifest status or parity gap changed, and no follow-up task identifier was added. This extraction remains uncommitted; no commit or push was made.
+
+## KR03 checkpoint — address-space and async-preemption diagnostics
+
+### Migration and verification
+
+- Continued at `HEAD` `ecc568750485a7389c1ec7f04f91341c7a94f67b`, with the prior KR03 changes still uncommitted. Removed the Kernel-local range-reservation, user-memory, ARM64 virtual-memory, and x64 address-space diagnostic bodies after their KTest implementations were active and runtime captures passed. `KrnlMain` retains the KTest invocation order and result aggregation; no production memory-manager behavior changed.
+- Moved the active x64 async-preemption fixtures and runner from `Kernel.cpp` to KTest. Preserved the assembly-backed register/stack test and its layout assertions, timer-preemption checks, asynchronous extended-state diagnostics, deferred-reschedule test, execution-context/accounting checks, failure details, and result markers. Kernel retains the call position and writes the returned result into `g_asyncPreemptionDiagnosticsPassed` for the existing suite aggregation.
+- The async register diagnostic is x64-only because it uses the x64 assembly ABI and `ReadCpuFlagsX64`. ARM64's existing timer-preemption and exception-frame FP/SIMD diagnostics remain active; no ARM64 code or behavior was changed and no parity gap or manifest status was updated.
+- Native Visual Studio MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The final `Kernel.bin` SHA-256 values are:
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build |
+|---|---|---|---|
+| x64 | `964EBF97E79F3F10ED412FD0976FF4A5B5C76BAA282CF348AA9ED7FE28143ACE` | `408BD072B1E715957E6DEA900F38446854D80D8016ADE766552570736D98B0E2` | PASS |
+| ARM64 | `1F972D7FBD772C5D2F265552782F9E0BD7BECC36AF3FAC2B303B54B9290DCE79` | `2F855529B7453333F467E37A34F29D7713E0CA870FFB92D70F48A5DEA27CC78A` | PASS |
+
+| Architecture/profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 QEMU `max` | `20261212-202726-536-max-c99073bc` | 130/1/0 | PASS |
+| x64 QEMU `qemu64` | `20261212-202742-396-qemu64-d5ab4586` | 126/5/0 | PASS |
+| ARM64 QemuRunner GICv2 | `arm64-baseline-gicv2-20261212-202759-437-cb1b20ee` | 59/0/0 | PASS |
+| ARM64 QemuRunner GICv3 | `arm64-baseline-gicv3-20261212-202804-278-e9c8159b` | 59/0/0 | PASS |
+
+- All four runtime profiles passed the regression harness. The x64 captures passed the async-preemption, address-space, suite, and persistent-worker requirements; both ARM64 captures passed the virtual-memory, timer-preemption, context/thread, suite, and persistent-worker requirements. `Tests/run-kernel-regression.ps1 -SelfTest`, Visual Studio `run_build`, and `git diff --check` passed after the code and documentation changes.
+- QEMU/QemuRunner used TCG with one CPU. These results do not establish SMP or physical-hardware behavior. Existing D9025 (`/sdl` overridden by `/GS-`), LNK4210 (`.CRT` section), and Release LTCG notices remain; compiler settings and warning policy were not changed.
+- No task-manifest status, parity gap, or follow-up task identifier changed. The migration remains uncommitted at the same `HEAD`; no commit or push was made.

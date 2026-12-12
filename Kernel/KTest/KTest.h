@@ -1,7 +1,6 @@
 ﻿#pragma once
 
 #include "../TypeDefs.h"
-#include <System/IO/KernelSerial.h>
 #include <System/KernelConsole.h>
 
 namespace Kernel
@@ -50,12 +49,11 @@ namespace Kernel
 			void WriteEarlyResult(const CHAR8* name, const CHAR8* result);
 
 #if defined(_DEBUG)
-			BOOLEAN RunSerialReceiveDiagnostics(Console& console, KernelSerialStatus serialInitializationStatus);
 			BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Console& console);
 			BOOLEAN RunSchedulerStackOwnershipDiagnostic(Console& console);
 			BOOLEAN RunContextSwitchTest(Console& console);
 			BOOLEAN RunTimedWaitDiagnostics(Console& console);
-			BOOLEAN RunThreadManagerDiagnostics(Console& console);
+			BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedStatePassed);
 			BOOLEAN RunKernelRangeReservationDiagnostics(Console& console);
 			BOOLEAN RunUserMemoryRangeDiagnostics(Console& console);
 #if defined(KERNEL_ARCH_ARM64)
@@ -65,6 +63,7 @@ namespace Kernel
 			BOOLEAN RunArm64TimerPreemptionDiagnostics(Console& console, BOOLEAN timerAvailable);
 #endif
 #if defined(KERNEL_ARCH_X64)
+			BOOLEAN RunAsyncPreemptionDiagnostics(Console& console);
 			using GuardedEntryStackInitializationFailureCallback = BOOLEAN (*)(VOID_PTR);
 
 			struct GuardedEntryStackRollbackDiagnosticInputs
@@ -85,7 +84,6 @@ namespace Kernel
 			BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
 				UINT64* userAddressBase);
 			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
-			BOOLEAN RunLocalTimerDiagnostics(Console& console, BOOLEAN* interruptWaitPassed);
 #endif
 #endif
 		}

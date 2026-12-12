@@ -24,6 +24,12 @@
 #include <System/IO/PciEcam.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/AtaPio.h>
+#include "../Diagnostics/ExtendedStateDiagnostics.h"
+
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
+extern "C" UINT64 CDECL ReadCpuFlagsX64();
+#endif
 
 namespace Kernel
 {
@@ -386,57 +392,284 @@ namespace Kernel
 				}
 			}
 
-			BOOLEAN RunSerialReceiveDiagnostics(Console& console,
-				KernelSerialStatus serialInitializationStatus)
-			{
-				const CHAR8* unavailableResult = nullptr;
 #if defined(KERNEL_ARCH_X64)
-				unavailableResult = u8"SKIP (COM1 unavailable)";
-#elif defined(KERNEL_ARCH_ARM64)
-				unavailableResult = u8"SKIP (PL011 unavailable)";
-#endif
-				if (!KernelSerial::IsInitialized() &&
-					serialInitializationStatus == KernelSerialStatus::UnsupportedDevice)
+			namespace
+			{
+				struct AsyncRegisterDiagnosticState
 				{
-					WriteResult(console, u8"serial polling receive capability, empty state, and input validation",
-						unavailableResult);
-					return TRUE;
+					volatile UINT64 Counts[2]{};
+					UINT64 RegisterResults[2]{};
+					UINT64 SavedFlags[2]{};
+					UINT64 PeerProgressAtFinish[2]{};
+					UINT64 StackResults[2]{};
+					UINT64 InitialFlags[2]{};
+					volatile UINT64 Ready[2]{};
+					UINT64 BarrierResults[2]{};
+				};
+
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, RegisterResults) == 16);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, SavedFlags) == 32);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, PeerProgressAtFinish) == 48);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, StackResults) == 64);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, InitialFlags) == 80);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, Ready) == 96);
+				static_assert(__builtin_offsetof(AsyncRegisterDiagnosticState, BarrierResults) == 112);
+
+				struct AsyncRegisterDiagnosticThreadArgument
+				{
+					AsyncRegisterDiagnosticState* State = nullptr;
+					UINTN ThreadIndex = 0;
+				};
+
+				struct DeferredPreemptionDiagnosticState
+				{
+					volatile BOOLEAN PeerReady = FALSE;
+					volatile BOOLEAN LockHeld = FALSE;
+					volatile BOOLEAN LockEverHeld = FALSE;
+					volatile BOOLEAN HolderDone = FALSE;
+					volatile BOOLEAN HolderTimingPassed = FALSE;
+					volatile BOOLEAN PeerTimedOut = FALSE;
+					volatile UINT64 PeerProgress = 0;
+					volatile UINT64 ProgressWhileHeld = 0;
+					volatile UINT64 ProgressAfterRelease = 0;
+				};
+
+				BOOLEAN WaitForAsyncDiagnosticTimerTicks(UINT64 durationTicks)
+				{
+					UINT64 startTicks = 0;
+					if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&startTicks) !=
+						Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+						return FALSE;
+
+					UINT64 currentTicks = startTicks;
+					for (UINTN spin = 0; spin < 100000000; ++spin)
+					{
+						if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) !=
+							Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+							return FALSE;
+						if (currentTicks >= startTicks && currentTicks - startTicks >= durationTicks)
+							return TRUE;
+					}
+					return FALSE;
 				}
 
-				BOOLEAN receiveSupported = FALSE;
-				const auto receiveSupportStatus = KernelSerial::IsReceiveSupported(&receiveSupported);
-				if (receiveSupportStatus == KernelSerialStatus::UnsupportedDevice && !receiveSupported)
+				void AsyncRegisterDiagnosticEntry(VOID_PTR argument)
 				{
-					WriteResult(console, u8"serial polling receive capability, empty state, and input validation",
-						unavailableResult);
-					return TRUE;
+					auto* threadArgument = static_cast<AsyncRegisterDiagnosticThreadArgument*>(argument);
+					if (threadArgument == nullptr || threadArgument->State == nullptr || threadArgument->ThreadIndex > 1)
+						return;
+					threadArgument->State->InitialFlags[threadArgument->ThreadIndex] = ReadCpuFlagsX64();
+					RunAsyncRegisterDiagnostic(threadArgument->State, threadArgument->ThreadIndex);
 				}
-				const auto receiveInitializeStatus = receiveSupportStatus == KernelSerialStatus::Success && receiveSupported
-					? KernelSerial::InitializeReceive() : receiveSupportStatus;
-				UINT8 receivedByte = 0xA5;
-				UINT8 receiveErrors = 0xFF;
-				const auto emptyReadStatus = receiveInitializeStatus == KernelSerialStatus::Success
-					? KernelSerial::TryReadByte(&receivedByte, &receiveErrors) : receiveInitializeStatus;
-				UINTN zeroLengthRead = 1;
-				UINTN invalidRead = 0;
-				const auto zeroLengthStatus = KernelSerial::Read(nullptr, 0, &zeroLengthRead);
-				const auto invalidReadStatus = KernelSerial::Read(nullptr, 1, &invalidRead);
-				const auto invalidByteStatus = KernelSerial::TryReadByte(nullptr);
-				KernelSerialCapabilities receiveCapabilities{};
-				const auto capabilityStatus = KernelSerial::GetCapabilities(&receiveCapabilities);
-				const BOOLEAN passed = receiveInitializeStatus == KernelSerialStatus::Success &&
-					emptyReadStatus == KernelSerialStatus::ReceiveBufferEmpty &&
-					receivedByte == 0 && receiveErrors == 0 &&
-					zeroLengthStatus == KernelSerialStatus::Success && zeroLengthRead == 0 &&
-					invalidReadStatus == KernelSerialStatus::InvalidParameters &&
-					invalidByteStatus == KernelSerialStatus::InvalidParameters &&
-					capabilityStatus == KernelSerialStatus::Success &&
-					receiveCapabilities.ReceiveSupported && receiveCapabilities.ReceiveEnabled &&
-					receiveCapabilities.PollingSupported;
-				WriteResult(console, u8"serial polling receive capability, empty state, and input validation",
-					passed ? u8"PASS" : u8"FAIL");
-				return passed;
+
+				void DeferredPreemptionLockWait(VOID_PTR argument)
+				{
+					auto* state = static_cast<DeferredPreemptionDiagnosticState*>(argument);
+					if (state == nullptr)
+						return;
+					state->LockHeld = TRUE;
+					state->LockEverHeld = TRUE;
+					state->HolderTimingPassed = WaitForAsyncDiagnosticTimerTicks(3);
+					state->ProgressWhileHeld = state->PeerProgress;
+					state->LockHeld = FALSE;
+				}
+
+				void DeferredPreemptionHolderDiagnosticEntry(VOID_PTR argument)
+				{
+					auto* state = static_cast<DeferredPreemptionDiagnosticState*>(argument);
+					if (state == nullptr)
+						return;
+					for (UINTN spin = 0; spin < 100000000 && !state->PeerReady; ++spin)
+						;
+					if (!state->PeerReady)
+					{
+						state->HolderDone = TRUE;
+						return;
+					}
+
+					const auto lockStatus = Kernel::System::Processes::ThreadManager::RunWithSpinLockForTesting(
+						&DeferredPreemptionLockWait, state);
+					if (lockStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+					{
+						state->HolderDone = TRUE;
+						return;
+					}
+
+					UINT64 startTicks = 0;
+					UINT64 currentTicks = 0;
+					if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&startTicks) ==
+						Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+					{
+						for (UINTN spin = 0; spin < 100000000 && state->PeerProgress == 0; ++spin)
+						{
+							if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) !=
+								Kernel::System::Interrupts::InterruptArchitectureStatus::Success ||
+								(currentTicks >= startTicks && currentTicks - startTicks >= 5))
+								break;
+						}
+					}
+					state->ProgressAfterRelease = state->PeerProgress;
+					state->HolderDone = TRUE;
+				}
+
+				void DeferredPreemptionPeerDiagnosticEntry(VOID_PTR argument)
+				{
+					auto* state = static_cast<DeferredPreemptionDiagnosticState*>(argument);
+					if (state == nullptr)
+						return;
+					state->PeerReady = TRUE;
+					for (UINTN spin = 0; spin < 100000000 && !state->HolderDone; ++spin)
+					{
+						if (state->LockEverHeld && !state->LockHeld)
+							++state->PeerProgress;
+					}
+					if (!state->HolderDone)
+						state->PeerTimedOut = TRUE;
+				}
 			}
+
+			BOOLEAN RunAsyncPreemptionDiagnostics(Console& console)
+			{
+				using Kernel::System::Processes::KernelThreadId;
+				using Kernel::System::Processes::KernelThreadInformation;
+				using Kernel::System::Processes::KernelThreadState;
+				using Kernel::System::Processes::ThreadManager;
+				using Kernel::System::Processes::ThreadManagerStatus;
+
+				AsyncRegisterDiagnosticState registerState{};
+				AsyncRegisterDiagnosticThreadArgument registerArguments[2] =
+				{
+					{ &registerState, 0 },{ &registerState, 1 }
+				};
+				KernelThreadId registerThreadIds[2]{};
+				const ThreadManagerStatus registerCreateStatus = ThreadManager::CreateKernelThread(
+					&AsyncRegisterDiagnosticEntry, &registerArguments[0], &registerThreadIds[0]);
+				const ThreadManagerStatus registerSecondCreateStatus = registerCreateStatus == ThreadManagerStatus::Success
+					? ThreadManager::CreateKernelThread(&AsyncRegisterDiagnosticEntry,
+						&registerArguments[1], &registerThreadIds[1]) : registerCreateStatus;
+				const ThreadManagerStatus registerRunStatus = registerCreateStatus == ThreadManagerStatus::Success
+					? ThreadManager::Run() : registerCreateStatus;
+				BOOLEAN registerReleasePassed = TRUE;
+				for (UINTN index = 0; index < 2; ++index)
+				{
+					KernelThreadInformation information{};
+					const ThreadManagerStatus informationStatus = registerThreadIds[index] != 0
+						? ThreadManager::GetInformation(registerThreadIds[index], &information)
+						: ThreadManagerStatus::InvalidThread;
+					const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
+						information.State == KernelThreadState::Terminated
+						? ThreadManager::Release(registerThreadIds[index]) : ThreadManagerStatus::InvalidState;
+					registerReleasePassed = registerReleasePassed && releaseStatus == ThreadManagerStatus::Success;
+				}
+				const BOOLEAN registerAndStackStatePassed = registerCreateStatus == ThreadManagerStatus::Success &&
+					registerSecondCreateStatus == ThreadManagerStatus::Success && registerRunStatus == ThreadManagerStatus::Success &&
+					registerReleasePassed && registerState.Counts[0] != 0 && registerState.Counts[1] != 0 &&
+					registerState.PeerProgressAtFinish[0] != 0 && registerState.PeerProgressAtFinish[1] != 0 &&
+					registerState.Ready[0] == 1 && registerState.Ready[1] == 1 &&
+					registerState.BarrierResults[0] == 1 && registerState.BarrierResults[1] == 1 &&
+					registerState.RegisterResults[0] == 1 && registerState.RegisterResults[1] == 1 &&
+					registerState.StackResults[0] == 1 && registerState.StackResults[1] == 1 &&
+					(registerState.InitialFlags[0] & (1ULL << 9)) != 0 &&
+					(registerState.InitialFlags[1] & (1ULL << 9)) != 0 &&
+					(registerState.SavedFlags[0] & ((1ULL << 0) | (1ULL << 10))) == ((1ULL << 0) | (1ULL << 10)) &&
+					(registerState.SavedFlags[1] & ((1ULL << 0) | (1ULL << 10))) == ((1ULL << 0) | (1ULL << 10));
+				WriteResult(console, u8"timer preemption preserves GPRs, RFLAGS, and stack state while both CPU-bound threads progress",
+					registerAndStackStatePassed ? u8"PASS" : u8"FAIL");
+				if (!registerAndStackStatePassed)
+				{
+					WriteDiagnosticText(console, u8"[KTEST detail] async register run/status=");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(registerRunStatus));
+					WriteDiagnosticText(console, u8" counts=");
+					WriteDiagnosticHex64(console, registerState.Counts[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.Counts[1]);
+					WriteDiagnosticText(console, u8" peers=");
+					WriteDiagnosticHex64(console, registerState.PeerProgressAtFinish[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.PeerProgressAtFinish[1]);
+					WriteDiagnosticText(console, u8" ready=");
+					WriteDiagnosticHex64(console, registerState.Ready[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.Ready[1]);
+					WriteDiagnosticText(console, u8" barrier=");
+					WriteDiagnosticHex64(console, registerState.BarrierResults[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.BarrierResults[1]);
+					WriteDiagnosticText(console, u8" results=");
+					WriteDiagnosticHex64(console, registerState.RegisterResults[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.RegisterResults[1]);
+					WriteDiagnosticText(console, u8" flags=");
+					WriteDiagnosticHex64(console, registerState.SavedFlags[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.SavedFlags[1]);
+					WriteDiagnosticText(console, u8" stacks=");
+					WriteDiagnosticHex64(console, registerState.StackResults[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.StackResults[1]);
+					WriteDiagnosticText(console, u8" initial-flags=");
+					WriteDiagnosticHex64(console, registerState.InitialFlags[0]);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, registerState.InitialFlags[1]);
+					WriteDiagnosticText(console, u8"\r\n");
+				}
+
+				const BOOLEAN extendedStatePassed =
+					Kernel::System::Diagnostics::RunAsyncExtendedStateDiagnostics(console);
+
+				DeferredPreemptionDiagnosticState deferredState{};
+				KernelThreadId deferredThreadIds[2]{};
+				const ThreadManagerStatus deferredCreateStatus = ThreadManager::CreateKernelThread(
+					&DeferredPreemptionHolderDiagnosticEntry, &deferredState, &deferredThreadIds[0]);
+				const ThreadManagerStatus deferredSecondCreateStatus = deferredCreateStatus == ThreadManagerStatus::Success
+					? ThreadManager::CreateKernelThread(&DeferredPreemptionPeerDiagnosticEntry,
+						&deferredState, &deferredThreadIds[1]) : deferredCreateStatus;
+				const ThreadManagerStatus deferredRunStatus = deferredCreateStatus == ThreadManagerStatus::Success
+					? ThreadManager::Run() : deferredCreateStatus;
+				BOOLEAN deferredReleasePassed = TRUE;
+				for (UINTN index = 0; index < 2; ++index)
+				{
+					KernelThreadInformation information{};
+					const ThreadManagerStatus informationStatus = deferredThreadIds[index] != 0
+						? ThreadManager::GetInformation(deferredThreadIds[index], &information)
+						: ThreadManagerStatus::InvalidThread;
+					const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
+						information.State == KernelThreadState::Terminated
+						? ThreadManager::Release(deferredThreadIds[index]) : ThreadManagerStatus::InvalidState;
+					deferredReleasePassed = deferredReleasePassed && releaseStatus == ThreadManagerStatus::Success;
+				}
+				const BOOLEAN deferredPreemptionPassed = deferredCreateStatus == ThreadManagerStatus::Success &&
+					deferredSecondCreateStatus == ThreadManagerStatus::Success && deferredRunStatus == ThreadManagerStatus::Success &&
+					deferredReleasePassed && deferredState.HolderTimingPassed && deferredState.ProgressWhileHeld == 0 &&
+					deferredState.ProgressAfterRelease != 0 && !deferredState.PeerTimedOut;
+				WriteResult(console, u8"reschedule is deferred while a spinlock is held and honored after release",
+					deferredPreemptionPassed ? u8"PASS" : u8"FAIL");
+				if (!deferredPreemptionPassed)
+				{
+					WriteDiagnosticText(console, u8"[KTEST detail] deferred run/status=");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(deferredRunStatus));
+					WriteDiagnosticText(console, u8" holder-ticks=");
+					WriteDiagnosticHex64(console, deferredState.HolderTimingPassed);
+					WriteDiagnosticText(console, u8" progress-held/after=");
+					WriteDiagnosticHex64(console, deferredState.ProgressWhileHeld);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, deferredState.ProgressAfterRelease);
+					WriteDiagnosticText(console, u8" timeout=");
+					WriteDiagnosticHex64(console, deferredState.PeerTimedOut);
+					WriteDiagnosticText(console, u8"\r\n");
+				}
+
+				const BOOLEAN accountingPassed = ThreadManager::VerifyPreemptionAccountingForTesting();
+				WriteResult(console, u8"nested preemption-disable and interrupt-nesting accounting",
+					accountingPassed ? u8"PASS" : u8"FAIL");
+				const BOOLEAN executionContextPassed = ThreadManager::VerifyExecutionContextForTesting();
+				WriteResult(console, u8"execution-context classification and dispatch restrictions",
+					executionContextPassed ? u8"PASS" : u8"FAIL");
+
+				return registerAndStackStatePassed && extendedStatePassed && deferredPreemptionPassed &&
+					accountingPassed && executionContextPassed;
+			}
+#endif
 
 			BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Console& console)
 			{
@@ -822,12 +1055,16 @@ namespace Kernel
 			}
 
 
-			BOOLEAN RunThreadManagerDiagnostics(Console& console)
+			BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedStatePassed)
 			{
 				using namespace Kernel::System::Processes;
 				using Kernel::System::Processes::ThreadManager;
 				using Kernel::System::Processes::ThreadManagerStatus;
 				const BOOLEAN schedulerStackRollbackPassed = RunSchedulerStackAllocationRollbackDiagnostic(console);
+				threadExtendedStatePassed = TRUE;
+#if defined(KERNEL_ARCH_X64)
+				threadExtendedStatePassed = Kernel::System::Diagnostics::RunThreadExtendedStateDiagnostics(console);
+#endif
 
 				ThreadManagerDiagnosticState firstState{}, secondState{};
 				KernelThreadId firstId = 0, secondId = 0;
@@ -929,6 +1166,32 @@ namespace Kernel
 					secondRelease == ThreadManagerStatus::Success;
 				WriteResult(console, u8"thread manager cooperative create, yield, and reap",
 					yieldPassed ? u8"PASS" : u8"FAIL");
+				if (!yieldPassed)
+				{
+					WriteDiagnosticText(console, u8"[KTEST detail] create/run/statuses=");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(firstCreateStatus));
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(secondCreateStatus));
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(runStatus));
+					WriteDiagnosticText(console, u8" thread-results=");
+					WriteDiagnosticHex64(console, firstState.EntryCount);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, firstState.ResumeCount);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(firstState.YieldStatus));
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, secondState.EntryCount);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, secondState.ResumeCount);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, static_cast<UINT64>(secondState.YieldStatus));
+					WriteDiagnosticText(console, u8" guards=");
+					WriteDiagnosticHex64(console, guardedStacksPassed);
+					WriteDiagnosticText(console, u8"/");
+					WriteDiagnosticHex64(console, schedulerStackGuarded);
+					WriteDiagnosticText(console, u8"\r\n");
+				}
 
 				KernelEvent event{};
 				ThreadEventDiagnosticState eventState{};
@@ -1069,16 +1332,31 @@ namespace Kernel
 						&capacityIds[capacityCount]);
 					if (capacityCreateStatus != ThreadManagerStatus::Success)
 						break;
+					if ((capacityCount + 1) % 8 == 0)
+					{
+						WriteDiagnosticText(console, u8"[KTEST detail] capacity threads created: ");
+						WriteDiagnosticHex64(console, capacityCount + 1);
+						WriteDiagnosticText(console, u8"\r\n");
+					}
 				}
 				KernelThreadId overflowId = 0;
 				const ThreadManagerStatus overflowStatus = capacityCount == ThreadManager::MaximumThreadCount
 					? ThreadManager::CreateKernelThread(&NoopThreadDiagnosticEntry, nullptr, &overflowId)
 					: capacityCreateStatus;
+				WriteDiagnosticText(console, u8"[KTEST detail] capacity scheduler starting\r\n");
 				const ThreadManagerStatus capacityRunStatus = capacityCount != 0 ? ThreadManager::Run() : capacityCreateStatus;
+				WriteDiagnosticText(console, u8"[KTEST detail] capacity scheduler status: ");
+				WriteDiagnosticHex64(console, static_cast<UINT64>(capacityRunStatus));
+				WriteDiagnosticText(console, u8"\r\n");
 				BOOLEAN capacityReleasePassed = capacityRunStatus == ThreadManagerStatus::Success;
 				for (UINTN index = 0; index < capacityCount; ++index)
-					capacityReleasePassed = ThreadManager::Release(capacityIds[index]) == ThreadManagerStatus::Success &&
-						capacityReleasePassed;
+				{
+					const ThreadManagerStatus releaseStatus = capacityRunStatus == ThreadManagerStatus::Success
+						? ThreadManager::Release(capacityIds[index]) : capacityRunStatus;
+					capacityReleasePassed = releaseStatus == ThreadManagerStatus::Success && capacityReleasePassed;
+					if ((index + 1) % 16 == 0)
+						WriteDiagnosticText(console, u8"[KTEST detail] capacity threads released\r\n");
+				}
 				const BOOLEAN capacityPassed = capacityCount == ThreadManager::MaximumThreadCount &&
 					capacityCreateStatus == ThreadManagerStatus::Success &&
 					overflowStatus == ThreadManagerStatus::CapacityExceeded && overflowId == 0 && capacityReleasePassed;
@@ -2068,6 +2346,20 @@ namespace Kernel
 					releaseRangeStatus == VirtualMemoryStatus::Success && !range.IsValid();
 				const BOOLEAN kernelPageFreed = kernelPage != nullptr && (!mappedKernelPage ||
 					kernelPageUnmapped) && PageAllocator::FreePages(kernelPage, 1) == Status::Success;
+				WriteResult(console, u8"kernel range rejects executable stack mappings",
+					wxKernelRejected ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"kernel virtual-range mapping rejects cross-boundary index",
+					boundaryRejected ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"duplicate kernel-page mapping rejected",
+					duplicateMapRejected ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"kernel stack mapping and guard pages",
+					kernelPageAccessible && lowerGuardUnmapped && upperGuardUnmapped ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"mapped kernel range cannot be reclaimed",
+					mappedRangeProtected ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"supervisor kernel mapping shared across address spaces",
+					rangeShared && sharedWriteVisible ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"kernel page unmap and range reclamation",
+					kernelPageUnmapped && rangeReleased && kernelPageFreed ? u8"PASS" : u8"FAIL");
 				WriteResult(console, u8"kernel mapping, guard pages, shared address-space visibility, and reclamation",
 					wxKernelRejected && boundaryRejected && lowerGuardUnmapped && upperGuardUnmapped &&
 					duplicateMapRejected && kernelPageAccessible && rangeShared && sharedWriteVisible && mappedRangeProtected &&
@@ -2152,6 +2444,26 @@ namespace Kernel
 					stackUnmappedStatus == VirtualMemoryStatus::AddressNotMapped && stackCleanupComplete && passed;
 				passed = RunKernelRangeReservationDiagnostics(console) && passed;
 				passed = RunUserMemoryRangeDiagnostics(console) && passed;
+				KernelStack partialFailureStack;
+				const Status pageFailureInjectionStatus = PageAllocator::FailPageAllocationAfterForTesting(1);
+				const KernelStackStatus partialFailureStatus = pageFailureInjectionStatus == Status::Success
+					? partialFailureStack.Allocate(2 * VirtualMemoryPageSize) : KernelStackStatus::NotInitialized;
+				PageAllocator::ClearPageAllocationFailureForTesting();
+				const BOOLEAN partialFailureRolledBack = pageFailureInjectionStatus == Status::Success &&
+					partialFailureStatus == KernelStackStatus::OutOfMemory && !partialFailureStack.HasResources();
+				const KernelStackStatus partialFailureCleanupStatus = partialFailureStack.HasResources()
+					? partialFailureStack.Release() : KernelStackStatus::Success;
+				KernelStack recoveryStack;
+				const KernelStackStatus recoveryAllocationStatus = recoveryStack.Allocate(2 * VirtualMemoryPageSize);
+				const KernelStackStatus recoveryReleaseStatus = recoveryAllocationStatus == KernelStackStatus::Success
+					? recoveryStack.Release() : KernelStackStatus::InvalidParameters;
+				const BOOLEAN partialFailurePassed = partialFailureRolledBack &&
+					partialFailureCleanupStatus == KernelStackStatus::Success &&
+					recoveryAllocationStatus == KernelStackStatus::Success &&
+					recoveryReleaseStatus == KernelStackStatus::Success && !recoveryStack.HasResources();
+				WriteResult(console, u8"partial guarded stack allocation failure reclaims mappings and pages",
+					partialFailurePassed ? u8"PASS" : u8"FAIL");
+				passed = partialFailurePassed && passed;
 
 				UserPage wxPage;
 				const BOOLEAN wxAllocated = PageAllocator::AllocateUserPage(wxPage) == Status::Success;
@@ -2186,14 +2498,23 @@ namespace Kernel
 				const VirtualMemoryStatus switchStatus = userMapped
 					? VirtualMemoryManager::SwitchAddressSpace(addressSpace) : VirtualMemoryStatus::InvalidParameters;
 				const UINT64 activeRoot = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
-				const BOOLEAN pageVisible = switchStatus == VirtualMemoryStatus::Success && activeRoot != 0 &&
-					activeRoot != kernelRootBeforeSwitch &&
+				const BOOLEAN switched = switchStatus == VirtualMemoryStatus::Success && activeRoot != 0 &&
+					activeRoot != kernelRootBeforeSwitch && VirtualMemoryManager::GetCurrentPageTableRoot() == activeRoot;
+				const BOOLEAN pageVisible = switched &&
 					*reinterpret_cast<volatile const UINT8*>(static_cast<UINTN>(base)) == 0xA5;
+				const BOOLEAN cr3Matches = switched &&
+					activeRoot == VirtualMemoryManager::GetCurrentPageTableRoot();
+				WriteResult(console, u8"user-page mapping and physical translation",
+					translationMatches ? u8"PASS" : u8"FAIL");
+				WriteResult(console, u8"address-space switch and mapped-page access",
+					pageVisible && cr3Matches ? u8"PASS" : u8"FAIL");
 				const VirtualMemoryStatus unmapUserStatus = userMapped
 					? VirtualMemoryManager::UnmapUserPage(addressSpace, base) : VirtualMemoryStatus::InvalidParameters;
 				const BOOLEAN staleTranslationRejected = unmapUserStatus == VirtualMemoryStatus::Success &&
 					VirtualMemoryManager::TranslateUserAddress(addressSpace, base, &translatedAddress) ==
 					VirtualMemoryStatus::AddressNotMapped;
+				WriteResult(console, u8"active unmap and stale-translation rejection",
+					staleTranslationRejected ? u8"PASS" : u8"FAIL");
 				const BOOLEAN returnedToKernel = VirtualMemoryManager::SwitchToKernelAddressSpace() ==
 					VirtualMemoryStatus::Success &&
 					(ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF)) ==
@@ -2202,6 +2523,8 @@ namespace Kernel
 					? VirtualMemoryManager::DestroyAddressSpace(addressSpace) : VirtualMemoryStatus::AddressSpaceActive;
 				const BOOLEAN addressSpaceDestroyed = destroyStatus == VirtualMemoryStatus::Success &&
 					!addressSpace.IsInitialized();
+				WriteResult(console, u8"kernel-root restore and address-space destroy",
+					returnedToKernel && addressSpaceDestroyed ? u8"PASS" : u8"FAIL");
 				WriteResult(console, u8"user mapping, translation, address-space switch, and cleanup",
 					translationMatches && pageVisible && staleTranslationRejected && returnedToKernel && addressSpaceDestroyed
 					? u8"PASS" : u8"FAIL");
@@ -2420,77 +2743,6 @@ namespace Kernel
 					writePageReleased && otherScopeDenied && otherProcessDenied && otherProcessPageReleased &&
 					mappedAndTranslated && unmapStatus == ProcessStatus::Success && revokedGrantDenied &&
 					expiredDenied && destroyed && otherProcessDestroyed;
-			}
-
-
-			BOOLEAN RunLocalTimerDiagnostics(Console& console, BOOLEAN* interruptWaitPassed)
-			{
-				if (interruptWaitPassed == nullptr)
-				{
-					WriteResult(console, u8"PIT-calibrated local APIC periodic timer", u8"FAIL (invalid output)");
-					return FALSE;
-				}
-				using Kernel::System::Interrupts::InterruptArchitecture;
-				const auto startStatus = InterruptArchitecture::StartPeriodicLocalTimer(100);
-				const BOOLEAN timerStartedHere = startStatus ==
-					Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-				if (!timerStartedHere && startStatus !=
-					Kernel::System::Interrupts::InterruptArchitectureStatus::TimerAlreadyRunning)
-				{
-					WriteResult(console, u8"PIT-calibrated local APIC periodic timer", u8"FAIL (setup)");
-					return FALSE;
-				}
-
-				UINT64 initialTicks = 0;
-				UINT64 currentTicks = 0;
-				BOOLEAN ticksReadable = InterruptArchitecture::ReadLocalTimerTicks(&initialTicks) ==
-					Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-				InterruptArchitecture::EnableInterrupts();
-				for (UINTN spin = 0; ticksReadable && spin < 100000000 && currentTicks < initialTicks + 2; ++spin)
-					ticksReadable = InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) ==
-						Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-
-				const BOOLEAN ticksDelivered = ticksReadable && currentTicks >= initialTicks + 2;
-				BOOLEAN atomicWaitPassed = FALSE;
-				if (ticksDelivered)
-				{
-					using Kernel::System::Architecture::CpuArchitecture;
-					using Kernel::System::Architecture::CpuArchitectureStatus;
-					using Kernel::System::Architecture::CpuInterruptState;
-					CpuInterruptState beforeWaitState{};
-					const BOOLEAN beforeStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&beforeWaitState) ==
-						CpuArchitectureStatus::Success;
-					UINT64 ticksBeforeWait = 0;
-					const BOOLEAN ticksBeforeReadable = beforeStateSaved &&
-						InterruptArchitecture::ReadLocalTimerTicks(&ticksBeforeWait) ==
-						Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-					const auto waitStatus = ticksBeforeReadable ? CpuArchitecture::EnableInterruptsAndWait()
-						: CpuArchitectureStatus::InvalidParameters;
-					CpuInterruptState wakeState{};
-					const BOOLEAN wakeStateSaved = waitStatus == CpuArchitectureStatus::Success &&
-						CpuArchitecture::SaveAndDisableInterrupts(&wakeState) == CpuArchitectureStatus::Success;
-					const BOOLEAN interruptsEnabledOnWake = wakeStateSaved && (wakeState.Value & 0x200) != 0;
-					UINT64 ticksAfterWait = 0;
-					const BOOLEAN ticksAfterReadable = wakeStateSaved &&
-						InterruptArchitecture::ReadLocalTimerTicks(&ticksAfterWait) ==
-						Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-					if (wakeStateSaved)
-						CpuArchitecture::RestoreInterrupts(wakeState);
-					if (beforeStateSaved)
-						CpuArchitecture::RestoreInterrupts(beforeWaitState);
-					atomicWaitPassed = ticksBeforeReadable && waitStatus == CpuArchitectureStatus::Success &&
-						wakeStateSaved && interruptsEnabledOnWake && ticksAfterReadable && ticksAfterWait > ticksBeforeWait;
-				}
-				*interruptWaitPassed = atomicWaitPassed;
-				WriteResult(console, u8"atomic x86/x64 enable-and-wait wakes on APIC timer",
-					atomicWaitPassed ? u8"PASS" : u8"FAIL");
-				const auto stopStatus = timerStartedHere ? InterruptArchitecture::StopPeriodicLocalTimer()
-					: Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-				const BOOLEAN timerPassed = ticksDelivered &&
-					stopStatus == Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-				WriteResult(console, u8"PIT-calibrated local APIC periodic timer",
-					timerPassed ? u8"PASS (two ticks)" : u8"FAIL (interrupt or shutdown)");
-				return timerPassed;
 			}
 #endif
 #endif
