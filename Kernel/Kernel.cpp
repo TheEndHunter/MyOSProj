@@ -1,4 +1,4 @@
-// Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
+﻿// Kernel.cpp : This file contains the 'KrnlMain' function. Program execution begins and ends there.
 
 #include "TypeDefs.h"
 #include "Kernel.h"
@@ -31,52 +31,18 @@
 #include <System/IO/FileSystems/FAT.h>
 #include <System/IO/FileSystems/Ext.h>
 #include <FileSystem/VirtualFileSystem.h>
+#include "Diagnostics/FreestandingRuntimeDiagnostics.h"
 #include "Diagnostics/StorageDiagnostics.h"
-
-#if defined(_MSC_VER) && defined(CRT_FORMAT_PE)
-#pragma section(".CRT$XIB", long, read)
+#include "Diagnostics/FilesystemDiagnostics.h"
+#include "Diagnostics/ExtendedStateDiagnostics.h"
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
+extern "C" UINT64 CDECL ReadCpuFlagsX64();
 #endif
-
-
 
 #if defined(_DEBUG)
-static UINT32 g_crtInitializationProbeCount = 0;
-static UINT32 g_crtInitializationPhase = 0;
 static BOOLEAN g_freestandingRuntimeDiagnosticsPassed = FALSE;
 static BOOLEAN g_timedWaitDiagnosticsPassed = FALSE;
-
-extern "C" int CDECL KernelCrtRecordPreinitializer()
-{
-	if (g_crtInitializationPhase != 0)
-	{
-		g_crtInitializationPhase = 3;
-		return 1;
-	}
-	g_crtInitializationPhase = 1;
-	return 0;
-}
-
-extern "C"
-{
-	CRT_ALLOCATE(".CRT$XIB") CRT_PIFV KernelCrtPreinitializerProbe = &KernelCrtRecordPreinitializer;
-}
-
-#if defined(_M_IX86)
-#pragma comment(linker, "/include:_KernelCrtPreinitializerProbe")
-#else
-#pragma comment(linker, "/include:KernelCrtPreinitializerProbe")
-#endif
-
-struct CrtInitializationProbe
-{
-	CrtInitializationProbe()
-	{
-		++g_crtInitializationProbeCount;
-		g_crtInitializationPhase = g_crtInitializationPhase == 1 ? 2 : 3;
-	}
-};
-
-static CrtInitializationProbe g_crtInitializationProbe;
 #endif
 
 namespace
@@ -483,11 +449,6 @@ namespace
 	void WriteDecimal(Kernel::System::Console& console, UINTN value);
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-	constexpr UINTN ExtendedStateDiagnosticVector = 0xF1;
-	constexpr UINTN VfsDiagnosticEntryCapacity = 64;
-	Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticEntries[VfsDiagnosticEntryCapacity]{};
-	Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticNestedEntries[VfsDiagnosticEntryCapacity]{};
-	volatile UINTN g_extendedStateInterruptCount = 0;
 	BOOLEAN g_extendedStateDiagnosticsPassed = FALSE;
 	BOOLEAN g_addressSpaceDiagnosticsPassed = FALSE;
 	BOOLEAN g_capabilityDiagnosticsPassed = FALSE;
@@ -524,12 +485,6 @@ namespace
 				request.ResourceId == g_capabilityDiagnosticAddressC);
 	}
 
-	void ExtendedStateDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
-{
-		g_extendedStateInterruptCount = g_extendedStateInterruptCount + 1;
-		ClobberKernelExtendedState();
-	}
-
 	struct AsyncRegisterDiagnosticState
 	{
 		volatile UINT64 Counts[2]{};
@@ -556,26 +511,6 @@ namespace
 		UINTN ThreadIndex = 0;
 	};
 
-	struct AsyncExtendedStateDiagnosticState
-	{
-		volatile UINT64 Progress[2]{};
-		UINT64 PeerProgressAtFinish[2]{};
-		volatile UINT64 Ready[2]{};
-		volatile UINT64 Finished[2]{};
-		UINT32 Results[2]{};
-	};
-	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Progress) == 0);
-	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, PeerProgressAtFinish) == 16);
-	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Ready) == 32);
-	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Finished) == 48);
-	static_assert(__builtin_offsetof(AsyncExtendedStateDiagnosticState, Results) == 64);
-
-	struct AsyncExtendedStateDiagnosticThreadArgument
-	{
-		AsyncExtendedStateDiagnosticState* State = nullptr;
-		UINTN ThreadIndex = 0;
-	};
-
 	struct DeferredPreemptionDiagnosticState
 	{
 		volatile BOOLEAN PeerReady = FALSE;
@@ -590,16 +525,6 @@ namespace
 	};
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-	void ThreadExtendedStateDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* threadArgument = static_cast<Kernel::System::KTest::ThreadExtendedStateDiagnosticThreadArgument*>(argument);
-		if (threadArgument == nullptr || threadArgument->State == nullptr ||
-			threadArgument->Pattern == 0 || threadArgument->Pattern > 2)
-			return;
-		threadArgument->State->Results[threadArgument->Pattern - 1] =
-			RunX64NonvolatileStatePattern(&YieldForExtendedStateDiagnostic);
-	}
-
 	BOOLEAN WaitForAsyncDiagnosticTimerTicks(UINT64 durationTicks)
 	{
 		UINT64 startTicks = 0;
@@ -617,15 +542,6 @@ namespace
 				return TRUE;
 		}
 		return FALSE;
-	}
-
-	void AsyncExtendedStateDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* threadArgument = static_cast<AsyncExtendedStateDiagnosticThreadArgument*>(argument);
-		if (threadArgument == nullptr || threadArgument->State == nullptr || threadArgument->ThreadIndex > 1)
-			return;
-		threadArgument->State->Results[threadArgument->ThreadIndex] =
-			RunAsyncExtendedStateDiagnostic(threadArgument->State, threadArgument->ThreadIndex);
 	}
 
 	void AsyncRegisterDiagnosticEntry(VOID_PTR argument)
@@ -1868,75 +1784,6 @@ namespace
 			executablePermissions && decommitted && recommittedPagesMapped && recommitZeroFilled && cleanupPassed;
 	}
 
-	BOOLEAN RunFreestandingRuntimeDiagnostics(Kernel::System::Console& console)
-	{
-		const int repeatedInitializationStatus = CRT_Initialize();
-		const BOOLEAN crtInitializationPassed = repeatedInitializationStatus == 0 &&
-			g_crtInitializationProbeCount == 1 && g_crtInitializationPhase == 2;
-		WriteDiagnosticResult(console, u8"CRT initializer order and exactly-once lifecycle",
-			crtInitializationPassed ? u8"PASS" : u8"FAIL");
-		if (!crtInitializationPassed)
-		{
-			WriteDiagnosticText(console, u8"[KTEST] CRT probe status/count/phase: ");
-			WriteDecimal(console, static_cast<UINTN>(repeatedInitializationStatus));
-			WriteDiagnosticText(console, u8"/");
-			WriteDecimal(console, g_crtInitializationProbeCount);
-			WriteDiagnosticText(console, u8"/");
-			WriteDecimal(console, g_crtInitializationPhase);
-			WriteDiagnosticText(console, u8"\r\n");
-		}
-
-		const UINT64 uint32Maximum = static_cast<UINT32>(-1);
-		const UINT64 uint64Maximum = static_cast<UINT64>(-1);
-		UINT64 result = 0;
-		const BOOLEAN uint32AdditionPassed = MyOS::Common::TryAdd(uint32Maximum, 1, result) &&
-			result == uint32Maximum + 1;
-		result = 0xA5;
-		const BOOLEAN uint64AdditionOverflowPassed = !MyOS::Common::TryAdd(uint64Maximum, 1, result) &&
-			result == 0xA5;
-		const BOOLEAN uint32MultiplicationPassed = MyOS::Common::TryMultiply(uint32Maximum,
-			uint32Maximum, result) && result == uint32Maximum * uint32Maximum;
-		result = 0x5A;
-		const BOOLEAN uint64MultiplicationOverflowPassed =
-			!MyOS::Common::TryMultiply(uint64Maximum, 2, result) && result == 0x5A;
-		const BOOLEAN boundsPassed = MyOS::Common::IsRangeWithinBounds(8, 0, 8) &&
-			MyOS::Common::IsRangeWithinBounds(4, 4, 8) &&
-			!MyOS::Common::IsRangeWithinBounds(8, 1, 8);
-		const BOOLEAN arithmeticPassed = uint32AdditionPassed && uint64AdditionOverflowPassed &&
-			uint32MultiplicationPassed && uint64MultiplicationOverflowPassed && boundsPassed;
-		WriteDiagnosticResult(console, u8"fixed-width arithmetic boundary cases",
-			arithmeticPassed ? u8"PASS" : u8"FAIL");
-
-		UINT8 overlap[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-		const UINT8 expectedRightOverlap[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
-		Kernel::System::MemMove(static_cast<VOID*>(overlap + 1), static_cast<const VOID*>(overlap), 7);
-		const BOOLEAN rightOverlapPassed = Kernel::System::MemCmp(
-			static_cast<const VOID*>(overlap), static_cast<const VOID*>(expectedRightOverlap), sizeof(overlap));
-		Kernel::System::MemMove(static_cast<VOID*>(overlap), static_cast<const VOID*>(overlap + 1), 7);
-		const UINT8 expectedLeftOverlap[8] = { 0, 1, 2, 3, 4, 5, 6, 6 };
-		const BOOLEAN leftOverlapPassed = Kernel::System::MemCmp(
-			static_cast<const VOID*>(overlap), static_cast<const VOID*>(expectedLeftOverlap), sizeof(overlap));
-
-		const UINT8 source[4] = { 0x12, 0x34, 0x56, 0x78 };
-		UINT8 destination[4]{};
-		Kernel::System::MemCpy(static_cast<VOID*>(destination), static_cast<const VOID*>(source), sizeof(source));
-		const BOOLEAN copyPassed = Kernel::System::MemCmp(
-			static_cast<const VOID*>(destination), static_cast<const VOID*>(source), sizeof(source));
-		Kernel::System::MemSet(static_cast<VOID*>(destination), 0xA5, sizeof(destination));
-		const BOOLEAN setPassed = destination[0] == 0xA5 && destination[3] == 0xA5;
-		Kernel::System::MemZero(static_cast<VOID*>(destination), sizeof(destination));
-		const BOOLEAN zeroPassed = destination[0] == 0 && destination[3] == 0;
-		UINT8 reversed[4] = { 1, 2, 3, 4 };
-		Kernel::System::MemReverse(static_cast<VOID*>(reversed), sizeof(reversed));
-		const BOOLEAN reversePassed = reversed[0] == 4 && reversed[3] == 1;
-		const BOOLEAN memoryPassed = rightOverlapPassed && leftOverlapPassed && copyPassed &&
-			setPassed && zeroPassed && reversePassed;
-		WriteDiagnosticResult(console, u8"freestanding memory routines and overlapping moves",
-			memoryPassed ? u8"PASS" : u8"FAIL");
-
-		g_freestandingRuntimeDiagnosticsPassed = crtInitializationPassed && arithmeticPassed && memoryPassed;
-		return g_freestandingRuntimeDiagnosticsPassed;
-	}
 #endif
 	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value)
 	{
@@ -1944,29 +1791,6 @@ namespace
 		WriteDiagnosticText(console, u8"0x");
 		for (INT32 shift = 60; shift >= 0; shift -= 4)
 			WriteDiagnosticText(console, &digits[(value >> shift) & 0xF], 1);
-	}
-
-	BOOLEAN BuildVfsEntryPath(const CHAR16* mountPath, const CHAR16* entryName, CHAR16* path,
-		UINTN pathCapacity)
-	{
-		if (mountPath == nullptr || entryName == nullptr || path == nullptr || pathCapacity < 2)
-			return FALSE;
-		UINTN mountLength = 0;
-		while (mountLength < pathCapacity && mountPath[mountLength] != 0)
-			++mountLength;
-		UINTN entryLength = 0;
-		while (entryLength < pathCapacity && entryName[entryLength] != 0)
-			++entryLength;
-		if (mountLength == 0 || mountLength >= pathCapacity || entryLength == 0 ||
-			entryLength >= pathCapacity - mountLength - 1)
-			return FALSE;
-		for (UINTN index = 0; index < mountLength; ++index)
-			path[index] = mountPath[index];
-		path[mountLength] = u'\\';
-		for (UINTN index = 0; index < entryLength; ++index)
-			path[mountLength + 1 + index] = entryName[index];
-		path[mountLength + 1 + entryLength] = 0;
-		return TRUE;
 	}
 
 	struct YieldState
@@ -2025,326 +1849,8 @@ namespace
 		return runStatus == ThreadManagerStatus::Success && TestFinished;
 	}
 
-	struct Fat12DiagnosticDisk
-	{
-		UINT8 Bytes[16 * 512]{};
-	};
 
-	Fat12DiagnosticDisk g_fat12DiagnosticDisk{};
 
-	Kernel::IO::BlockIoStatus ReadFat12DiagnosticDisk(void* context, UINT64 firstBlock,
-		UINTN blockCount, void* buffer)
-	{
-		auto* disk = static_cast<Fat12DiagnosticDisk*>(context);
-		if (disk == nullptr || buffer == nullptr || firstBlock >= 16 || blockCount > 16 - firstBlock)
-			return Kernel::IO::BlockIoStatus::OutOfRange;
-		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
-		const UINTN byteCount = blockCount * 512;
-		auto* destination = static_cast<UINT8*>(buffer);
-		for (UINTN index = 0; index < byteCount; ++index)
-			destination[index] = disk->Bytes[offset + index];
-		return Kernel::IO::BlockIoStatus::Success;
-	}
-
-	const Kernel::IO::BlockDeviceOperations Fat12DiagnosticOperations = {
-		&ReadFat12DiagnosticDisk, nullptr, nullptr
-	};
-
-	struct ExtDiagnosticDisk
-	{
-		UINT8 Bytes[32 * 512]{};
-	};
-
-	ExtDiagnosticDisk g_extDiagnosticDisk{};
-
-	Kernel::IO::BlockIoStatus ReadExtDiagnosticDisk(void* context, UINT64 firstBlock,
-		UINTN blockCount, void* buffer)
-	{
-		auto* disk = static_cast<ExtDiagnosticDisk*>(context);
-		if (disk == nullptr || buffer == nullptr || firstBlock >= 32 || blockCount > 32 - firstBlock)
-			return Kernel::IO::BlockIoStatus::OutOfRange;
-		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
-		const UINTN byteCount = blockCount * 512;
-		auto* destination = static_cast<UINT8*>(buffer);
-		for (UINTN index = 0; index < byteCount; ++index)
-			destination[index] = disk->Bytes[offset + index];
-		return Kernel::IO::BlockIoStatus::Success;
-	}
-
-	const Kernel::IO::BlockDeviceOperations ExtDiagnosticOperations = {
-		&ReadExtDiagnosticDisk, nullptr, nullptr
-	};
-
-	struct ExFatDiagnosticDisk
-	{
-		UINT8 Bytes[32 * 512]{};
-	};
-
-	ExFatDiagnosticDisk g_exFatDiagnosticDisk{};
-
-	Kernel::IO::BlockIoStatus ReadExFatDiagnosticDisk(void* context, UINT64 firstBlock,
-		UINTN blockCount, void* buffer)
-	{
-		auto* disk = static_cast<ExFatDiagnosticDisk*>(context);
-		if (disk == nullptr || buffer == nullptr || firstBlock >= 32 || blockCount > 32 - firstBlock)
-			return Kernel::IO::BlockIoStatus::OutOfRange;
-		const UINTN offset = static_cast<UINTN>(firstBlock) * 512;
-		const UINTN byteCount = blockCount * 512;
-		auto* destination = static_cast<UINT8*>(buffer);
-		for (UINTN index = 0; index < byteCount; ++index)
-			destination[index] = disk->Bytes[offset + index];
-		return Kernel::IO::BlockIoStatus::Success;
-	}
-
-	const Kernel::IO::BlockDeviceOperations ExFatDiagnosticOperations = {
-		&ReadExFatDiagnosticDisk, nullptr, nullptr
-	};
-
-	void WriteDiagnosticUInt32LE(UINT8* bytes, UINT32 value)
-	{
-		bytes[0] = static_cast<UINT8>(value);
-		bytes[1] = static_cast<UINT8>(value >> 8);
-		bytes[2] = static_cast<UINT8>(value >> 16);
-		bytes[3] = static_cast<UINT8>(value >> 24);
-	}
-
-	void WriteDiagnosticUInt16LE(UINT8* bytes, UINT16 value)
-	{
-		bytes[0] = static_cast<UINT8>(value);
-		bytes[1] = static_cast<UINT8>(value >> 8);
-	}
-
-	BOOLEAN RunFat12Diagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::IO::BlockIoStatus;
-		using Kernel::IO::BlockDevice;
-		using Kernel::System::IO::FileSystems::FAT::FATDirectoryEntry;
-		using Kernel::System::IO::FileSystems::FAT::FAT16BootSector;
-		using Kernel::System::IO::FileSystems::FAT::FATFileReference;
-		using Kernel::System::IO::FileSystems::FAT::FATType;
-		using Kernel::System::IO::FileSystems::FAT::FATVolume;
-
-		for (UINTN index = 0; index < sizeof(g_fat12DiagnosticDisk.Bytes); ++index)
-			g_fat12DiagnosticDisk.Bytes[index] = 0;
-		FAT16BootSector boot{};
-		boot.bytes_per_sector = 512;
-		boot.sectors_per_cluster = 1;
-		boot.reserved_sectors = 1;
-		boot.fat_count = 1;
-		boot.root_entry_count = 16;
-		boot.total_sectors_16 = 16;
-		boot.media_type = 0xF8;
-		boot.sectors_per_fat = 1;
-		boot.boot_signature_word = 0xAA55;
-		auto* bootBytes = reinterpret_cast<UINT8*>(&boot);
-		for (UINTN index = 0; index < sizeof(boot); ++index)
-			g_fat12DiagnosticDisk.Bytes[index] = bootBytes[index];
-
-		g_fat12DiagnosticDisk.Bytes[512 + 3] = 0xFF;
-		g_fat12DiagnosticDisk.Bytes[512 + 4] = 0x0F;
-		FATDirectoryEntry file{};
-		file.filename[0] = 'H';
-		file.filename[1] = 'E';
-		file.filename[2] = 'L';
-		file.filename[3] = 'L';
-		file.filename[4] = 'O';
-		for (UINTN index = 5; index < sizeof(file.filename); ++index)
-			file.filename[index] = ' ';
-		file.extension[0] = 'T';
-		file.extension[1] = 'X';
-		file.extension[2] = 'T';
-		file.attributes = Kernel::System::IO::FileSystems::FAT::FAT_ATTR_ARCHIVE;
-		file.cluster_low = 2;
-		file.file_size = 5;
-		auto* rootBytes = g_fat12DiagnosticDisk.Bytes + 2 * 512;
-		auto* fileBytes = reinterpret_cast<const UINT8*>(&file);
-		for (UINTN index = 0; index < sizeof(file); ++index)
-			rootBytes[index] = fileBytes[index];
-		const UINT8 fileContents[] = { 'H', 'E', 'L', 'L', 'O' };
-		for (UINTN index = 0; index < sizeof(fileContents); ++index)
-			g_fat12DiagnosticDisk.Bytes[3 * 512 + index] = fileContents[index];
-
-		const BlockDevice device = {
-			&g_fat12DiagnosticDisk, &Fat12DiagnosticOperations, 16, 512, TRUE
-		};
-		FATVolume volume{};
-		const BlockIoStatus mountStatus = FATVolume::Mount(device, 0, 16, &volume);
-		FATFileReference fileReference{};
-		const BlockIoStatus lookupStatus = mountStatus == BlockIoStatus::Success
-			? volume.LookupPath(u"HELLO.TXT", &fileReference) : mountStatus;
-		UINT8 data[4]{};
-		UINTN bytesRead = 0;
-		const BlockIoStatus readStatus = lookupStatus == BlockIoStatus::Success
-			? volume.ReadFileAt(fileReference.FatEntry, 1, 3, data, &bytesRead) : lookupStatus;
-		const BOOLEAN offsetReadPassed = readStatus == BlockIoStatus::Success && bytesRead == 3 &&
-			data[0] == 'E' && data[1] == 'L' && data[2] == 'L';
-		bytesRead = 0;
-		const BlockIoStatus partialStatus = lookupStatus == BlockIoStatus::Success
-			? volume.ReadFileAt(fileReference.FatEntry, 4, sizeof(data), data, &bytesRead) : lookupStatus;
-		const BOOLEAN partialReadPassed = partialStatus == BlockIoStatus::Success && bytesRead == 1 && data[0] == 'O';
-		const BOOLEAN mountedAndRead = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
-			volume.GetType() == FATType::FAT12 && lookupStatus == BlockIoStatus::Success &&
-			fileReference.Type == FATType::FAT12 && offsetReadPassed && partialReadPassed;
-		WriteDiagnosticResult(console, u8"FAT12 mount, root lookup, and offset reads",
-			mountedAndRead ? u8"PASS" : u8"FAIL");
-
-		g_fat12DiagnosticDisk.Bytes[13] = 0;
-		FATVolume invalidVolume{};
-		const BlockIoStatus invalidBpbStatus = FATVolume::Mount(device, 0, 16, &invalidVolume);
-		const BOOLEAN invalidBpbRejected = invalidBpbStatus == BlockIoStatus::InvalidParameters &&
-			!invalidVolume.IsMounted();
-		WriteDiagnosticResult(console, u8"FAT12 mount rejects invalid cluster geometry",
-			invalidBpbRejected ? u8"PASS" : u8"FAIL");
-
-		g_fat12DiagnosticsPassed = mountedAndRead && invalidBpbRejected;
-		return g_fat12DiagnosticsPassed;
-	}
-
-	BOOLEAN RunExtDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::IO::BlockIoStatus;
-		using Kernel::IO::BlockDevice;
-		using Kernel::FileSystem::VolumeHandle;
-		using Kernel::System::IO::FileSystems::Ext::ExtFileInformation;
-		using Kernel::System::IO::FileSystems::Ext::ExtVolume;
-
-		for (UINTN index = 0; index < sizeof(g_extDiagnosticDisk.Bytes); ++index)
-			g_extDiagnosticDisk.Bytes[index] = 0;
-		UINT8* superBlock = g_extDiagnosticDisk.Bytes + 1024;
-		WriteDiagnosticUInt32LE(superBlock, 16);
-		WriteDiagnosticUInt32LE(superBlock + 4, 16);
-		WriteDiagnosticUInt32LE(superBlock + 20, 1);
-		WriteDiagnosticUInt32LE(superBlock + 24, 0);
-		WriteDiagnosticUInt32LE(superBlock + 32, 16);
-		WriteDiagnosticUInt32LE(superBlock + 40, 16);
-		WriteDiagnosticUInt16LE(superBlock + 56, 0xEF53);
-		WriteDiagnosticUInt16LE(superBlock + 58, 1);
-		WriteDiagnosticUInt32LE(superBlock + 76, 1);
-		WriteDiagnosticUInt16LE(superBlock + 88, 128);
-		WriteDiagnosticUInt32LE(superBlock + 96, 0x0002);
-		WriteDiagnosticUInt32LE(g_extDiagnosticDisk.Bytes + 2 * 1024 + 8, 5);
-
-		UINT8* rootInode = g_extDiagnosticDisk.Bytes + 5 * 1024 + 128;
-		WriteDiagnosticUInt16LE(rootInode, 0x41ED);
-		WriteDiagnosticUInt32LE(rootInode + 4, 1024);
-		WriteDiagnosticUInt32LE(rootInode + 40, 9);
-		UINT8* fileInode = g_extDiagnosticDisk.Bytes + 5 * 1024 + 2 * 128;
-		WriteDiagnosticUInt16LE(fileInode, 0x81A4);
-		WriteDiagnosticUInt32LE(fileInode + 4, 5);
-		WriteDiagnosticUInt32LE(fileInode + 40, 10);
-
-		UINT8* directory = g_extDiagnosticDisk.Bytes + 9 * 1024;
-		WriteDiagnosticUInt32LE(directory, 2);
-		WriteDiagnosticUInt16LE(directory + 4, 12);
-		directory[6] = 1;
-		directory[7] = 2;
-		directory[8] = '.';
-		WriteDiagnosticUInt32LE(directory + 12, 2);
-		WriteDiagnosticUInt16LE(directory + 16, 12);
-		directory[18] = 2;
-		directory[19] = 2;
-		directory[20] = '.';
-		directory[21] = '.';
-		WriteDiagnosticUInt32LE(directory + 24, 3);
-		WriteDiagnosticUInt16LE(directory + 28, 1000);
-		directory[30] = 9;
-		directory[31] = 1;
-		const UINT8 fileName[] = { 'h', 'e', 'l', 'l', 'o', '.', 't', 'x', 't' };
-		for (UINTN index = 0; index < sizeof(fileName); ++index)
-			directory[32 + index] = fileName[index];
-		const UINT8 fileContents[] = { 'H', 'E', 'L', 'L', 'O' };
-		for (UINTN index = 0; index < sizeof(fileContents); ++index)
-			g_extDiagnosticDisk.Bytes[10 * 1024 + index] = fileContents[index];
-
-		BlockDevice device = {
-			&g_extDiagnosticDisk, &ExtDiagnosticOperations, 32, 512, TRUE
-		};
-		VolumeHandle volumeHandle = VolumeHandle::Create(&device, 0, 32);
-		ExtVolume volume{};
-		const BlockIoStatus mountStatus = ExtVolume::Mount(volumeHandle, &volume);
-		ExtFileInformation fileInformation{};
-		const BlockIoStatus lookupStatus = mountStatus == BlockIoStatus::Success
-			? volume.Lookup(u"hello.txt", &fileInformation) : mountStatus;
-		UINT8 data[4]{};
-		UINTN bytesRead = 0;
-		const BlockIoStatus readStatus = lookupStatus == BlockIoStatus::Success
-			? volume.ReadFileAt(fileInformation, 1, 3, data, &bytesRead) : lookupStatus;
-		const BOOLEAN offsetReadPassed = readStatus == BlockIoStatus::Success && bytesRead == 3 &&
-			data[0] == 'E' && data[1] == 'L' && data[2] == 'L';
-		bytesRead = 0;
-		const BlockIoStatus endStatus = lookupStatus == BlockIoStatus::Success
-			? volume.ReadFileAt(fileInformation, 5, sizeof(data), data, &bytesRead) : lookupStatus;
-		const BOOLEAN endOfFilePassed = endStatus == BlockIoStatus::Success && bytesRead == 0;
-		const BlockIoStatus outOfRangeStatus = lookupStatus == BlockIoStatus::Success
-			? volume.ReadFileAt(fileInformation, 6, 1, data, &bytesRead) : lookupStatus;
-		g_extDiagnosticsPassed = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
-			lookupStatus == BlockIoStatus::Success && fileInformation.InodeNumber == 3 &&
-			fileInformation.Size == 5 && offsetReadPassed && endOfFilePassed &&
-			outOfRangeStatus == BlockIoStatus::OutOfRange;
-		WriteDiagnosticResult(console, u8"Ext2 mount, path lookup, range read, and EOF bounds",
-			g_extDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		return g_extDiagnosticsPassed;
-	}
-
-	BOOLEAN RunExFatDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::IO::BlockIoStatus;
-		using Kernel::IO::BlockDevice;
-		using Kernel::System::IO::FileSystems::FAT::ExFATBootSector;
-		using Kernel::System::IO::FileSystems::FAT::FATType;
-		using Kernel::System::IO::FileSystems::FAT::FATVolume;
-
-		for (UINTN index = 0; index < sizeof(g_exFatDiagnosticDisk.Bytes); ++index)
-			g_exFatDiagnosticDisk.Bytes[index] = 0;
-		ExFATBootSector boot{};
-		const CHAR exFatName[8] = { 'E', 'X', 'F', 'A', 'T', ' ', ' ', ' ' };
-		for (UINTN index = 0; index < sizeof(exFatName); ++index)
-			boot.fs_name[index] = exFatName[index];
-		boot.volume_length = 30;
-		boot.fat_offset = 24;
-		boot.fat_length = 1;
-		boot.cluster_heap_offset = 25;
-		boot.cluster_count = 5;
-		boot.root_dir_cluster = 2;
-		boot.bytes_per_sector_shift = 9;
-		boot.sectors_per_cluster_shift = 0;
-		boot.number_of_fats = 1;
-		boot.boot_signature_word = 0xAA55;
-		auto* bootBytes = reinterpret_cast<const UINT8*>(&boot);
-		for (UINTN index = 0; index < sizeof(boot); ++index)
-			g_exFatDiagnosticDisk.Bytes[index] = bootBytes[index];
-
-		UINT32 checksum = 0;
-		for (UINTN sectorIndex = 0; sectorIndex < 11; ++sectorIndex)
-		{
-			for (UINTN byteIndex = 0; byteIndex < 512; ++byteIndex)
-			{
-				if (sectorIndex == 0 && (byteIndex == 106 || byteIndex == 107 || byteIndex == 112))
-					continue;
-				checksum = (checksum >> 1) | (checksum << 31);
-				checksum += g_exFatDiagnosticDisk.Bytes[sectorIndex * 512 + byteIndex];
-			}
-		}
-		for (UINTN offset = 0; offset < 512; offset += sizeof(UINT32))
-			WriteDiagnosticUInt32LE(g_exFatDiagnosticDisk.Bytes + 11 * 512 + offset, checksum);
-
-		const BlockDevice device = {
-			&g_exFatDiagnosticDisk, &ExFatDiagnosticOperations, 32, 512, TRUE
-		};
-		FATVolume volume{};
-		const BlockIoStatus mountStatus = FATVolume::Mount(device, 0, 32, &volume);
-		const BOOLEAN mounted = mountStatus == BlockIoStatus::Success && volume.IsMounted() &&
-			volume.GetType() == FATType::ExFAT;
-		g_exFatDiagnosticDisk.Bytes[11 * 512] ^= 1;
-		FATVolume invalidVolume{};
-		const BlockIoStatus invalidChecksumStatus = FATVolume::Mount(device, 0, 32, &invalidVolume);
-		const BOOLEAN checksumRejected = invalidChecksumStatus == BlockIoStatus::IoError &&
-			!invalidVolume.IsMounted();
-		g_exFatDiagnosticsPassed = mounted && checksumRejected;
-		WriteDiagnosticResult(console, u8"exFAT boot-region mount and checksum rejection",
-			g_exFatDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		return g_exFatDiagnosticsPassed;
-	}
 #endif //_DEBUG
 
 #if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
@@ -2971,77 +2477,8 @@ namespace
 			WriteDiagnosticText(console, u8"\r\n");
 		}
 
-		AsyncExtendedStateDiagnosticState extendedState{};
-		AsyncExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
-		{
-			{ &extendedState, 0 },{ &extendedState, 1 }
-		};
-		KernelThreadId extendedStateThreadIds[2]{};
-		const ThreadManagerStatus extendedStateCreateStatus = ThreadManager::CreateKernelThread(
-			&AsyncExtendedStateDiagnosticEntry, &extendedStateArguments[0], &extendedStateThreadIds[0]);
-		const ThreadManagerStatus extendedStateSecondCreateStatus =
-			extendedStateCreateStatus == ThreadManagerStatus::Success
-			? ThreadManager::CreateKernelThread(&AsyncExtendedStateDiagnosticEntry,
-				&extendedStateArguments[1], &extendedStateThreadIds[1]) : extendedStateCreateStatus;
-		const ThreadManagerStatus extendedStateRunStatus =
-			extendedStateCreateStatus == ThreadManagerStatus::Success
-			? ThreadManager::Run() : extendedStateCreateStatus;
-		BOOLEAN extendedStateReleasePassed = TRUE;
-		for (UINTN index = 0; index < 2; ++index)
-		{
-			KernelThreadInformation information{};
-			const ThreadManagerStatus informationStatus = extendedStateThreadIds[index] != 0
-				? ThreadManager::GetInformation(extendedStateThreadIds[index], &information)
-				: ThreadManagerStatus::InvalidThread;
-			const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
-				information.State == KernelThreadState::Terminated
-				? ThreadManager::Release(extendedStateThreadIds[index]) : ThreadManagerStatus::InvalidState;
-			extendedStateReleasePassed = extendedStateReleasePassed && releaseStatus == ThreadManagerStatus::Success;
-		}
-		const UINT8 extendedStateFeatures =
-			Kernel::System::Interrupts::InterruptArchitecture::GetExtendedStateFeatureMask();
-		const BOOLEAN avxAvailable = (extendedStateFeatures & static_cast<UINT8>(
-			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
-		const BOOLEAN extendedStateExecutionPassed =
-			extendedStateCreateStatus == ThreadManagerStatus::Success &&
-			extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
-			extendedStateRunStatus == ThreadManagerStatus::Success && extendedStateReleasePassed &&
-			extendedState.Progress[0] != 0 && extendedState.Progress[1] != 0 &&
-			extendedState.PeerProgressAtFinish[0] != 0 && extendedState.PeerProgressAtFinish[1] != 0 &&
-			extendedState.Ready[0] == 1 && extendedState.Ready[1] == 1 &&
-			extendedState.Finished[0] == 1 && extendedState.Finished[1] == 1;
-		const BOOLEAN x87ResultsPassed = extendedStateExecutionPassed &&
-			(extendedState.Results[0] & 0x1u) != 0 && (extendedState.Results[1] & 0x1u) != 0;
-		const BOOLEAN sseResultsPassed = extendedStateExecutionPassed &&
-			(extendedState.Results[0] & 0x2u) != 0 && (extendedState.Results[1] & 0x2u) != 0;
-		const BOOLEAN avxResultsPassed = extendedStateExecutionPassed &&
-			(extendedState.Results[0] & 0x4u) != 0 && (extendedState.Results[1] & 0x4u) != 0;
-		const BOOLEAN extendedStateAvxPassed = !avxAvailable || avxResultsPassed;
-		WriteDiagnosticResult(console, u8"x87 state survives asynchronous preemption",
-			x87ResultsPassed ? u8"PASS" : u8"FAIL");
-		WriteDiagnosticResult(console, u8"SSE and MXCSR state survive asynchronous preemption",
-			sseResultsPassed ? u8"PASS" : u8"FAIL");
-		if (!x87ResultsPassed || !sseResultsPassed || (avxAvailable && !avxResultsPassed))
-		{
-			WriteDiagnosticText(console, u8"[KTEST detail] async xstate run/status=");
-			WriteDiagnosticHex64(console, static_cast<UINT64>(extendedStateRunStatus));
-			WriteDiagnosticText(console, u8" results=");
-			WriteDiagnosticHex64(console, extendedState.Results[0]);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, extendedState.Results[1]);
-			WriteDiagnosticText(console, u8" progress=");
-			WriteDiagnosticHex64(console, extendedState.Progress[0]);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, extendedState.Progress[1]);
-			WriteDiagnosticText(console, u8" peers=");
-			WriteDiagnosticHex64(console, extendedState.PeerProgressAtFinish[0]);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, extendedState.PeerProgressAtFinish[1]);
-			WriteDiagnosticText(console, u8"\r\n");
-		}
-		WriteDiagnosticResult(console, u8"AVX YMM state survives asynchronous preemption",
-			!avxAvailable ? u8"SKIP (validated AVX extended-state capability unavailable)" :
-			(avxResultsPassed ? u8"PASS" : u8"FAIL"));
+		const BOOLEAN extendedStatePassed =
+			Kernel::System::Diagnostics::RunAsyncExtendedStateDiagnostics(console);
 
 		DeferredPreemptionDiagnosticState deferredState{};
 		KernelThreadId deferredThreadIds[2]{};
@@ -3092,8 +2529,8 @@ namespace
 		WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
 			executionContextPassed ? u8"PASS" : u8"FAIL");
 
-		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && x87ResultsPassed && sseResultsPassed &&
-			extendedStateAvxPassed && deferredPreemptionPassed && accountingPassed &&
+		g_asyncPreemptionDiagnosticsPassed = registerAndStackStatePassed && extendedStatePassed &&
+			deferredPreemptionPassed && accountingPassed &&
 			executionContextPassed;
 		return g_asyncPreemptionDiagnosticsPassed;
 	}
@@ -3119,44 +2556,9 @@ namespace
 #endif
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		Kernel::System::KTest::ThreadExtendedStateDiagnosticState extendedState{};
-		Kernel::System::KTest::ThreadExtendedStateDiagnosticThreadArgument extendedStateArguments[2] =
-		{
-			{ &extendedState, 1 },{ &extendedState, 2 }
-		};
-		KernelThreadId extendedStateThreadIds[2]{};
-		const ThreadManagerStatus extendedStateCreateStatus = ThreadManager::CreateKernelThread(
-			&ThreadExtendedStateDiagnosticEntry, &extendedStateArguments[0], &extendedStateThreadIds[0]);
-		const ThreadManagerStatus extendedStateSecondCreateStatus =
-			extendedStateCreateStatus == ThreadManagerStatus::Success
-			? ThreadManager::CreateKernelThread(&ThreadExtendedStateDiagnosticEntry,
-				&extendedStateArguments[1], &extendedStateThreadIds[1]) : extendedStateCreateStatus;
-		const ThreadManagerStatus extendedStateRunStatus =
-			extendedStateCreateStatus == ThreadManagerStatus::Success
-			? ThreadManager::Run() : extendedStateCreateStatus;
-		BOOLEAN extendedStateReleasePassed = TRUE;
-		for (UINTN index = 0; index < 2; ++index)
-		{
-			KernelThreadInformation information{};
-			const ThreadManagerStatus informationStatus = extendedStateThreadIds[index] != 0
-				? ThreadManager::GetInformation(extendedStateThreadIds[index], &information)
-				: ThreadManagerStatus::InvalidThread;
-			const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
-				information.State == KernelThreadState::Terminated
-				? ThreadManager::Release(extendedStateThreadIds[index]) : ThreadManagerStatus::InvalidState;
-			extendedStateReleasePassed = extendedStateReleasePassed && releaseStatus == ThreadManagerStatus::Success;
-		}
-		const BOOLEAN perThreadExtendedStatePassed =
-			extendedStateCreateStatus == ThreadManagerStatus::Success &&
-			extendedStateSecondCreateStatus == ThreadManagerStatus::Success &&
-			extendedStateRunStatus == ThreadManagerStatus::Success &&
-			extendedState.Results[0] == 1 && extendedState.Results[1] == 1 &&
-			extendedStateReleasePassed;
-		WriteDiagnosticResult(console, u8"Per-thread extended-state ownership across cooperative switches",
-			perThreadExtendedStatePassed ? u8"PASS" : u8"FAIL");
-		const BOOLEAN initialExtendedStatePassed =
-			Kernel::System::KTest::RunInitialExtendedStateDiagnostics(console);
-		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && initialExtendedStatePassed;
+		const BOOLEAN threadExtendedStatePassed =
+			Kernel::System::Diagnostics::RunThreadExtendedStateDiagnostics(console);
+		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && threadExtendedStatePassed;
 #endif
 
 		ThreadManagerDiagnosticState firstState{};
@@ -3813,11 +3215,9 @@ namespace
 	}
 #endif
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-	BOOLEAN RunVfsDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunAddressSpaceDiagnostics(Kernel::System::Console& console, UINT64 firmwareCr3,
 		UINT64* userAddressBase);
 	BOOLEAN RunCapabilityDiagnostics(Kernel::System::Console& console, UINT64 userAddressBase);
-	BOOLEAN RunExtendedStateDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunSyscallSafetyDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunIrqSpinLockDiagnostics(Kernel::System::Console& console);
@@ -4058,7 +3458,8 @@ namespace kernel
 			console.Write(u8"RenderContext and UTF-8 console ready.\r\n");
 
 #if defined(_DEBUG)
-		RunFreestandingRuntimeDiagnostics(console);
+		g_freestandingRuntimeDiagnosticsPassed =
+			Kernel::System::Diagnostics::RunFreestandingRuntimeDiagnostics(console);
 #endif
 #if defined(_DEBUG)
 		WriteEarlyDiagnosticResult(u8"boot handoff validation",
@@ -4073,7 +3474,8 @@ namespace kernel
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		WriteDiagnosticResult(console, u8"boot handoff validation", bootInformationValidationTestsPassed ? u8"PASS" : u8"FAIL");
 		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
-		g_extendedStateDiagnosticsPassed = Kernel::System::KTest::RunExtendedStateDiagnostics(console);
+		g_extendedStateDiagnosticsPassed =
+			Kernel::System::Diagnostics::RunInterruptExtendedStateDiagnostics(console);
 		WriteDiagnosticResult(console, u8"extended-state interrupt diagnostics",
 			g_extendedStateDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 #elif defined(_DEBUG)
@@ -4475,9 +3877,9 @@ namespace kernel
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 			const BOOLEAN partitionPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
-			const BOOLEAN fat12Passed = RunFat12Diagnostics(console);
-			const BOOLEAN extPassed = RunExtDiagnostics(console);
-			const BOOLEAN exFatPassed = RunExFatDiagnostics(console);
+			const BOOLEAN fat12Passed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
+			const BOOLEAN extPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
+			const BOOLEAN exFatPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
 			const BOOLEAN arm64ContextPassed = RunArm64ContextSwitchDiagnostics(console);
 			const BOOLEAN arm64ThreadPassed = RunArm64CooperativeThreadDiagnostics(console);
 			const BOOLEAN arm64ContextThreadPassed = arm64ContextPassed && arm64ThreadPassed;
@@ -4766,10 +4168,11 @@ namespace kernel
 		}
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
-		RunFat12Diagnostics(console);
-		RunExtDiagnostics(console);
-		RunExFatDiagnostics(console);
-		g_vfsDiagnosticsPassed = RunVfsDiagnostics(console);
+		g_fat12DiagnosticsPassed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
+		g_extDiagnosticsPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
+		g_exFatDiagnosticsPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
+		g_vfsDiagnosticsPassed = Kernel::System::Diagnostics::RunVfsDiagnostics(
+			console, g_mountedVolumeIndices, g_mountedVolumeCount);
 		WriteDiagnosticResult(console, u8"VFS diagnostics",
 			g_vfsDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		g_timerDiagnosticsPassed = RunLocalTimerDiagnostics(console);
@@ -4838,131 +4241,6 @@ namespace kernel
 namespace
 {
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-	BOOLEAN RunVfsDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::FileSystem::FileAttribute;
-		using Kernel::FileSystem::FileHandle;
-		using Kernel::FileSystem::FileInfo;
-		using Kernel::FileSystem::FileMode;
-		using Kernel::FileSystem::FileStatus;
-		using Kernel::FileSystem::VirtualFileSystem;
-
-		BOOLEAN rootEnumerationPassed = g_mountedVolumeCount != 0;
-		BOOLEAN nestedEnumerationsPassed = TRUE;
-		UINTN enumeratedMountCount = 0;
-		UINTN nestedDirectoryCount = 0;
-		CHAR16 selectedFilePath[256]{};
-		UINT64 selectedFileSize = 0;
-		BOOLEAN selectedFile = FALSE;
-
-		for (UINTN mountOffset = 0; mountOffset < g_mountedVolumeCount; ++mountOffset)
-		{
-			CHAR16 mountPath[16]{};
-			BuildVolumeMountPath(g_mountedVolumeIndices[mountOffset], mountPath);
-			UINTN entryCount = 0;
-			const FileStatus enumerationStatus = VirtualFileSystem::Enumerate(mountPath,
-				g_vfsDiagnosticEntries, VfsDiagnosticEntryCapacity, &entryCount);
-			if (enumerationStatus != FileStatus::Success || entryCount > VfsDiagnosticEntryCapacity)
-			{
-				rootEnumerationPassed = FALSE;
-				continue;
-			}
-			++enumeratedMountCount;
-
-			for (UINTN entryIndex = 0; entryIndex < entryCount; ++entryIndex)
-			{
-				const auto& entry = g_vfsDiagnosticEntries[entryIndex];
-				if ((entry.Info.Attribute & FileAttribute::Directory) != 0)
-				{
-					CHAR16 directoryPath[256]{};
-					if (!BuildVfsEntryPath(mountPath, entry.Name, directoryPath,
-						sizeof(directoryPath) / sizeof(directoryPath[0])))
-						continue;
-					++nestedDirectoryCount;
-					UINTN nestedEntryCount = 0;
-					const FileStatus nestedStatus = VirtualFileSystem::Enumerate(directoryPath,
-						g_vfsDiagnosticNestedEntries, VfsDiagnosticEntryCapacity, &nestedEntryCount);
-					if (nestedStatus != FileStatus::Success || nestedEntryCount > VfsDiagnosticEntryCapacity)
-						nestedEnumerationsPassed = FALSE;
-				}
-				else if (!selectedFile && entry.Info.FileSize != 0 &&
-					BuildVfsEntryPath(mountPath, entry.Name, selectedFilePath,
-						sizeof(selectedFilePath) / sizeof(selectedFilePath[0])))
-				{
-					selectedFile = TRUE;
-					selectedFileSize = entry.Info.FileSize;
-				}
-			}
-		}
-
-		rootEnumerationPassed = rootEnumerationPassed && enumeratedMountCount == g_mountedVolumeCount;
-		WriteDiagnosticResult(console, u8"VFS enumerates mounted volume roots",
-			rootEnumerationPassed ? u8"PASS" : u8"FAIL");
-		const BOOLEAN nestedEnumerationPassed = nestedDirectoryCount != 0 && nestedEnumerationsPassed;
-		WriteDiagnosticResult(console, u8"VFS enumerates nested directories",
-			nestedEnumerationPassed ? u8"PASS" : u8"FAIL");
-
-		FileInfo metadata{};
-		const FileStatus metadataStatus = selectedFile
-			? VirtualFileSystem::GetFileInfo(selectedFilePath, &metadata)
-			: FileStatus::NotFound;
-		const BOOLEAN metadataPassed = selectedFile && metadataStatus == FileStatus::Success &&
-			metadata.FileSize == selectedFileSize && (metadata.Attribute & FileAttribute::Directory) == 0;
-		FileHandle handle{};
-		const FileStatus openStatus = selectedFile
-			? VirtualFileSystem::OpenFile(selectedFilePath, FileMode::Read, 0, &handle)
-			: FileStatus::NotFound;
-		const BOOLEAN opened = openStatus == FileStatus::Success && handle.IsValid() &&
-			handle.Size == selectedFileSize;
-		WriteDiagnosticResult(console, u8"VFS metadata and read-only file open",
-			metadataPassed && opened ? u8"PASS" : u8"FAIL");
-
-		BOOLEAN rangeReadsPassed = FALSE;
-		if (handle.IsValid() && selectedFileSize != 0)
-		{
-			UINT8 buffer[4]{};
-			const UINTN firstRequest = selectedFileSize < sizeof(buffer)
-				? static_cast<UINTN>(selectedFileSize) : sizeof(buffer);
-			UINTN firstReadCount = firstRequest;
-			const FileStatus firstReadStatus = handle.Read(&firstReadCount, buffer);
-			UINT64 firstPosition = 0;
-			const BOOLEAN firstReadPassed = firstReadStatus == FileStatus::Success &&
-				firstReadCount == firstRequest && handle.GetPosition(&firstPosition) == FileStatus::Success &&
-				firstPosition == firstRequest;
-
-			UINT64 offset = selectedFileSize / 2;
-			if (offset == 0 && selectedFileSize > 1)
-				offset = 1;
-			const UINT64 remaining = selectedFileSize - offset;
-			const UINTN offsetRequest = remaining < sizeof(buffer)
-				? static_cast<UINTN>(remaining) : sizeof(buffer);
-			const BOOLEAN positioned = handle.SetPosition(offset) == FileStatus::Success;
-			UINTN offsetReadCount = offsetRequest;
-			const FileStatus offsetReadStatus = positioned
-				? handle.Read(&offsetReadCount, buffer) : FileStatus::InvalidParameters;
-			UINT64 offsetPosition = 0;
-			const BOOLEAN offsetReadPassed = offsetReadStatus == FileStatus::Success &&
-				offsetReadCount == offsetRequest && handle.GetPosition(&offsetPosition) == FileStatus::Success &&
-				offsetPosition == offset + offsetRequest;
-
-			const BOOLEAN eofPositioned = handle.SetPosition(selectedFileSize) == FileStatus::Success;
-			UINTN eofReadCount = 1;
-			const FileStatus eofStatus = eofPositioned
-				? handle.Read(&eofReadCount, buffer) : FileStatus::InvalidParameters;
-			const BOOLEAN eofHandled = eofStatus == FileStatus::EndOfFile && eofReadCount == 0;
-			const BOOLEAN closed = handle.Close() == FileStatus::Success;
-			rangeReadsPassed = firstReadPassed && offsetReadPassed && eofHandled && closed;
-		}
-		else if (handle.IsValid())
-			handle.Close();
-		WriteDiagnosticResult(console, u8"VFS offset reads, seeking and EOF handling",
-			rangeReadsPassed ? u8"PASS" : u8"FAIL");
-
-		g_vfsDiagnosticsPassed = rootEnumerationPassed && nestedEnumerationPassed &&
-			metadataPassed && opened && rangeReadsPassed;
-		return g_vfsDiagnosticsPassed;
-	}
-
 	BOOLEAN RunAddressSpaceDiagnostics(Kernel::System::Console& console, UINT64 firmwareCr3,
 		UINT64* userAddressBase)
 	{
@@ -5558,47 +4836,6 @@ namespace
 			unmapStatus == ProcessStatus::Success && revokedGrantDenied && expiredDenied && destroyed &&
 			otherProcessDestroyed;
 		return g_capabilityDiagnosticsPassed;
-	}
-
-	BOOLEAN RunExtendedStateDiagnostics(Kernel::System::Console& console)
-	{
-		const BOOLEAN abiNonvolatileStatePassed =
-			RunX64NonvolatileStatePattern(&ClobberKernelExtendedStateDiagnosticCallback) == 1;
-		WriteDiagnosticResult(console, u8"ordinary ABI call preserves nonvolatile registers and control state",
-			abiNonvolatileStatePassed ? u8"PASS" : u8"FAIL");
-
-		g_extendedStateInterruptCount = 0;
-		const auto registrationStatus = Kernel::System::Interrupts::InterruptDispatcher::RegisterHandler(
-			ExtendedStateDiagnosticVector, ExtendedStateDiagnosticHandler, nullptr);
-		const BOOLEAN registered = registrationStatus == Kernel::System::Interrupts::InterruptStatus::Success;
-		const UINT32 stateResult = registered ? RunKernelExtendedStateDiagnostic() : 0;
-		const UINT8 featureMask = Kernel::System::Interrupts::InterruptArchitecture::GetExtendedStateFeatureMask();
-		const BOOLEAN xsaveAvailable = (featureMask & static_cast<UINT8>(
-			Kernel::System::Interrupts::ExtendedStateFeature::Xsave)) != 0;
-		const BOOLEAN avxAvailable = (featureMask & static_cast<UINT8>(
-			Kernel::System::Interrupts::ExtendedStateFeature::Avx)) != 0;
-		const BOOLEAN x87StateRestored = registered && (stateResult & 1) != 0 &&
-			g_extendedStateInterruptCount == 1;
-		const BOOLEAN sseMxcsrStateRestored = registered && (stateResult & 2) != 0 &&
-			g_extendedStateInterruptCount == 1;
-		const BOOLEAN avxStateRestored = !avxAvailable || (stateResult & 4) != 0;
-		const auto removalStatus = registered
-			? Kernel::System::Interrupts::InterruptDispatcher::UnregisterHandler(ExtendedStateDiagnosticVector)
-			: Kernel::System::Interrupts::InterruptStatus::HandlerNotRegistered;
-		const BOOLEAN removed = removalStatus == Kernel::System::Interrupts::InterruptStatus::Success;
-		g_extendedStateDiagnosticsPassed = abiNonvolatileStatePassed && x87StateRestored &&
-			sseMxcsrStateRestored && avxStateRestored && removed;
-		WriteDiagnosticResult(console, u8"x87 state survives interrupt-handler clobber",
-			x87StateRestored ? u8"PASS" : u8"FAIL");
-		WriteDiagnosticResult(console, u8"SSE and MXCSR state survive interrupt-handler clobber",
-			sseMxcsrStateRestored ? u8"PASS" : u8"FAIL");
-		WriteDiagnosticResult(console, u8"XSAVE state restoration",
-			!xsaveAvailable ? u8"SKIP (FXSAVE fallback)" :
-			(x87StateRestored && sseMxcsrStateRestored ? u8"PASS" : u8"FAIL"));
-		WriteDiagnosticResult(console, u8"AVX YMM state survives interrupt-handler clobber",
-			!avxAvailable ? u8"SKIP (CPU or bounded state unavailable)" :
-			((stateResult & 4) != 0 ? u8"PASS" : u8"FAIL"));
-		return g_extendedStateDiagnosticsPassed;
 	}
 
 	Kernel::System::Processes::SyscallStatus SyscallDiagnosticHandler(

@@ -204,6 +204,9 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Diagnostics\ExtendedStateDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\FilesystemDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\FreestandingRuntimeDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\StorageDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="KTest\KTest.cpp" />
@@ -219,6 +222,9 @@
   <ItemGroup>
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="Allocators.h" />
+    <ClInclude Include="Diagnostics\ExtendedStateDiagnostics.h" />
+    <ClInclude Include="Diagnostics\FilesystemDiagnostics.h" />
+    <ClInclude Include="Diagnostics\FreestandingRuntimeDiagnostics.h" />
     <ClInclude Include="Diagnostics\StorageDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
