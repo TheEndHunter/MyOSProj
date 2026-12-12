@@ -204,6 +204,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Diagnostics\ARM64PreemptionDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\ARM64ThreadDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\ExtendedStateDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\FilesystemDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\FreestandingRuntimeDiagnostics.cpp" />
@@ -211,10 +213,19 @@
     <ClCompile Include="Diagnostics\X64CpuDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\ExceptionDispatchDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64LocalTimerDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64PreemptionDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64AddressSpaceDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64CapabilityDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64SyscallDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64CpuContextDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64IrqSpinLockDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\SerialReceiveDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\SchedulerStackDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\TimedWaitDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\ThreadManagerDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\MemoryRangeDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\ARM64VirtualMemoryDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\ARM64ContextDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="KTest\KTest.cpp" />
   </ItemGroup>
@@ -229,6 +240,10 @@
   <ItemGroup>
     <ClInclude Include="..\LibCommon\BootProtocol\BootInformation.h" />
     <ClInclude Include="Allocators.h" />
+    <ClInclude Include="Diagnostics\ARM64PreemptionDiagnostics.h" />
+    <ClInclude Include="Diagnostics\ARM64ThreadDiagnostics.h" />
+    <ClInclude Include="Diagnostics\ARM64VirtualMemoryDiagnostics.h" />
+    <ClInclude Include="Diagnostics\ARM64ContextDiagnostics.h" />
     <ClInclude Include="Diagnostics\ExtendedStateDiagnostics.h" />
     <ClInclude Include="Diagnostics\FilesystemDiagnostics.h" />
     <ClInclude Include="Diagnostics\FreestandingRuntimeDiagnostics.h" />
@@ -236,10 +251,17 @@
     <ClInclude Include="Diagnostics\X64CpuDiagnostics.h" />
     <ClInclude Include="Diagnostics\ExceptionDispatchDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64LocalTimerDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64PreemptionDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64AddressSpaceDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64CapabilityDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64SyscallDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64CpuContextDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64IrqSpinLockDiagnostics.h" />
     <ClInclude Include="Diagnostics\SerialReceiveDiagnostics.h" />
+    <ClInclude Include="Diagnostics\SchedulerStackDiagnostics.h" />
+    <ClInclude Include="Diagnostics\TimedWaitDiagnostics.h" />
+    <ClInclude Include="Diagnostics\ThreadManagerDiagnostics.h" />
+    <ClInclude Include="Diagnostics\MemoryRangeDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />

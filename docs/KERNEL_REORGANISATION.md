@@ -505,3 +505,230 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 - All four runtime profiles passed the regression harness. The x64 captures passed the async-preemption, address-space, suite, and persistent-worker requirements; both ARM64 captures passed the virtual-memory, timer-preemption, context/thread, suite, and persistent-worker requirements. `Tests/run-kernel-regression.ps1 -SelfTest`, Visual Studio `run_build`, and `git diff --check` passed after the code and documentation changes.
 - QEMU/QemuRunner used TCG with one CPU. These results do not establish SMP or physical-hardware behavior. Existing D9025 (`/sdl` overridden by `/GS-`), LNK4210 (`.CRT` section), and Release LTCG notices remain; compiler settings and warning policy were not changed.
 - No task-manifest status, parity gap, or follow-up task identifier changed. The migration remains uncommitted at the same `HEAD`; no commit or push was made.
+
+## KR17 checkpoint — remove verified orphan diagnostics
+
+### Review and changes
+
+- Continued from `HEAD` `3d73b265788cabb203db1815e53548633f552280`, with a clean initial worktree. Reviewed each listed Kernel.cpp candidate, its Debug/architecture guards, associated fixture state, and repository-wide references. The candidate functions and callback fixtures had no caller, registration site, or function-pointer consumer outside their own unused diagnostic groups. The legacy `RunContextSwitchTest` copies in Kernel.cpp and KTest.cpp also had no consumers.
+- Removed the unused Kernel.cpp scheduler-stack duplicate, guarded-stack overlap helper, timed-wait/timer/join fixture groups, and legacy context-switch test/helpers. Removed the unused KTest context-switch copy and declaration. Retained the active scheduler-stack diagnostics in KTest.cpp, their ThreadManager and ARM64 cooperative-thread call sites, the active KTest timed-wait and thread-join coverage, `HasSupervisorWritableNxKernelStack`, all guarded-entry-stack initialization helpers, early reporting, storage helpers, and production initialization. No production boot call or order, public kernel interface, assembly contract, or active diagnostic was changed.
+- The retired generic context test emitted no marker in the baseline and its declaration had no caller. Active x64 context entry/yield/resume checks remain in `X64CpuContextDiagnostics.cpp`; ARM64 suspend/resume and cooperative-thread coverage remains in KTest. Kernel.h is byte-for-byte unchanged (SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`).
+- The first x64 Debug rebuild detected an unmatched x64 Debug guard after removing a fixture block. The guard was restored immediately; the corrected x64 Debug rebuild and the remaining three configuration rebuilds passed. This transient compile failure did not produce or run an image.
+
+### Verification
+
+- Native MSBuild `Rebuild` passed for Debug/Release x64 and Debug/Release ARM64. Existing D9025 (`/sdl` overridden by `/GS-`), LNK4210 (`.CRT` section), and Release LTCG notices remain; no compiler or linker settings changed. `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- Fresh runtime profiles passed: x64 `max` 130 PASS / 1 expected unsupported SKIP / 0 FAIL; x64 `qemu64` 126/5/0; ARM64 GICv2 59/0/0; ARM64 GICv3 59/0/0. For each profile, the ordered `[KTEST]` result-line sequence exactly matched the corresponding KR16 baseline capture (132 lines for each x64 profile; 60 for each ARM64 profile).
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-205354-991-max-779bc166` | 130/1/0 | PASS |
+| x64 `qemu64` | `20261212-205413-057-qemu64-ac44a677` | 126/5/0 | PASS |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-205428-504-a45ee40e` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-205435-793-60e3eeab` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `8526F4C1B2A593C8CEF2C28D6F5913551E34A97FBCD9D8AB99DD4A5834A7D444`; x64 Release `0D8F6344ABB5E12D1F1DB18A866FE4D151DB31A8F1CE6EBED4F9B17A55D5EA28`; ARM64 Debug `147031428F4BCF533A0BE7ED616681255D73BF77702B37ACCF88EF9136ACC8EF`; ARM64 Release `E357EDD0D45A5910F6567B95FFFC37BC84ABA711337F3FC963966618006691E0`.
+- QEMU/QemuRunner used TCG with one CPU. These results do not establish SMP or physical-hardware behavior. No parity status or manifest task status changed; KR18A is the next planned migration. No commit or push was made.
+
+## KR18A checkpoint — scheduler-stack diagnostic module
+
+### Migration
+
+- Moved the active scheduler-stack allocation rollback and ownership checks from KTest.cpp to `Kernel/Diagnostics/SchedulerStackDiagnostics.cpp/.h` under `Kernel::System::Diagnostics`. The diagnostic predicates, scheduler allocation fault injection/recovery sequence, guard geometry, stack alignment/bounds, execution-context reference count, permission/guard state, release-after-return check, detailed failure output, marker text, and return values are preserved.
+- Updated both `RunThreadManagerDiagnostics` and the existing ARM64 cooperative-thread diagnostic to call the common module. The tests continue to execute at their prior logical positions on x64 and ARM64; no new ARM64 boot invocation or production ThreadManager change was made. Kept the shared implementation available under `_DEBUG` without architecture restriction to preserve possible x86 Debug use.
+- Removed the now-obsolete declarations from KTest.h and registered the source/header exactly once in `Kernel/Kernel.vcxproj`. KTest reporting remains the shared result writer. No production boot, result aggregation, assembly, or security behavior changed.
+
+### Verification
+
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The regression harness self-tests passed. Fresh runtime profiles passed with baseline counts and zero failures: x64 `max` 130/1/0, x64 `qemu64` 126/5/0, ARM64 GICv2 59/0/0, ARM64 GICv3 59/0/0. For every profile, the ordered `[KTEST]` result lines exactly matched the post-KR17 sequence (132 lines x64; 60 ARM64), including both scheduler-stack markers exactly once.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-205800-294-max-767573fd` | 130/1/0 | PASS |
+| x64 `qemu64` | `20261212-205815-715-qemu64-28bd8727` | 126/5/0 | PASS |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-205833-984-029c3e76` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-205838-672-2fa08aaf` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `5A20E7A05C3FF541A20B85451C5CEA7D542BD86BE76B97C7B61687F40F64079B`; x64 Release `2B5E20C0F87DA2819B7FCF12254D98652C04B8724E32B3E0477705B4A2657D18`; ARM64 Debug `A6F8305F24E18501343730406EF822BC6C9A84A6511F2E8081A39A967A8151AF`; ARM64 Release `D3ECE2D51824C303E8D0733CF706D0580820134A4B5AE4D73BF7154C945DDC9B`.
+- `git diff --check` passed. Existing D9025, LNK4210, and Release LTCG notices remain. QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. KR18B is next; no task-manifest status changed, and no commit or push was made.
+
+## KR18B checkpoint — shared timed-wait diagnostic module
+
+### Migration
+
+- Moved `RunTimedWaitDiagnostics` and its private event/wait fixtures and callbacks from KTest.cpp to `Kernel/Diagnostics/TimedWaitDiagnostics.cpp/.h` under `Kernel::System::Diagnostics`. Routed both the x64 and ARM64 Kernel.cpp calls to this one implementation, preserving their original boot positions and `g_timedWaitDiagnosticsPassed` aggregation. Removed the obsolete KTest declaration and registered the module source/header once in `Kernel/Kernel.vcxproj`.
+- Preserved all eight S02 checks and their original marker names/order: checked deadline conversion/overflow; zero-duration and unavailable clock/timer handling; block-to-context-switch wake boundary; early event signal; timeout-boundary signal ordering; cancellation/double-wake prevention; expiry with interrupts masked; and clock-loss wake with an error. Durations, callback races, result aggregation, cleanup, and failure behavior were moved without changes. No clock, timer, ThreadManager, or production code changed.
+
+### Verification
+
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The regression harness self-tests passed. Fresh runtime profiles passed: x64 `max` 130/1/0, x64 `qemu64` 126/5/0, ARM64 GICv2 59/0/0, ARM64 GICv3 59/0/0. For every profile, the ordered `[KTEST]` result lines exactly matched the post-KR18A sequence (132 lines x64; 60 ARM64); all eight timed-wait markers remained present, in order, and passing.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-210157-756-max-3d5dbfb7` | 130/1/0 | PASS |
+| x64 `qemu64` | `20261212-210213-232-qemu64-e262632b` | 126/5/0 | PASS |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-210231-551-f925d7c8` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-210237-113-dec885b5` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `2BDA462FCCECA1783EF8794962113C3BAE1E84CEDF14D2530D57F84445B8B523`; x64 Release `DD53829BB9B42F43C653FEAB9E7FB9E8303D77204D923C317195A16BF0AE939E`; ARM64 Debug `B548AD42F8BF1E2F0CA92757739D8693AC71E1CAD243D6ADB956A91921137BB7`; ARM64 Release `1C0CE7ECC3F70FECCF9E23F3BDEEDD4B84F498803861A6110DDB74C4EA5A0563`.
+- `Kernel.h` remains unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`. `git diff --check` passed. Existing D9025, LNK4210, and Release LTCG notices remain. QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. KR18C is next; no task-manifest status changed, and no commit or push was made.
+
+## KR18C checkpoint — shared ThreadManager diagnostics
+
+### Migration
+
+- Moved `RunThreadManagerDiagnostics` and its private cooperative-thread, event, process-thread and no-op fixtures from KTest.cpp to `Kernel/Diagnostics/ThreadManagerDiagnostics.cpp/.h` under `Kernel::System::Diagnostics`. The existing x64 Debug boot call now targets the module at the same position; the separate `threadExtendedStatePassed` output and its aggregation into the extended-state result remain unchanged. No ARM64 boot invocation was added.
+- Reused `SchedulerStackDiagnostics` for allocation rollback and stack ownership checks, and `ExtendedStateDiagnostics` for x64 per-thread extended-state coverage. Consolidated the duplicate KTest guarded-stack permission/geometry helpers into the shared scheduler-stack module and redirected the existing x64/ARM64 diagnostic consumers. Kernel.cpp's separate guarded-entry-stack helper remains in place for its existing owner.
+- Removed the obsolete KTest function, fixtures and declaration. Registered the module source/header once in `Kernel/Kernel.vcxproj`. Production ThreadManager code, initialization order, assembly interfaces and security behavior were not changed.
+
+### Verification
+
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release using the matching Visual Studio developer environments. `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- Fresh runtime profiles passed, and the ordered `[KTEST]` result lines matched their KR18B captures exactly: 132 lines for each x64 profile and 60 for each ARM64 profile. This includes the existing x64 ThreadManager and separate extended-state diagnostics, plus the existing ARM64 cooperative-thread path using the shared stack checks.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-210847-351-max-d4f7a274` | 130/1/0 | PASS |
+| x64 `qemu64` | `20261212-210905-424-qemu64-383e3cc3` | 126/5/0 | PASS |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-210921-170-45e70a13` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-210928-878-0df9e7fb` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `0A813EF0E83A1E362D8DF6F382ADE995FA1F0141D343A79F07D4157855300BF9`; x64 Release `498F3101CDBB62B05FEAC01CCA3F7C6EDE8B4A4BA02FCE48BEA2926E547F1670`; ARM64 Debug `D24C7B15EB0EABFAE582C8FCDD28246FDC45F2415DE098D0F12BFC4F0877D5A6`; ARM64 Release `9EF7829E6C09E6B0B75D8CC8993ACAE8AB42BEC4D9D89271367414D4B87EE778`.
+- `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`. Existing D9025, LNK4210 and Release LTCG notices remain. QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. The shared ThreadManager diagnostic is compiled for both primary architectures, but only the existing x64 boot path invokes it; ARM64 coverage remains on its existing diagnostic path. KR18D is next. No manifest task status changed, and no commit or push was made.
+
+## KR18D checkpoint — common memory-range diagnostics
+
+### Migration
+
+- Moved `RunKernelRangeReservationDiagnostics` and `RunUserMemoryRangeDiagnostics` from KTest.cpp to `Kernel/Diagnostics/MemoryRangeDiagnostics.cpp/.h` under `Kernel::System::Diagnostics`. The x64 address-space diagnostic and ARM64 virtual-memory diagnostic now call the same common implementations at their existing logical positions; no new invocation was added.
+- Preserved range boundary/overflow checks, adjacent reservations, capacity rollback and stale-handle rejection, plus user-range partial-commit retry, zero-fill, permission/W^X checks, decommit/recommit and cleanup. Removed the KTest declarations and registered the module source/header once. No VMM, allocator, boot-order or production code changed.
+
+### Verification
+
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The final `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- Fresh runtime profiles passed; each ordered `[KTEST]` result sequence exactly matched its KR18C capture (132 lines x64; 60 ARM64), with unchanged counts and no missing/extra results.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-211303-604-max-aac351c2` | 130/1/0 | PASS |
+| x64 `qemu64` | `20261212-211319-064-qemu64-a9b07c82` | 126/5/0 | PASS |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-211337-468-b121f977` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-211342-756-4d473dee` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `115EF2E5A788C4DD30CD0F2E629F77A2DFE6C4485CEFA18E17D75C693647B0E7`; x64 Release `C855FCB3C3DB66C6A85C33ABF16ACE7F588AD596D89F7DCD8753D8D7263F9BD5`; ARM64 Debug `9C60EF632251435E8A06826F4BD7876332E2D10020A0C6313371FD262F4CD0BF`; ARM64 Release `44BFDF504594114917644EE491F9845E3D0E36D0D0A42E16986DAE7C36682CFE`.
+- `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`. Existing D9025, LNK4210 and Release LTCG notices remain. QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. KR19A is next. No manifest task status changed, and no commit or push was made.
+
+## KR19A checkpoint — ARM64 virtual-memory diagnostics
+
+### Migration
+
+- Moved the existing `RunArm64VirtualMemoryDiagnostics` implementation to `Kernel/Diagnostics/ARM64VirtualMemoryDiagnostics.cpp/.h` in `Kernel::System::Diagnostics`, guarded by `_DEBUG` and `KERNEL_ARCH_ARM64`. It continues to use the common memory-range module and shared scheduler-stack permission helper.
+- Redirected the existing ARM64 Debug invocation at the same boot position. Removed only the old KTest implementation and declaration; the ARM64 context-switch, cooperative-thread and preemption diagnostics remain in KTest for their later KR19 migrations. Registered the new source and header once. No production virtual-memory code, page-table management, assembly, initialization order or security policy changed.
+
+### Verification
+
+- Final native MSBuild Debug rebuilds passed for x64 and ARM64; both compiled the new module, with its implementation excluded on x64 by the architecture guard. The first direct-project attempts failed because the solution include root was omitted and a temporary edit artifact was malformed; the include-root invocation and source edits were corrected before the successful rebuilds. Existing D9025 and LNK4210 warnings remain.
+- The Visual Studio `run_build` integration initially reported LNK2019 while its project state omitted the new source item. After the user's confirmation of both architecture builds, a subsequent `run_build` passed and the source/header registrations remained present; the earlier project-state discrepancy is resolved.
+- Final ARM64 GICv2 and GICv3 baseline captures both passed with 59 PASS / 0 SKIP / 0 FAIL. Each ordered result sequence (60 `[KTEST]` result lines) exactly matched the KR18D capture. `Tests/run-kernel-regression.ps1 -SelfTest` also passed.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-211955-514-06fccd79` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-212005-498-0c9b0b68` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `5B1F776E42C5E861DB8F811964EE4B50D00BBECD732FDD53C4639B513758D0C6`; final ARM64 Debug `BF11594EA0022BA610AE34A557C515D928747426C5555412E845902E0383B47E`. `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`.
+- QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. Release builds and the full four-configuration matrix remain for KR24. No manifest task status changed, and no commit or push was made.
+
+## KR19B checkpoint — ARM64 context-switch diagnostics
+
+### Migration
+
+- Moved `RunArm64ContextSwitchDiagnostics`, its state record, aligned 16 KiB stack, aligned ARM64 context records and entry callback to `Kernel/Diagnostics/ARM64ContextDiagnostics.cpp/.h` under `_DEBUG` and `KERNEL_ARCH_ARM64` guards.
+- Redirected the existing invocation in Kernel.cpp to the diagnostics module without changing its position or aggregation. Removed the KTest declaration and context-only fixtures; timer-preemption fixtures and the existing context-switch API/assembly contract remain unchanged. Registered the module source and header exactly once.
+- Preserved context initialization, the two switch/resume boundaries, stack-range verification, entry/resume counts, status checks and the exact diagnostic result text. No additional boot invocation or production context-switch code was added.
+
+### Verification
+
+- Visual Studio `run_build` succeeded. Native MSBuild Debug rebuilds also passed for x64 and ARM64, and both compiled the guarded module. Existing D9025 and LNK4210 warnings remain.
+- ARM64 GICv2 and GICv3 baseline captures both passed with 59 PASS / 0 SKIP / 0 FAIL. Each ordered result sequence (60 `[KTEST]` result lines) exactly matched the KR19A capture. The regression harness self-tests passed.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-212906-842-f8de1000` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-212914-165-aee6d032` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `9066D8B14BFD819928A25180C80953BFAA729AC8B9A7C01B5E72CB0957986D9D`; ARM64 Debug `9EBE1897AF1FA5A688A8BEA653F6F8E48565A6737F8CBB0DFD480E4FB9467CBE`. `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`.
+- QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. Release builds and the full four-configuration matrix remain for KR24. KR19C is next. No manifest task status changed, and no commit or push was made.
+
+## KR19C checkpoint — ARM64 cooperative-thread diagnostics
+
+### Migration
+
+- Moved `RunArm64CooperativeThreadDiagnostics`, its state/argument records and thread-entry callback to `Kernel/Diagnostics/ARM64ThreadDiagnostics.cpp/.h`, guarded by `_DEBUG` and `KERNEL_ARCH_ARM64`.
+- Redirected the existing invocation in Kernel.cpp only; no new ARM64 boot invocation was added. Reused `SchedulerStackDiagnostics` for rollback, stack ownership, RW/NX permissions and disjoint-reservation checks. Exposed the existing debug diagnostic text/hex writers through KTest.h for the existing deliberate-fault message rather than duplicating formatting code.
+- Preserved stack/context failure injection, thread creation/yield/reap, context quiescence, guarded stack geometry, reference checks, scheduler-gated release and `MYOS_TEST_ARM64_GUARDED_KERNEL_STACK_FAULT` semantics. No production ThreadManager or memory code changed.
+
+### Verification
+
+- Visual Studio `run_build` passed; native Debug rebuilds passed for x64 and ARM64, including the architecture-guarded module. Existing D9025 and LNK4210 warnings remain.
+- ARM64 GICv2 and GICv3 baseline captures both passed with 59 PASS / 0 SKIP / 0 FAIL. Each ordered result sequence (60 `[KTEST]` result lines) exactly matched the KR19B capture.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-214256-464-462e89ef` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-214307-918-66e036bb` | 59/0/0 | PASS |
+
+- Build-image SHA-256: x64 Debug `14781F40DBEAF656895E43892446A1DEF663CD4BB87A70977CAB22279235E4D2`; ARM64 Debug `C8391DE8AD854E60F24BC926DB5674CA007F9B00B940185E1837CD178B362E52`. `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`.
+- QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. The deliberate-fault build option was preserved but not invoked in this migration. Release builds and the full four-configuration matrix remain for KR24. KR19D is next. No manifest task status changed, and no commit or push was made.
+
+## KR19D checkpoint — ARM64 timer-preemption diagnostics
+
+### Migration
+
+- Moved the ARM64 timer-preemption state, CPU-bound thread callbacks and `RunArm64TimerPreemptionDiagnostics` implementation into `Kernel/Diagnostics/ARM64PreemptionDiagnostics.cpp/.h`, guarded by `_DEBUG` and `KERNEL_ARCH_ARM64`.
+- Redirected the existing Kernel.cpp invocation in place, passing the original `g_arm64TimerInterruptDiagnosticPassed` availability value. The KTest implementation and declaration were removed; no additional invocation, timer backend, scheduler behavior or production thread code was introduced.
+- Preserved the unavailable-timer SKIP, bounded local-timer polling, peer-progress and timeout checks, thread termination/release checks, result text and result aggregation. Removed the now-empty ARM64 preprocessor guards in KTest.cpp/.h and registered the new source/header exactly once.
+
+### Verification
+
+- Visual Studio `run_build` passed. Native MSBuild Debug rebuilds passed for x64 and ARM64, both compiling `ARM64PreemptionDiagnostics.cpp` under the project configurations. Existing D9025 and LNK4210 warnings remain; no compiler or linker settings changed.
+- `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- ARM64 GICv2 and GICv3 captures passed with 59 PASS / 0 SKIP / 0 FAIL. Each result had 60 ordered `[KTEST]` result lines and exactly matched its KR19C capture, including `ARM64 timer preemption interrupts CPU-bound thread: PASS`.
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-214439-675-138d73e8` | 59/0/0 | PASS |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-214446-323-e62acbd7` | 59/0/0 | PASS |
+
+- x64 Debug regression profiles also passed: `max` capture `20261212-214455-104-max-973bf6a2` (130 PASS / 1 expected unsupported-hardware SKIP / 0 FAIL) and `qemu64` capture `20261212-214510-406-qemu64-b29f94db` (126 PASS / 5 expected unsupported-hardware SKIPs / 0 FAIL). Both reported the overall diagnostic suite and persistent-execution markers.
+- Debug `Kernel.bin` SHA-256: x64 `30C5366C298EFCA4AC2F7B3299B77699353F4C7BFD955118F85AB0C0D0E398B3`; ARM64 `D24B7A5A01631C3C579E4D3E55908DEE3C19A88F3DADF8F7814D3CF9916A0E72`. `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`. `git diff --check` passed.
+
+### Parity and limitations
+
+- This is an ARM64-specific diagnostic extraction; it adds no architecture-independent policy or x64 runtime feature. x64 behavior remains unchanged and its Debug build and regression profiles passed. The ARM64 timer diagnostic passed under both supported QEMU GIC profiles.
+- QEMU/QemuRunner used TCG with one CPU; no SMP or physical-hardware behavior is claimed. Release builds and the full four-configuration matrix remain for KR24. KR20A is next. No manifest task status changed, and no commit or push was made.
+
+## KR20 checkpoint — x64 preemption, address-space and capability diagnostics
+
+### Scope and migration
+
+The KR20A-C substeps were not separately defined in `task-manifest.json` or `docs/Tasks/`; they are tracked here as diagnostic-ownership migrations. The split follows the remaining x64-only diagnostic groups in KTest.cpp. No task-manifest status or parity gap was changed.
+
+- **KR20A — asynchronous preemption:** moved the existing assembly-backed register/RFLAGS/stack test, asynchronous extended-state call, deferred-spinlock-reschedule test, preemption accounting and execution-context checks to `Kernel/Diagnostics/X64PreemptionDiagnostics.cpp/.h`. The existing x64 boot call remains in place and preserves its suite-result aggregation. Assembly entry declarations, bounded peer rendezvous, assertions, detail output and thread cleanup are unchanged.
+- **KR20B — address space and guarded entry stacks:** moved the existing address-space diagnostic and the guarded RSP0/IST stack verification/allocation-rollback helpers to `Kernel/Diagnostics/X64AddressSpaceDiagnostics.cpp/.h`. Moved their input type and callback declaration with the module. The existing address-space invocation and output/result aggregation remain in place. The two helper functions had no current callers; their implementations and contracts were retained, not removed.
+- **KR20C — capabilities:** moved the capability diagnostic, its private policy callback and scoped test state to `Kernel/Diagnostics/X64CapabilityDiagnostics.cpp/.h`. The existing caller, user-address-base input, output ordering, cleanup, and suite aggregation are unchanged.
+- Registered each new source/header exactly once. Removed the moved implementations and declarations from KTest; no production kernel behavior, assembly, public kernel interface or `Kernel.h` changed.
+
+### Verification
+
+- `run_build` passed. Native MSBuild rebuilds passed for x64 Debug, x64 Release and ARM64 Debug. The x64 diagnostic implementations remain guarded by `_DEBUG` and `KERNEL_ARCH_X64`; the ARM64 Debug build confirms the project includes remain valid when those bodies are excluded. Existing D9025 and LNK4210 warnings and Release LTCG notices remain.
+- `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- KR20A x64 profiles passed: `max` capture `20261212-215152-404-max-d7e74394` (130 PASS / 1 expected unsupported-hardware SKIP / 0 FAIL) and `qemu64` capture `20261212-215208-274-qemu64-5c7a6624` (126/5/0).
+- Final KR20B/C x64 profiles passed: `max` capture `20261212-215545-412-max-6dbdefa2` (130/1/0) and `qemu64` capture `20261212-215600-996-qemu64-a2b3697f` (126/5/0). Each final capture had 132 ordered `[KTEST]` result lines and exactly matched its KR20A capture; the KR20A sequences also matched the KR19D baseline. All captures reported suite and persistent-execution success.
+- `git diff --check` passed. Debug `Kernel.bin` SHA-256: x64 `1989D36751ECEBF8026AA1F2295E419A1617F05C774B5677EF270E368D228EC5`; ARM64 `AAF0670B6BB3D2CA78FCC5A70DD5557FDB3CC6A26452FE9C03AF0B3A941E07E0`. x64 Release `Kernel.bin` SHA-256: `C68B7D1CE7C9352CD9F142825B598E3E7EFC695ED4E25DEB15586747D167D185`. `Kernel.h` remains byte-for-byte unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`.
+
+### Architecture status and limits
+
+- **Architecture-independent functionality:** none changed; these are x64-only diagnostic extractions. **x64:** implementation moved; Debug/Release builds and both QEMU profiles PASS. **ARM64:** runtime behavior unchanged; Debug build PASS, runtime not required for these x64-only diagnostic changes.
+- The preemption register checks and CR3 address-space diagnostics use x64-specific mechanisms. Capability diagnostics exercise common security services but remain in the existing x64-only test path; this migration does not claim new ARM64 capability-validation coverage or close any shared feature gate.
+- QEMU used TCG with one CPU; SMP and physical-hardware behavior are not validated. The full four-configuration build matrix remains for KR24. No later KR21 substep is defined in the current ledger. No commit or push was made.

@@ -42,6 +42,15 @@
 #include "Diagnostics/X64CpuContextDiagnostics.h"
 #include "Diagnostics/X64IrqSpinLockDiagnostics.h"
 #include "Diagnostics/X64LocalTimerDiagnostics.h"
+#include "Diagnostics/TimedWaitDiagnostics.h"
+#include "Diagnostics/ThreadManagerDiagnostics.h"
+#include "Diagnostics/ARM64VirtualMemoryDiagnostics.h"
+#include "Diagnostics/ARM64ContextDiagnostics.h"
+#include "Diagnostics/ARM64ThreadDiagnostics.h"
+#include "Diagnostics/ARM64PreemptionDiagnostics.h"
+#include "Diagnostics/X64PreemptionDiagnostics.h"
+#include "Diagnostics/X64AddressSpaceDiagnostics.h"
+#include "Diagnostics/X64CapabilityDiagnostics.h"
 #if defined(_DEBUG)
 static BOOLEAN g_freestandingRuntimeDiagnosticsPassed = FALSE;
 static BOOLEAN g_timedWaitDiagnosticsPassed = FALSE;
@@ -296,89 +305,6 @@ namespace
 	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text);
 	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value);
 	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result);
-
-	BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Kernel::System::Console& console)
-	{
-		using Kernel::System::Processes::ThreadManager;
-		using Kernel::System::Processes::ThreadManagerStatus;
-
-		const ThreadManagerStatus allocationFailureArmed =
-			ThreadManager::FailNextSchedulerStackAllocationForTesting();
-		const ThreadManagerStatus failedRunStatus = allocationFailureArmed == ThreadManagerStatus::Success
-			? ThreadManager::Run() : allocationFailureArmed;
-		const ThreadManagerStatus recoveryRunStatus = allocationFailureArmed == ThreadManagerStatus::Success
-			? ThreadManager::Run() : allocationFailureArmed;
-		const BOOLEAN passed = allocationFailureArmed == ThreadManagerStatus::Success &&
-			failedRunStatus == ThreadManagerStatus::OutOfMemory &&
-			recoveryRunStatus == ThreadManagerStatus::Success;
-		WriteDiagnosticResult(console, u8"scheduler stack allocation failure rolls back before retry",
-			passed ? u8"PASS" : u8"FAIL");
-		return passed;
-	}
-
-	BOOLEAN RunSchedulerStackOwnershipDiagnostic(Kernel::System::Console& console)
-	{
-		using Kernel::System::Processes::KernelSchedulerStackBoundsForTesting;
-		using Kernel::System::Processes::ThreadManager;
-		using Kernel::System::Processes::ThreadManagerStatus;
-
-		KernelSchedulerStackBoundsForTesting bounds{};
-		const ThreadManagerStatus boundsStatus = ThreadManager::GetSchedulerStackBoundsForTesting(&bounds);
-		const BOOLEAN passed = boundsStatus == ThreadManagerStatus::Success &&
-			bounds.StackUsableBaseAddress >= bounds.StackLowerGuardAddress &&
-			bounds.StackTopAddress >= bounds.StackUsableBaseAddress &&
-			bounds.StackUsableBaseAddress - bounds.StackLowerGuardAddress ==
-			Kernel::Memory::VirtualMemoryPageSize &&
-			bounds.StackTopAddress - bounds.StackUsableBaseAddress ==
-			4 * Kernel::Memory::VirtualMemoryPageSize &&
-			(bounds.StackTopAddress & 15) == 0 &&
-			bounds.StackUpperGuardAddress == bounds.StackTopAddress &&
-			bounds.ObservedStackAddress >= bounds.StackUsableBaseAddress &&
-			bounds.ObservedStackAddress < bounds.StackTopAddress &&
-			bounds.StackExecutionContextReferences == 1 &&
-			bounds.LowerGuardUnmapped && bounds.UpperGuardUnmapped &&
-			bounds.SupervisorWritableNx && bounds.ReleasedAfterReturn;
-		WriteDiagnosticResult(console, u8"scheduler executes on guarded owned bootstrap stack",
-			passed ? u8"PASS" : u8"FAIL");
-		if (!passed)
-		{
-			WriteDiagnosticText(console, u8"[KTEST detail] scheduler bounds status/ref/guard/permissions/released=");
-			WriteDiagnosticHex64(console, static_cast<UINT64>(boundsStatus));
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.StackExecutionContextReferences);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.LowerGuardUnmapped && bounds.UpperGuardUnmapped);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.SupervisorWritableNx);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.ReleasedAfterReturn);
-			WriteDiagnosticText(console, u8" addresses=");
-			WriteDiagnosticHex64(console, bounds.StackLowerGuardAddress);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.StackUsableBaseAddress);
-			WriteDiagnosticText(console, u8"/");
-			WriteDiagnosticHex64(console, bounds.StackTopAddress);
-			WriteDiagnosticText(console, u8" observed=");
-			WriteDiagnosticHex64(console, bounds.ObservedStackAddress);
-			WriteDiagnosticText(console, u8"\r\n");
-		}
-		return passed;
-	}
-#endif
-
-#if defined(_DEBUG)
-	BOOLEAN GuardedStackReservationsAreDisjoint(UINT64 firstLowerGuard, UINT64 firstUpperGuard,
-		UINT64 secondLowerGuard, UINT64 secondUpperGuard)
-	{
-		constexpr UINT64 pageSize = Kernel::Memory::VirtualMemoryPageSize;
-		constexpr UINT64 maximum = ~static_cast<UINT64>(0);
-		if (firstUpperGuard <= firstLowerGuard || secondUpperGuard <= secondLowerGuard ||
-			firstUpperGuard > maximum - pageSize || secondUpperGuard > maximum - pageSize)
-			return FALSE;
-
-		return firstUpperGuard + pageSize <= secondLowerGuard ||
-			secondUpperGuard + pageSize <= firstLowerGuard;
-	}
 #endif
 
 	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
@@ -411,139 +337,6 @@ namespace
 	BOOLEAN g_exceptionDispatchDiagnosticsPassed = FALSE;
 	BOOLEAN g_cpuTopologyDiagnosticsPassed = FALSE;
 	BOOLEAN g_guardedEntryStackDiagnosticsPassed = FALSE;
-
-	struct DurationWaitDiagnosticState
-	{
-		Kernel::System::Processes::KernelEvent* Event = nullptr;
-		UINT64 DurationMilliseconds = 0;
-		UINT64 StartTicks = 0;
-		UINT64 EndTicks = 0;
-		UINT64 FrequencyHz = 0;
-		Kernel::System::Processes::ThreadManagerStatus WaitStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-		BOOLEAN StartClockAvailable = FALSE;
-		BOOLEAN EndClockAvailable = FALSE;
-	};
-
-	void DurationWaitDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<DurationWaitDiagnosticState*>(argument);
-		if (state == nullptr)
-			return;
-		Kernel::System::Time::MonotonicClockReading start{};
-		state->StartClockAvailable = Kernel::System::Time::KernelClock::ReadMonotonicClock(&start) ==
-			Kernel::System::Time::MonotonicClockStatus::Success;
-		if (!state->StartClockAvailable)
-			return;
-		state->StartTicks = start.Ticks;
-		state->FrequencyHz = start.FrequencyHz;
-		state->WaitStatus = state->Event == nullptr
-			? Kernel::System::Processes::ThreadManager::SleepForMilliseconds(state->DurationMilliseconds)
-			: Kernel::System::Processes::ThreadManager::WaitForEventFor(
-				*state->Event, state->DurationMilliseconds);
-		Kernel::System::Time::MonotonicClockReading end{};
-		state->EndClockAvailable = Kernel::System::Time::KernelClock::ReadMonotonicClock(&end) ==
-			Kernel::System::Time::MonotonicClockStatus::Success;
-		if (state->EndClockAvailable)
-			state->EndTicks = end.Ticks;
-	}
-
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-	struct LocalTimerEventDiagnosticState
-	{
-		Kernel::System::Processes::KernelEvent* Event = nullptr;
-		volatile Kernel::System::Processes::ThreadManagerStatus SignalStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-		volatile UINTN SignalCount = 0;
-		Kernel::System::Processes::ThreadManagerStatus WaitStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-	};
-
-	void LocalTimerEventDiagnosticCallback(VOID_PTR context)
-	{
-		auto* state = static_cast<LocalTimerEventDiagnosticState*>(context);
-		if (state == nullptr || state->Event == nullptr || state->SignalCount != 0)
-			return;
-		state->SignalStatus = Kernel::System::Processes::ThreadManager::SignalEvent(*state->Event);
-		state->SignalCount = 1;
-	}
-
-	void LocalTimerEventWaitDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<LocalTimerEventDiagnosticState*>(argument);
-		if (state != nullptr && state->Event != nullptr)
-			state->WaitStatus = Kernel::System::Processes::ThreadManager::WaitForEvent(*state->Event);
-	}
-
-	struct JoinValidationDiagnosticState
-	{
-		Kernel::System::Processes::KernelThreadId ThreadId = 0;
-		Kernel::System::Processes::ThreadManagerStatus SelfJoinStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-		Kernel::System::Processes::ThreadManagerStatus InvalidJoinStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-	};
-
-	void JoinValidationDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<JoinValidationDiagnosticState*>(argument);
-		if (state == nullptr)
-			return;
-		state->SelfJoinStatus = Kernel::System::Processes::ThreadManager::Join(state->ThreadId);
-		state->InvalidJoinStatus = Kernel::System::Processes::ThreadManager::Join(~static_cast<UINT64>(0));
-	}
-
-	struct CyclicJoinDiagnosticState
-	{
-		Kernel::System::Processes::KernelThreadId FirstId = 0;
-		Kernel::System::Processes::KernelThreadId SecondId = 0;
-		Kernel::System::Processes::ThreadManagerStatus FirstStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-		Kernel::System::Processes::ThreadManagerStatus SecondStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-	};
-
-	void FirstCyclicJoinDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<CyclicJoinDiagnosticState*>(argument);
-		if (state != nullptr)
-			state->FirstStatus = Kernel::System::Processes::ThreadManager::Join(state->SecondId);
-	}
-
-	void SecondCyclicJoinDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<CyclicJoinDiagnosticState*>(argument);
-		if (state != nullptr)
-			state->SecondStatus = Kernel::System::Processes::ThreadManager::Join(state->FirstId);
-	}
-
-	struct ThreadJoinDiagnosticState
-	{
-		Kernel::System::Processes::KernelThreadId TargetId = 0;
-		Kernel::System::Processes::ThreadManagerStatus JoinStatus =
-			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
-		UINTN TargetCompletions = 0;
-		UINTN JoinCompletions = 0;
-	};
-
-	void ThreadJoinTargetDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<ThreadJoinDiagnosticState*>(argument);
-		if (state != nullptr)
-			++state->TargetCompletions;
-	}
-
-	void ThreadJoinerDiagnosticEntry(VOID_PTR argument)
-	{
-		auto* state = static_cast<ThreadJoinDiagnosticState*>(argument);
-		if (state == nullptr || state->TargetId == 0)
-			return;
-		state->JoinStatus = Kernel::System::Processes::ThreadManager::Join(state->TargetId);
-		if (state->JoinStatus == Kernel::System::Processes::ThreadManagerStatus::Success)
-			++state->JoinCompletions;
-	}
-
 #endif
 
 #if defined(_DEBUG)
@@ -665,64 +458,6 @@ namespace
 		for (INT32 shift = 60; shift >= 0; shift -= 4)
 			WriteDiagnosticText(console, &digits[(value >> shift) & 0xF], 1);
 	}
-
-	struct YieldState
-	{
-		Kernel::System::Processes::ThreadManagerStatus Status;
-	};
-
-	BOOLEAN YieldForTest()
-	{
-		YieldState state{};
-		state.Status = Kernel::System::Processes::ThreadManager::Yield();
-		return state.Status == Kernel::System::Processes::ThreadManagerStatus::Success;
-	}
-
-	BOOLEAN SpinForTest(UINT64 durationTicks)
-	{
-		UINT64 startTicks = 0;
-		if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&startTicks) !=
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
-			return FALSE;
-
-		UINT64 currentTicks = startTicks;
-		for (UINTN spin = 0; spin < 100000000; ++spin)
-		{
-			if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&currentTicks) !=
-				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
-				return FALSE;
-			if (currentTicks >= startTicks && currentTicks - startTicks >= durationTicks)
-				return TRUE;
-		}
-		return FALSE;
-	}
-
-	BOOLEAN TestFinished = FALSE;
-
-	void ContextSwitchTestThreadEntry(VOID_PTR)
-	{
-		const UINT64 spinDurationTicks = 10000000;
-		const UINT64 spinDelayTicks = 30000000;
-		BOOLEAN yielded = YieldForTest();
-		BOOLEAN spinSucceeded = SpinForTest(spinDurationTicks);
-		BOOLEAN delaySucceeded = SpinForTest(spinDelayTicks);
-		BOOLEAN result = yielded && spinSucceeded && delaySucceeded;
-		TestFinished = TRUE;
-	}
-
-	BOOLEAN RunContextSwitchTest(Kernel::System::Console& console)
-	{
-		using namespace Kernel::System::Processes;
-		using Kernel::System::Processes::ThreadManager;
-		const ThreadManagerStatus createStatus = ThreadManager::CreateKernelThread(
-			&ContextSwitchTestThreadEntry, nullptr, nullptr);
-		if (createStatus != ThreadManagerStatus::Success)
-			return FALSE;
-		const ThreadManagerStatus runStatus = ThreadManager::Run();
-		return runStatus == ThreadManagerStatus::Success && TestFinished;
-	}
-
-
 
 #endif //_DEBUG
 
@@ -1060,7 +795,7 @@ namespace kernel
 			}
 #if defined(_DEBUG)
 			arm64VmmDiagnosticsPassed =
-				Kernel::System::KTest::RunArm64VirtualMemoryDiagnostics(console);
+				Kernel::System::Diagnostics::RunArm64VirtualMemoryDiagnostics(console);
 #endif
 		}
 #endif
@@ -1126,7 +861,7 @@ namespace kernel
 			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nx64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
 			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
 #if defined(_DEBUG)
-			g_addressSpaceDiagnosticsPassed = Kernel::System::KTest::RunAddressSpaceDiagnostics(
+			g_addressSpaceDiagnosticsPassed = Kernel::System::Diagnostics::RunAddressSpaceDiagnostics(
 				console, firmwareCr3, &diagnosticUserAddressBase);
 			WriteDiagnosticResult(console, u8"user address-space diagnostics",
 				g_addressSpaceDiagnosticsPassed ? u8"PASS" : u8"FAIL");
@@ -1254,7 +989,7 @@ namespace kernel
 		{
 			if (diagnosticUserAddressBase != 0)
 			{
-				g_capabilityDiagnosticsPassed = Kernel::System::KTest::RunCapabilityDiagnostics(
+				g_capabilityDiagnosticsPassed = Kernel::System::Diagnostics::RunCapabilityDiagnostics(
 					console, diagnosticUserAddressBase);
 				WriteDiagnosticResult(console, u8"capability diagnostics",
 					g_capabilityDiagnosticsPassed ? u8"PASS" : u8"FAIL");
@@ -1274,9 +1009,9 @@ namespace kernel
 			const BOOLEAN extPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
 			const BOOLEAN exFatPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
 			const BOOLEAN arm64ContextPassed =
-				Kernel::System::KTest::RunArm64ContextSwitchDiagnostics(console);
+				Kernel::System::Diagnostics::RunArm64ContextSwitchDiagnostics(console);
 			const BOOLEAN arm64ThreadPassed =
-				Kernel::System::KTest::RunArm64CooperativeThreadDiagnostics(console);
+				Kernel::System::Diagnostics::RunArm64CooperativeThreadDiagnostics(console);
 			const BOOLEAN arm64ContextThreadPassed = arm64ContextPassed && arm64ThreadPassed;
 			const auto arm64ControllerType =
 				Kernel::System::Interrupts::InterruptArchitecture::GetControllerType();
@@ -1294,9 +1029,9 @@ namespace kernel
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success &&
 				g_arm64TimerInterruptDiagnosticPassed;
 			const BOOLEAN arm64TimerPreemptionPassed =
-				Kernel::System::KTest::RunArm64TimerPreemptionDiagnostics(
+				Kernel::System::Diagnostics::RunArm64TimerPreemptionDiagnostics(
 					console, g_arm64TimerInterruptDiagnosticPassed);
-			g_timedWaitDiagnosticsPassed = Kernel::System::KTest::RunTimedWaitDiagnostics(console);
+			g_timedWaitDiagnosticsPassed = Kernel::System::Diagnostics::RunTimedWaitDiagnostics(console);
 			const BOOLEAN arm64ExecutionContextPassed =
 				Kernel::System::Processes::ThreadManager::VerifyExecutionContextForTesting();
 			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
@@ -1584,11 +1319,11 @@ namespace kernel
 		WriteDiagnosticResult(console, u8"IRQ spin-lock diagnostics",
 			g_irqSpinLockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		BOOLEAN threadExtendedStatePassed = FALSE;
-		g_threadManagerDiagnosticsPassed = Kernel::System::KTest::RunThreadManagerDiagnostics(
+		g_threadManagerDiagnosticsPassed = Kernel::System::Diagnostics::RunThreadManagerDiagnostics(
 			console, threadExtendedStatePassed);
 		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && threadExtendedStatePassed;
-		g_timedWaitDiagnosticsPassed = Kernel::System::KTest::RunTimedWaitDiagnostics(console);
-		g_asyncPreemptionDiagnosticsPassed = Kernel::System::KTest::RunAsyncPreemptionDiagnostics(console);
+		g_timedWaitDiagnosticsPassed = Kernel::System::Diagnostics::RunTimedWaitDiagnostics(console);
+		g_asyncPreemptionDiagnosticsPassed = Kernel::System::Diagnostics::RunX64AsyncPreemptionDiagnostics(console);
 		g_syscallDiagnosticsPassed =
 			Kernel::System::Diagnostics::RunSyscallSafetyDiagnostics(console);
 		WriteDiagnosticResult(console, u8"syscall safety diagnostics",

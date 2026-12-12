@@ -3,14 +3,6 @@
 #include "../TypeDefs.h"
 #include <System/KernelConsole.h>
 
-namespace Kernel
-{
-	namespace Memory
-	{
-		class KernelStack;
-	}
-}
-
 #if defined(KERNEL_ARCH_X64) && (defined(MYOS_TEST_KERNEL_BREAKPOINT) || defined(_DEBUG))
 extern "C" void CDECL TriggerKernelBreakpoint();
 #endif
@@ -49,42 +41,8 @@ namespace Kernel
 			void WriteEarlyResult(const CHAR8* name, const CHAR8* result);
 
 #if defined(_DEBUG)
-			BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Console& console);
-			BOOLEAN RunSchedulerStackOwnershipDiagnostic(Console& console);
-			BOOLEAN RunContextSwitchTest(Console& console);
-			BOOLEAN RunTimedWaitDiagnostics(Console& console);
-			BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedStatePassed);
-			BOOLEAN RunKernelRangeReservationDiagnostics(Console& console);
-			BOOLEAN RunUserMemoryRangeDiagnostics(Console& console);
-#if defined(KERNEL_ARCH_ARM64)
-			BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console);
-			BOOLEAN RunArm64ContextSwitchDiagnostics(Console& console);
-			BOOLEAN RunArm64CooperativeThreadDiagnostics(Console& console);
-			BOOLEAN RunArm64TimerPreemptionDiagnostics(Console& console, BOOLEAN timerAvailable);
-#endif
-#if defined(KERNEL_ARCH_X64)
-			BOOLEAN RunAsyncPreemptionDiagnostics(Console& console);
-			using GuardedEntryStackInitializationFailureCallback = BOOLEAN (*)(VOID_PTR);
-
-			struct GuardedEntryStackRollbackDiagnosticInputs
-			{
-				const UINTN* BootstrapStackTops = nullptr;
-				Kernel::Memory::KernelStack* const* Stacks = nullptr;
-				UINTN StackCount = 0;
-				const BOOLEAN* Configured = nullptr;
-				GuardedEntryStackInitializationFailureCallback InitializeAndReportAllocationFailure = nullptr;
-				VOID_PTR Context = nullptr;
-			};
-
-			BOOLEAN RunGuardedEntryStackVerificationDiagnostics(Console& console,
-				Kernel::Memory::KernelStack* const* stacks, UINTN stackCount, UINT64 expectedStackSize,
-				BOOLEAN configured);
-			BOOLEAN RunGuardedEntryStackAllocationRollbackDiagnostics(Console& console,
-				const GuardedEntryStackRollbackDiagnosticInputs& inputs);
-			BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
-				UINT64* userAddressBase);
-			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
-#endif
+			void WriteDiagnosticText(Console& console, const CHAR8* text);
+			void WriteDiagnosticHex64(Console& console, UINT64 value);
 #endif
 		}
 	}
