@@ -7,24 +7,8 @@
 
 namespace Kernel::System::Diagnostics
 {
-	namespace
-	{
-		void WriteDiagnosticText(Console& console, const CHAR8* text)
-		{
-			UINTN length = 0;
-			while (text[length] != '\0')
-				++length;
-			console.Write(text, length);
-		}
-
-		void WriteDiagnosticHex64(Console& console, UINT64 value)
-		{
-			static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
-			WriteDiagnosticText(console, u8"0x");
-			for (INT32 shift = 60; shift >= 0; shift -= 4)
-				console.Write(&digits[(value >> shift) & 0xF], 1);
-		}
-	}
+using Kernel::System::KTest::WriteDiagnosticHex64;
+using Kernel::System::KTest::WriteDiagnosticText;
 
 	BOOLEAN RunX64CpuDiagnostics(Console& console, const Boot::BootInformation* bootInformation,
 		Architecture::CpuManagerStatus cpuManagerStatus, BOOLEAN perCpuGdtStatesReady)

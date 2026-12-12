@@ -731,4 +731,55 @@ The KR20A-C substeps were not separately defined in `task-manifest.json` or `doc
 
 - **Architecture-independent functionality:** none changed; these are x64-only diagnostic extractions. **x64:** implementation moved; Debug/Release builds and both QEMU profiles PASS. **ARM64:** runtime behavior unchanged; Debug build PASS, runtime not required for these x64-only diagnostic changes.
 - The preemption register checks and CR3 address-space diagnostics use x64-specific mechanisms. Capability diagnostics exercise common security services but remain in the existing x64-only test path; this migration does not claim new ARM64 capability-validation coverage or close any shared feature gate.
-- QEMU used TCG with one CPU; SMP and physical-hardware behavior are not validated. The full four-configuration build matrix remains for KR24. No later KR21 substep is defined in the current ledger. No commit or push was made.
+- QEMU used TCG with one CPU; SMP and physical-hardware behavior are not validated. The full four-configuration build matrix remained for KR24. At the time this KR20 checkpoint was recorded, no later KR21 substep was defined in the then-current ledger. No commit or push was made.
+
+## KR21 checkpoint — guarded entry-stack diagnostic ownership
+
+### Migration
+
+- Moved the x64 guarded-entry stack geometry/permission verifier and allocation-rollback verifier into `Kernel/Diagnostics/X64GuardedEntryStackDiagnostics.cpp/.h`.
+- Kept stack objects, bootstrap storage, GDT/TSS configuration, allocation and cleanup, startup failure handling, and real initialization in `Kernel.cpp`. Its original rollback-then-initialize order and final aggregate remain: rollback PASS, production initialization success, and stack verification are all required.
+- Failure injection is armed once by the extracted rollback diagnostic and cleared before rollback checks. The callback attempts initialization once. The module emits no result markers; `Kernel.cpp` remains the sole reporter. The existing Debug-only consumer condition is retained.
+
+### Verification
+
+- x64 Debug and Release rebuilds passed; the regression harness self-test passed. x64 `max` and `qemu64` passed with 130/1/0 and 126/5/0 PASS/SKIP/FAIL. Their ordered KTEST marker sequences matched the KR20 baseline, 135 lines per capture.
+- The extracted module is x64-only and Debug-only. No x64 production stack initialization or ARM64 exception-stack ownership was changed.
+
+## KR22–KR23 checkpoint — KTest and project ownership cleanup
+
+- Consolidated repeated diagnostic text/hex formatting through existing KTest helpers while keeping production logging separate. Removed diagnostic subsystem includes and obsolete assembly declarations from KTest; assembly declarations with active consumers now live in their diagnostics/backend-owned headers.
+- Moved the `VmmArm64ReadTcr` declaration to `LibKernel/System/Memory/VirtualMemoryManagerARM64.h`; the assembly symbol and ABI are unchanged.
+- Removed the empty root `Kernel.vcxproj`, after confirming the solution references `Kernel\Kernel.vcxproj` and no consumer uses the root file. Registered the KR21 module and ARM64 VMM header once each; the diagnostic source/header inventory is 23/23, each registered exactly once.
+- x64 Debug and ARM64 Debug native rebuilds passed, as did the regression harness self-test. No public kernel interface or `Kernel.h` change was made.
+
+## KR24 checkpoint — final diagnostic reorganisation verification
+
+### Build and runtime results
+
+- Fresh native `Kernel\Kernel.vcxproj` Rebuilds passed for x64 Debug, x64 Release, ARM64 Debug and ARM64 Release under the Visual Studio 18 Insiders MSVC 19.53 toolchain. The expected existing D9025/LNK4210 warnings and Release LTCG notices remain. After the opt-in fault probes, x64 Debug and ARM64 Debug were rebuilt with `CL` explicitly cleared; both rebuilds passed and the fault-trigger strings were absent from the resulting kernel images.
+- `Tests\run-kernel-regression.ps1 -SelfTest` passed.
+- Final baseline profiles all passed with zero FAIL and no unexpected SKIP:
+
+| Profile | Capture | PASS/SKIP/FAIL | Ordered KTEST comparison |
+|---|---|---:|---|
+| x64 `max` | `20261212-221350-796-max-51b15c97` | 130/1/0 | 135 lines; exact match to KR20 baseline |
+| x64 `qemu64` | `20261212-221406-334-qemu64-32b2d5e6` | 126/5/0 | 135 lines; exact match to KR20 baseline |
+| ARM64 GICv2 | `arm64-baseline-gicv2-20261212-221351-116-a039f62b` | 59/0/0 | 60 lines; exact match to KR19D baseline |
+| ARM64 GICv3 | `arm64-baseline-gicv3-20261212-221359-084-455255e3` | 59/0/0 | 60 lines; exact match to KR19D baseline |
+
+Each final capture contains exactly one architecture-appropriate suite PASS and one persistent-worker PASS. The x64 `max` unsupported invariant-TSC SKIP and five `qemu64` unsupported-hardware SKIPs match their baselines; ARM64 has no SKIPs. Every ordered `[KTEST]` line, including status/detail text, matches its baseline.
+
+- Applicable existing guarded-stack deliberate-fault probes passed in isolated expected-fatal mode. x64 capture `20261212-221234-983-max-a8ec41cc`: 97/1/0, vector 14 page fault, error `0x2`, CR2 `0xFFFF800001400000`. ARM64 GICv3 capture `arm64-baseline-gicv3-20261212-221244-042-4b5ddf7f`: 33/0/0, vector 4, with FAR `0x0000007F80400000` matching the printed lower-guard address. These expected-fatal runs do not claim suite completion.
+- Final image SHA-256: x64 Debug `36716718B70549AEBD71B694884AA0D77C0405D5A933403020A94D5DF9FA79A8`; x64 Release `23D9E606E6D35F0E24EE44B793939235FD00A7A4B7F311C0463044A264F31EEB`; ARM64 Debug `FD2A98F91F0C610EE517EE06CF26AA0807558B2B781DE969BDC7BB4F12A77510`; ARM64 Release `3A6183BEBDDADD1D05AAFA3E2986D67C79300CEECC2118CD20421D878AE5AF5D`. `Kernel.h` remains unchanged at SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`.
+
+### Protected-file review and limitations
+
+- The complete `Kernel.cpp` diff contains diagnostic ownership/helper changes and required includes only; production startup calls remain in `KrnlMain` and their order is unchanged. `Kernel.h` is unchanged. Assembly declarations moved without changing symbols or ABI. The root project deletion and nested project registrations were checked.
+- All runtime profiles used QEMU/QemuRunner TCG with one CPU. They do not validate SMP, physical hardware, or AHCI-backed storage. No manifest task status was changed, and no commit or push was made.
+
+## KR25 checkpoint — production reorganisation plan
+
+- Completed as a read-only planning task. No production source, project configuration, or task-manifest status was changed for KR25.
+- The ordered KR26–KR33 proposal records the current code regions/state owners, invocation dependencies, architectures, minimal interfaces, security and failure requirements, validation, and migration risks in [the separate KR25 plan](Tasks/KR25-production-kernel-reorganisation-plan.md).
+- `KrnlMain` remains the production initialization and diagnostic-aggregation orchestrator. Production extraction work requires a separate assignment.

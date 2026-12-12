@@ -29,6 +29,9 @@ namespace Kernel
 	{
 		namespace Diagnostics
 		{
+			using Kernel::System::KTest::WriteDiagnosticHex64;
+			using Kernel::System::KTest::WriteDiagnosticText;
+
 			namespace
 			{
 				constexpr UINTN ExtendedStateDiagnosticVector = 0xF1;
@@ -190,18 +193,6 @@ namespace Kernel
 						RunAsyncExtendedStateDiagnostic(threadArgument->State, threadArgument->ThreadIndex);
 				}
 
-				void WriteDiagnosticText(Console& console, const CHAR8* text)
-				{
-					console.Write(text);
-				}
-
-				void WriteDiagnosticHex64(Console& console, UINT64 value)
-				{
-					static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
-					WriteDiagnosticText(console, u8"0x");
-					for (INT32 shift = 60; shift >= 0; shift -= 4)
-						console.Write(&digits[(value >> shift) & 0xF], 1);
-				}
 			}
 
 			BOOLEAN RunInterruptExtendedStateDiagnostics(Console& console)

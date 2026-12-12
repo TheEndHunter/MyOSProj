@@ -215,6 +215,7 @@
     <ClCompile Include="Diagnostics\X64LocalTimerDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64PreemptionDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64AddressSpaceDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64GuardedEntryStackDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64CapabilityDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64SyscallDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64CpuContextDiagnostics.cpp" />
@@ -253,6 +254,7 @@
     <ClInclude Include="Diagnostics\X64LocalTimerDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64PreemptionDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64AddressSpaceDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64GuardedEntryStackDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64CapabilityDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64SyscallDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64CpuContextDiagnostics.h" />

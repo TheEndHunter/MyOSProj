@@ -15,6 +15,7 @@
 #include <System/MemoryManagement/Allocator.h>
 #include <System/MemoryManagement/MemFuncs.h>
 #include <System/Memory/VirtualMemoryManager.h>
+#include <System/Memory/VirtualMemoryManagerARM64.h>
 #include <System/MemoryManagement/GDT/GDT.h>
 #include <System/Processes/ProcessManager.h>
 #include <System/Processes/ThreadManager.h>
@@ -50,6 +51,7 @@
 #include "Diagnostics/ARM64PreemptionDiagnostics.h"
 #include "Diagnostics/X64PreemptionDiagnostics.h"
 #include "Diagnostics/X64AddressSpaceDiagnostics.h"
+#include "Diagnostics/X64GuardedEntryStackDiagnostics.h"
 #include "Diagnostics/X64CapabilityDiagnostics.h"
 #if defined(_DEBUG)
 static BOOLEAN g_freestandingRuntimeDiagnosticsPassed = FALSE;
@@ -198,112 +200,17 @@ namespace
 		return GuardedEntryStackStatus::Success;
 	}
 
-	BOOLEAN HasSupervisorWritableNxKernelStack(UINT64 baseAddress, UINT64 topAddress);
-
-	BOOLEAN VerifyGuardedEntryStacks()
-	{
-		if (!g_guardedEntryStacksConfigured)
-			return FALSE;
-		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
-		UINTN stackTops[GuardedEntryStackCount]{};
-		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
-		{
-			const Kernel::Memory::KernelStack& stack = *stacks[stackIndex];
-			UINT64 expectedUsableBase = 0;
-			if (!stack.IsAllocated() || stack.GetMappedSize() != GuardedEntryStackSize ||
-				stack.GetExecutionContextReferenceCount() != 1 ||
-				(stack.GetTopAddress() & 15) != 0 ||
-				!MyOS::Common::TryAdd(stack.GetLowerGuardAddress(),
-					Kernel::Memory::VirtualMemoryPageSize, expectedUsableBase) ||
-				stack.GetUsableBaseAddress() != expectedUsableBase ||
-				stack.GetTopAddress() <= stack.GetUsableBaseAddress() ||
-				stack.GetTopAddress() - stack.GetUsableBaseAddress() != GuardedEntryStackSize ||
-				stack.GetTopAddress() != stack.GetUpperGuardAddress() ||
-				!HasSupervisorWritableNxKernelStack(stack.GetUsableBaseAddress(), stack.GetTopAddress()))
-				return FALSE;
-			stackTops[stackIndex] = static_cast<UINTN>(stack.GetTopAddress());
-
-			UINT64 physicalAddress = 0;
-			if (Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetLowerGuardAddress(),
-				&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped ||
-				Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetUpperGuardAddress(),
-					&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped)
-				return FALSE;
-		}
 #if defined(_DEBUG)
-		if (!Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-			stackTops, GuardedEntryStackCount))
-			return FALSE;
-#endif
-		return TRUE;
-	}
-
-#if defined(_DEBUG)
-	BOOLEAN VerifyGuardedEntryStackAllocationRollback()
+	BOOLEAN TryInitializeGuardedEntryStacksWithAllocationFailure()
 	{
-		if (!Kernel::System::MemoryManagement::GDT::IsInitialized() ||
-			!Kernel::System::MemoryManagement::GDT::IsLoaded())
-			return FALSE;
-
-		const UINTN bootstrapStackTops[GuardedEntryStackCount] =
-		{
-			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack)),
-			reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack)),
-			reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack)),
-			reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack)),
-			reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))
-		};
-		if (!Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-			bootstrapStackTops, GuardedEntryStackCount))
-			return FALSE;
-
-		const Kernel::Memory::Status injectionStatus =
-			Kernel::Memory::PageAllocator::FailPageAllocationAfterForTesting(1);
-		if (injectionStatus != Kernel::Memory::Status::Success)
-		{
-			Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
-			return FALSE;
-		}
-
 		const GuardedEntryStackStatus initializationStatus = InitializeGuardedEntryStacks();
-		Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
-		BOOLEAN allocationsRolledBack = !g_guardedEntryStacksConfigured;
-		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
-		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
-			allocationsRolledBack = allocationsRolledBack && !stacks[stackIndex]->HasResources() &&
-			stacks[stackIndex]->GetExecutionContextReferenceCount() == 0;
-
-		return initializationStatus == GuardedEntryStackStatus::StackAllocationFailure &&
-			allocationsRolledBack && Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-				bootstrapStackTops, GuardedEntryStackCount);
+		return initializationStatus == GuardedEntryStackStatus::StackAllocationFailure;
 	}
 #endif
 
 #endif
-
-	BOOLEAN HasSupervisorWritableNxKernelStack(UINT64 baseAddress, UINT64 topAddress)
-	{
-		if (baseAddress == 0 || topAddress <= baseAddress ||
-			(baseAddress & (Kernel::Memory::VirtualMemoryPageSize - 1)) != 0 ||
-			(topAddress - baseAddress) % Kernel::Memory::VirtualMemoryPageSize != 0)
-			return FALSE;
-
-		const UINTN pageCount = (topAddress - baseAddress) / Kernel::Memory::VirtualMemoryPageSize;
-		for (UINTN pageIndex = 0; pageIndex < pageCount; ++pageIndex)
-		{
-			Kernel::Memory::PagePermissions permissions = Kernel::Memory::PagePermissions::None;
-			const UINT64 pageAddress = baseAddress + pageIndex * Kernel::Memory::VirtualMemoryPageSize;
-			if (Kernel::Memory::VirtualMemoryManager::GetKernelPagePermissions(pageAddress, &permissions) !=
-				Kernel::Memory::VirtualMemoryStatus::Success ||
-				permissions != Kernel::Memory::PagePermissions::Writable)
-				return FALSE;
-		}
-		return TRUE;
-	}
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
-	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text);
-	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value);
 	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result);
 #endif
 
@@ -432,31 +339,9 @@ namespace
 	}
 
 #if defined(_DEBUG)
-	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text, UINTN length)
-	{
-		console.Write(text, length);
-	}
-
-	void WriteDiagnosticText(Kernel::System::Console& console, const CHAR8* text)
-	{
-		UINTN length = 0;
-		while (text[length] != 0)
-			++length;
-		WriteDiagnosticText(console, text, length);
-	}
-
 	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result)
 	{
 		Kernel::System::KTest::WriteResult(console, name, result);
-	}
-
-
-	void WriteDiagnosticHex64(Kernel::System::Console& console, UINT64 value)
-	{
-		static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
-		WriteDiagnosticText(console, u8"0x");
-		for (INT32 shift = 60; shift >= 0; shift -= 4)
-			WriteDiagnosticText(console, &digits[(value >> shift) & 0xF], 1);
 	}
 
 #endif //_DEBUG
@@ -714,7 +599,7 @@ namespace kernel
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		WriteDiagnosticResult(console, u8"boot handoff validation", bootInformationValidationTestsPassed ? u8"PASS" : u8"FAIL");
-		WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
+		Kernel::System::KTest::WriteDiagnosticText(console, u8"[KTEST] x64 kernel diagnostics begin\r\n");
 		g_extendedStateDiagnosticsPassed =
 			Kernel::System::Diagnostics::RunInterruptExtendedStateDiagnostics(console);
 		WriteDiagnosticResult(console, u8"extended-state interrupt diagnostics",
@@ -803,14 +688,34 @@ namespace kernel
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 #if defined(_DEBUG)
-			const BOOLEAN guardedEntryStackRollbackPassed = VerifyGuardedEntryStackAllocationRollback();
+			const UINTN bootstrapStackTops[GuardedEntryStackCount] =
+			{
+				reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack)),
+				reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack)),
+				reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack)),
+				reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack)),
+				reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))
+			};
+			const Kernel::System::Diagnostics::GuardedEntryStackRollbackDiagnosticInputs rollbackInputs
+			{
+				bootstrapStackTops,
+				GetGuardedEntryStacks(),
+				GuardedEntryStackCount,
+				&g_guardedEntryStacksConfigured,
+				&TryInitializeGuardedEntryStacksWithAllocationFailure
+			};
+			const BOOLEAN guardedEntryStackRollbackPassed =
+				Kernel::System::Diagnostics::RunGuardedEntryStackAllocationRollbackDiagnostics(rollbackInputs);
 			WriteDiagnosticResult(console, u8"guarded RSP0/IST allocation rollback preserves bootstrap TSS",
 				guardedEntryStackRollbackPassed ? u8"PASS" : u8"FAIL");
 #endif
 			const GuardedEntryStackStatus guardedEntryStackStatus = InitializeGuardedEntryStacks();
 #if defined(_DEBUG)
 			g_guardedEntryStackDiagnosticsPassed = guardedEntryStackStatus == GuardedEntryStackStatus::Success &&
-				guardedEntryStackRollbackPassed && VerifyGuardedEntryStacks();
+				guardedEntryStackRollbackPassed &&
+				Kernel::System::Diagnostics::VerifyGuardedEntryStackConfigurationDiagnostics(
+					GetGuardedEntryStacks(), GuardedEntryStackCount, GuardedEntryStackSize,
+					g_guardedEntryStacksConfigured);
 			WriteDiagnosticResult(console, u8"guarded RSP0 and IST exception stacks",
 				g_guardedEntryStackDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 #endif

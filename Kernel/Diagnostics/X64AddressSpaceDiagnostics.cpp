@@ -5,7 +5,6 @@
 #include <KTest/KTest.h>
 #include <System/Memory/VirtualMemoryManager.h>
 #include <System/MemoryManagement/Allocator.h>
-#include <System/MemoryManagement/GDT/GDT.h>
 #include "MemoryRangeDiagnostics.h"
 #include "SchedulerStackDiagnostics.h"
 
@@ -14,88 +13,6 @@ namespace Kernel::System::Diagnostics
 using Kernel::System::KTest::WriteDiagnosticHex64;
 using Kernel::System::KTest::WriteDiagnosticText;
 using Kernel::System::KTest::WriteResult;
-
-BOOLEAN RunGuardedEntryStackVerificationDiagnostics(Console& console,
-	Kernel::Memory::KernelStack* const* stacks, UINTN stackCount, UINT64 expectedStackSize,
-	BOOLEAN configured)
-{
-	constexpr UINTN ExpectedStackCount = 5;
-	BOOLEAN passed = configured && stacks != nullptr && stackCount == ExpectedStackCount;
-	UINTN stackTops[ExpectedStackCount]{};
-	for (UINTN stackIndex = 0; passed && stackIndex < stackCount; ++stackIndex)
-	{
-		if (stacks[stackIndex] == nullptr)
-		{
-			passed = FALSE;
-			break;
-		}
-		const Kernel::Memory::KernelStack& stack = *stacks[stackIndex];
-		UINT64 expectedUsableBase = 0;
-		if (!stack.IsAllocated() || stack.GetMappedSize() != expectedStackSize ||
-			stack.GetExecutionContextReferenceCount() != 1 || (stack.GetTopAddress() & 15) != 0 ||
-			!MyOS::Common::TryAdd(stack.GetLowerGuardAddress(),
-				Kernel::Memory::VirtualMemoryPageSize, expectedUsableBase) ||
-			stack.GetUsableBaseAddress() != expectedUsableBase ||
-			stack.GetTopAddress() <= stack.GetUsableBaseAddress() ||
-			stack.GetTopAddress() - stack.GetUsableBaseAddress() != expectedStackSize ||
-			stack.GetTopAddress() != stack.GetUpperGuardAddress() ||
-			!Kernel::System::Diagnostics::HasSupervisorWritableNxKernelStack(stack.GetUsableBaseAddress(), stack.GetTopAddress()))
-		{
-			passed = FALSE;
-			break;
-		}
-		stackTops[stackIndex] = static_cast<UINTN>(stack.GetTopAddress());
-		UINT64 physicalAddress = 0;
-		if (Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetLowerGuardAddress(),
-			&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped ||
-			Kernel::Memory::VirtualMemoryManager::TranslateKernelAddress(stack.GetUpperGuardAddress(),
-				&physicalAddress) != Kernel::Memory::VirtualMemoryStatus::AddressNotMapped)
-			passed = FALSE;
-	}
-	passed = passed && Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-		stackTops, ExpectedStackCount);
-	WriteResult(console, u8"guarded RSP0 and IST exception stacks",
-		passed ? u8"PASS" : u8"FAIL");
-	return passed;
-}
-
-BOOLEAN RunGuardedEntryStackAllocationRollbackDiagnostics(Console& console,
-	const GuardedEntryStackRollbackDiagnosticInputs& inputs)
-{
-	constexpr UINTN ExpectedStackCount = 5;
-	BOOLEAN passed = Kernel::System::MemoryManagement::GDT::IsInitialized() &&
-		Kernel::System::MemoryManagement::GDT::IsLoaded() &&
-		inputs.BootstrapStackTops != nullptr && inputs.Stacks != nullptr &&
-		inputs.StackCount == ExpectedStackCount && inputs.Configured != nullptr &&
-		inputs.InitializeAndReportAllocationFailure != nullptr &&
-		Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-			inputs.BootstrapStackTops, ExpectedStackCount);
-	if (passed)
-	{
-		const Kernel::Memory::Status injectionStatus =
-			Kernel::Memory::PageAllocator::FailPageAllocationAfterForTesting(1);
-		passed = injectionStatus == Kernel::Memory::Status::Success;
-		if (passed)
-		{
-			const BOOLEAN allocationFailureReported =
-				inputs.InitializeAndReportAllocationFailure(inputs.Context);
-			Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
-			BOOLEAN allocationsRolledBack = !*inputs.Configured;
-			for (UINTN stackIndex = 0; stackIndex < inputs.StackCount; ++stackIndex)
-				allocationsRolledBack = allocationsRolledBack && inputs.Stacks[stackIndex] != nullptr &&
-					!inputs.Stacks[stackIndex]->HasResources() &&
-					inputs.Stacks[stackIndex]->GetExecutionContextReferenceCount() == 0;
-			passed = allocationFailureReported && allocationsRolledBack &&
-				Kernel::System::MemoryManagement::GDT::MatchesStackTopsForTesting(
-					inputs.BootstrapStackTops, ExpectedStackCount);
-		}
-		else
-			Kernel::Memory::PageAllocator::ClearPageAllocationFailureForTesting();
-	}
-	WriteResult(console, u8"guarded RSP0/IST allocation rollback preserves bootstrap TSS",
-		passed ? u8"PASS" : u8"FAIL");
-	return passed;
-}
 
 BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
 	UINT64* userAddressBase)

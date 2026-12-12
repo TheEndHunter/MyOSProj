@@ -1,31 +1,6 @@
 ﻿#include "KTest.h"
 
-#include <LibCommon/CheckedArithmetic.h>
-#include <System/Boot/BootInformation.h>
-#include <System/Interrupts/InterruptDispatcher.h>
-#include <System/Interrupts/InterruptArchitecture.h>
-#include <System/Interrupts/ExceptionDispatcher.h>
-#include <Graphics/RenderContext.h>
-#include <System/KernelConsole.h>
 #include <System/IO/KernelSerial.h>
-#include <System/MemoryManagement/Allocator.h>
-#include <System/MemoryManagement/MemFuncs.h>
-#include <System/Memory/VirtualMemoryManager.h>
-#include <System/MemoryManagement/GDT/GDT.h>
-#include <System/Processes/ProcessManager.h>
-#include <System/Processes/ThreadManager.h>
-#include <System/Processes/SyscallDispatcher.h>
-#include <System/Processes/SecurityManager.h>
-#include <System/Architecture/CpuArchitecture.h>
-#include <System/Architecture/CpuManager.h>
-#include <System/Synchronization/Preemption.h>
-#include <System/Time/KernelClock.h>
-#include <System/IO/PciEcam.h>
-#include <System/IO/Drivers/Ahci.h>
-#include <System/IO/Drivers/AtaPio.h>
-#include "../Diagnostics/ExtendedStateDiagnostics.h"
-#include "../Diagnostics/SchedulerStackDiagnostics.h"
-#include "../Diagnostics/MemoryRangeDiagnostics.h"
 
 namespace Kernel
 {

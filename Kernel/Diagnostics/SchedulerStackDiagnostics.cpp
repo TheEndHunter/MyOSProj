@@ -7,6 +7,8 @@
 
 namespace Kernel::System::Diagnostics
 {
+using Kernel::System::KTest::WriteDiagnosticHex64;
+
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 BOOLEAN HasSupervisorWritableNxKernelStack(UINT64 baseAddress, UINT64 topAddress)
 {
@@ -39,17 +41,6 @@ BOOLEAN GuardedStackReservationsAreDisjoint(UINT64 firstLowerGuard, UINT64 first
 		secondUpperGuard + pageSize <= firstLowerGuard;
 }
 #endif
-
-namespace
-{
-	void WriteDiagnosticHex64(Console& console, UINT64 value)
-	{
-		static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
-		console.Write(u8"0x");
-		for (INT32 shift = 60; shift >= 0; shift -= 4)
-			console.Write(&digits[(value >> shift) & 0xF], 1);
-	}
-}
 
 BOOLEAN RunSchedulerStackAllocationRollbackDiagnostic(Console& console)
 {

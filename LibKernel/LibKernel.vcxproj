@@ -186,6 +186,7 @@
     <ClInclude Include="System\Memory\KernelHeapAllocator.h" />
     <ClInclude Include="System\Memory\PageAllocator.h" />
     <ClInclude Include="System\Memory\VirtualMemoryManager.h" />
+    <ClInclude Include="System\Memory\VirtualMemoryManagerARM64.h" />
     <ClInclude Include="System\Optional.h" />
     <ClInclude Include="System\Processes\ProcessManager.h" />
     <ClInclude Include="System\Processes\SyscallDispatcher.h" />

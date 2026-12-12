@@ -1,4 +1,5 @@
 #include <System/Memory/VirtualMemoryManager.h>
+#include <System/Memory/VirtualMemoryManagerARM64.h>
 #include <System/Memory/KernelHeapAllocator.h>
 #include <System/Synchronization/SpinLock.h>
 
@@ -6,7 +7,6 @@
 
 extern "C" UINT64 VmmArm64ReadCurrentEl();
 extern "C" UINT64 VmmArm64ReadTtbr0();
-extern "C" UINT64 VmmArm64ReadTcr();
 extern "C" UINT64 VmmArm64ReadMair();
 extern "C" UINT64 VmmArm64ReadSctlr();
 extern "C" VOID VmmArm64SwitchTtbr0(UINT64 rootPhysicalAddress);
