@@ -312,3 +312,55 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 
 - The pre-removal redirected-call captures also passed: x64 `max` `20261212-183835-540-max-9cf54e37` (128/1/0) and `qemu64` `20261212-183850-889-qemu64-69629429` (124/5/0). All captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`; QEMU used TCG, with no physical-hardware claim.
 - No follow-up task identifier was added and no manifest task status changed. `HEAD` remains `027b3204fc30a7fe07a91786a6b4c1143249ed49`; these migrations and ledger entries are uncommitted. No commit or push was made.
+
+## KR03 checkpoint — x64 cooperative context diagnostics
+
+### Migration and verification
+
+- Continued from clean `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`. Moved the x64 Debug cooperative-context diagnostic, its private x64 context records, stack and entry callback into `Diagnostics/X64CpuContextDiagnostics.cpp/.h`. Kernel retains the original boot-suite call position and result aggregation; only the diagnostic call is redirected. The unused KTest copy and its declaration were removed after the redirected-call captures passed. `KrnlMain`, production context-switch code, and `Kernel.h` were not changed.
+- Preserved all four diagnostic results: overlapping stack rejection, cooperative x64 context initialization, dedicated-stack entry/yield, and caller resume/return. The module is guarded by `_DEBUG` and `KERNEL_ARCH_X64`; ARM64 context diagnostics and their call paths are unchanged. The moved diagnostic itself is NOT_APPLICABLE on ARM64. The independent ARM64 GICv3 baseline suite was also run against this worktree and passed.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, `Tests/run-kernel-regression.ps1 -SelfTest`, and `git diff --check` passed. Existing D9025, LNK4210 and Release LTCG notices remain; compiler settings were not changed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `DDE4E9AF6FEA47537BAD72973B6CB1162F445C96CA3034F2A1B1D635C81B7D1D` | `0E267B50307BDE0F8BD10A6B85D7B39AA8573B64631C010479AF0B474B3A9AA6` | PASS | x64 QEMU `max` and `qemu64` PASS |
+| ARM64 | `FE8282C2552E8D6C4C8B63E85CC9D87B975559EC088315FF58EA962429137637` | `1CBE9E2218FA007ADC376C5087A46350E8FF954CE0E9AB846A2FA52DA30E41C6` | PASS | GICv3 baseline suite PASS; moved x64 diagnostic NOT_APPLICABLE |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Pre-removal | x64 `max` | `20261212-185505-020-max-31f71df6` | 128/1/0 | PASS |
+| Pre-removal | x64 `qemu64` | `20261212-185520-212-qemu64-728a509e` | 124/5/0 | PASS |
+| Post-removal | x64 `max` | `20261212-185625-137-max-b92766fd` | 128/1/0 | PASS |
+| Post-removal | x64 `qemu64` | `20261212-185640-356-qemu64-5a993508` | 124/5/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-190221-857-34ae223e` | 59/0/0 | PASS |
+
+- Each pre-removal and post-removal x64 capture contained the four context PASS markers and `[KTEST] CPU context diagnostics: PASS` exactly once; the overall x64 suite marker also appeared exactly once. QEMU used TCG and the default single-CPU setup; these results do not establish SMP or physical-hardware behavior. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
+- The ARM64 capture used QemuRunner with `virt,gic-version=3`, Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, with source diff SHA-256 `F115214B6B8897CA62551FB405313C5B3270BAC91BEB2D1A3E25FBE2FB9FE03E`; the captured `SYS\Kernel.bin` was 571,904 bytes with SHA-256 `FE8282C2552E8D6C4C8B63E85CC9D87B975559EC088315FF58EA962429137637`. The ARM64 suspend/resume and context/thread coverage markers and suite marker each appeared once.
+- No task-manifest status or parity gap changed and no follow-up task identifier was added. This migration remains uncommitted at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`; no commit or push was made.
+
+## KR03 checkpoint — x64 IRQ-state diagnostics
+
+### Migration and verification
+
+- Continued at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, with the preceding context-diagnostic migration still uncommitted. Moved the x64 Debug IRQ-safe handler-registry checks and their private interrupt-state helper/handler into `Diagnostics/X64IrqSpinLockDiagnostics.cpp/.h`. Kernel retains the call position and suite aggregation. The Kernel and KTest copies were removed only after redirected-call captures passed; no interrupt-dispatcher or spin-lock production behavior changed.
+- Preserved the tests for restoring the original interrupt state after handler registration/dispatch and for remaining disabled inside an outer disabled scope. The diagnostic uses x64 RFLAGS.IF (bit 9) and diagnostic vector `0xF2`; it is x64-only, guarded by `_DEBUG` and `KERNEL_ARCH_X64`. ARM64 interrupt/context implementations and their call paths are unchanged. ARM64 builds passed; runtime is NOT_APPLICABLE to this x64-only diagnostic.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, regression-harness self-tests and `git diff --check` passed. Existing D9025, LNK4210 and Release LTCG notices remain; compiler settings were not changed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `928E790DEFDBE0966F0658376E5F79687F5D1A7CA4F04D5DBF342D5C3642D0A9` | `B70A8FC8B601865E8D64EB90BE946D2CA4ACD07104A17132DCD5EE45C57FC5B5` | PASS | x64 QEMU `max` and `qemu64` PASS |
+| ARM64 | `803C4D7AF70069B37E7593B4E66CDA76A65A011D439B87D419FB101C6353FFCB` | `2D1DA23116DE1E911503CC14DD28A99155C8612A197246AD85E70A0F48693E9D` | PASS | GICv3 baseline full suite PASS; this x64 diagnostic NOT_APPLICABLE |
+
+| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---|---:|---|
+| Before redirect | x64 `max` | `20261212-190342-921-max-f08faef0` | 128/1/0 | PASS |
+| Before redirect | x64 `qemu64` | `20261212-190400-745-qemu64-9b91568b` | 124/5/0 | PASS |
+| Redirected, duplicates retained | x64 `max` | `20261212-190506-798-max-1bc62187` | 128/1/0 | PASS |
+| Redirected, duplicates retained | x64 `qemu64` | `20261212-190522-007-qemu64-0ad454f2` | 124/5/0 | PASS |
+| Post-removal | x64 `max` | `20261212-190622-983-max-4a3c5c48` | 128/1/0 | PASS |
+| Post-removal | x64 `qemu64` | `20261212-190638-232-qemu64-aa0383c7` | 124/5/0 | PASS |
+| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-190757-867-57f3dc65` | 59/0/0 | PASS |
+
+- Both IRQ result markers, `[KTEST] IRQ spin-lock diagnostics: PASS`, and the overall x64 suite marker appeared exactly once in each redirected and post-removal capture. QEMU used TCG with its default single-CPU setup; these results do not establish SMP or physical-hardware behavior. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
+- The final ARM64 GICv3 baseline used QemuRunner with Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, source diff SHA-256 `F02ED6E4A82CA56F4AD784EE5922A7C2882BF61A72C24CA26C7F6284BDCA952E`, and `SYS\Kernel.bin` SHA-256 `803C4D7AF70069B37E7593B4E66CDA76A65A011D439B87D419FB101C6353FFCB`. The ARM64 context suspend/resume, context/thread coverage, suite and persistent-execution markers each appeared once.
+- No task-manifest status or parity gap changed and no follow-up task identifier was added. The context and IRQ diagnostic migrations remain uncommitted at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`; no commit or push was made.

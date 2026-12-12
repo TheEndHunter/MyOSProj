@@ -85,8 +85,6 @@ namespace Kernel
 			BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
 				UINT64* userAddressBase);
 			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
-			BOOLEAN RunCpuContextDiagnostics(Console& console);
-			BOOLEAN RunIrqSpinLockDiagnostics(Console& console);
 			BOOLEAN RunLocalTimerDiagnostics(Console& console, BOOLEAN* interruptWaitPassed);
 #endif
 #endif

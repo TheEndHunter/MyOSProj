@@ -211,6 +211,8 @@
     <ClCompile Include="Diagnostics\X64CpuDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\ExceptionDispatchDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64SyscallDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64CpuContextDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64IrqSpinLockDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="KTest\KTest.cpp" />
   </ItemGroup>
@@ -232,6 +234,8 @@
     <ClInclude Include="Diagnostics\X64CpuDiagnostics.h" />
     <ClInclude Include="Diagnostics\ExceptionDispatchDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64SyscallDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64CpuContextDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64IrqSpinLockDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />

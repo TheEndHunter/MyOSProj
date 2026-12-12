@@ -38,6 +38,8 @@
 #include "Diagnostics/X64CpuDiagnostics.h"
 #include "Diagnostics/ExceptionDispatchDiagnostics.h"
 #include "Diagnostics/X64SyscallDiagnostics.h"
+#include "Diagnostics/X64CpuContextDiagnostics.h"
+#include "Diagnostics/X64IrqSpinLockDiagnostics.h"
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
 extern "C" UINT64 CDECL ReadCpuFlagsX64();
@@ -469,11 +471,6 @@ namespace
 	BOOLEAN g_exceptionDispatchDiagnosticsPassed = FALSE;
 	BOOLEAN g_cpuTopologyDiagnosticsPassed = FALSE;
 	BOOLEAN g_guardedEntryStackDiagnosticsPassed = FALSE;
-	alignas(16) UINT8 g_contextSwitchStack[16 * 1024]{};
-	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchContext{};
-	alignas(64) Kernel::System::Architecture::CpuContextX64 g_contextSwitchReturnContext{};
-	volatile UINTN g_contextSwitchDiagnosticPhase = 0;
-	volatile BOOLEAN g_contextSwitchDiagnosticStackValid = FALSE;
 	Kernel::System::Processes::ProcessId g_capabilityDiagnosticProcessId = 0;
 	UINT64 g_capabilityDiagnosticAddressA = 0;
 	UINT64 g_capabilityDiagnosticAddressC = 0;
@@ -621,27 +618,6 @@ namespace
 			state->PeerTimedOut = TRUE;
 	}
 #endif
-
-	void CpuContextDiagnosticEntry(VOID_PTR)
-	{
-		UINT8 stackMarker = 0;
-		const UINTN stackAddress = reinterpret_cast<UINTN>(&stackMarker);
-		const UINTN stackStart = reinterpret_cast<UINTN>(g_contextSwitchStack);
-		g_contextSwitchDiagnosticStackValid = stackAddress >= stackStart &&
-			stackAddress - stackStart < sizeof(g_contextSwitchStack);
-		g_contextSwitchDiagnosticPhase = 1;
-		if (Kernel::System::Architecture::CpuArchitecture::SwitchContext(
-			&g_contextSwitchContext, &g_contextSwitchReturnContext) !=
-			Kernel::System::Architecture::CpuArchitectureStatus::Success)
-		{
-			g_contextSwitchDiagnosticPhase = 3;
-			return;
-		}
-		g_contextSwitchDiagnosticPhase = 2;
-	}
-
-	void IrqLockDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
-	{}
 
 	struct ThreadManagerDiagnosticState
 	{
@@ -1045,18 +1021,6 @@ namespace
 			++state->JoinCompletions;
 	}
 
-	BOOLEAN CaptureInterruptEnableState(BOOLEAN* enabled)
-	{
-		if (enabled == nullptr)
-			return FALSE;
-		Kernel::System::Architecture::CpuInterruptState state{};
-		if (Kernel::System::Architecture::CpuArchitecture::SaveAndDisableInterrupts(&state) !=
-			Kernel::System::Architecture::CpuArchitectureStatus::Success)
-			return FALSE;
-		*enabled = (state.Value & (1U << 9)) != 0;
-		return Kernel::System::Architecture::CpuArchitecture::RestoreInterrupts(state) ==
-			Kernel::System::Architecture::CpuArchitectureStatus::Success;
-	}
 #endif
 
 #if defined(_DEBUG)
@@ -2880,8 +2844,6 @@ namespace
 	BOOLEAN RunAddressSpaceDiagnostics(Kernel::System::Console& console, UINT64 firmwareCr3,
 		UINT64* userAddressBase);
 	BOOLEAN RunCapabilityDiagnostics(Kernel::System::Console& console, UINT64 userAddressBase);
-	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console);
-	BOOLEAN RunIrqSpinLockDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunLocalTimerDiagnostics(Kernel::System::Console& console);
 #endif
 }
@@ -3725,10 +3687,10 @@ namespace kernel
 		g_timerDiagnosticsPassed = RunLocalTimerDiagnostics(console);
 		WriteDiagnosticResult(console, u8"local timer diagnostics",
 			g_timerDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		g_contextSwitchDiagnosticsPassed = RunCpuContextDiagnostics(console);
+		g_contextSwitchDiagnosticsPassed = Kernel::System::Diagnostics::RunX64CpuContextDiagnostics(console);
 		WriteDiagnosticResult(console, u8"CPU context diagnostics",
 			g_contextSwitchDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		g_irqSpinLockDiagnosticsPassed = RunIrqSpinLockDiagnostics(console);
+		g_irqSpinLockDiagnosticsPassed = Kernel::System::Diagnostics::RunX64IrqSpinLockDiagnostics(console);
 		WriteDiagnosticResult(console, u8"IRQ spin-lock diagnostics",
 			g_irqSpinLockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		g_threadManagerDiagnosticsPassed = RunThreadManagerDiagnostics(console);
@@ -4385,112 +4347,6 @@ namespace
 			unmapStatus == ProcessStatus::Success && revokedGrantDenied && expiredDenied && destroyed &&
 			otherProcessDestroyed;
 		return g_capabilityDiagnosticsPassed;
-	}
-
-	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::System::Architecture::CpuArchitecture;
-		using Kernel::System::Architecture::CpuArchitectureStatus;
-		g_contextSwitchDiagnosticPhase = 0;
-		g_contextSwitchDiagnosticStackValid = FALSE;
-		const BOOLEAN overlappingStackRejected = CpuArchitecture::InitializeContext(&g_contextSwitchContext,
-			&g_contextSwitchContext, 1024, CpuContextDiagnosticEntry, nullptr,
-			&g_contextSwitchReturnContext) == CpuArchitectureStatus::InvalidParameters;
-		WriteDiagnosticResult(console, u8"context initializer rejects overlapping stack",
-			overlappingStackRejected ? u8"PASS" : u8"FAIL");
-		const BOOLEAN initialized = CpuArchitecture::InitializeContext(&g_contextSwitchContext,
-			g_contextSwitchStack, sizeof(g_contextSwitchStack), CpuContextDiagnosticEntry, nullptr,
-			&g_contextSwitchReturnContext) == CpuArchitectureStatus::Success;
-		WriteDiagnosticResult(console, u8"cooperative x64 context initialization",
-			initialized ? u8"PASS" : u8"FAIL");
-		if (!initialized)
-		{
-			g_contextSwitchDiagnosticsPassed = FALSE;
-			return FALSE;
-		}
-
-		const BOOLEAN firstSwitchReturned = CpuArchitecture::SwitchContext(&g_contextSwitchReturnContext,
-			&g_contextSwitchContext) == CpuArchitectureStatus::Success;
-		const BOOLEAN yieldedOnDedicatedStack = firstSwitchReturned &&
-			g_contextSwitchDiagnosticPhase == 1 && g_contextSwitchDiagnosticStackValid;
-		WriteDiagnosticResult(console, u8"cooperative context enters and yields from dedicated stack",
-			yieldedOnDedicatedStack ? u8"PASS" : u8"FAIL");
-
-		const BOOLEAN resumedAndReturned = yieldedOnDedicatedStack &&
-			CpuArchitecture::SwitchContext(&g_contextSwitchReturnContext, &g_contextSwitchContext) ==
-			CpuArchitectureStatus::Success && g_contextSwitchDiagnosticPhase == 2;
-		WriteDiagnosticResult(console, u8"cooperative context resumes and returns to caller",
-			resumedAndReturned ? u8"PASS" : u8"FAIL");
-		g_contextSwitchDiagnosticsPassed = overlappingStackRejected && initialized &&
-			yieldedOnDedicatedStack && resumedAndReturned;
-		return g_contextSwitchDiagnosticsPassed;
-	}
-
-	BOOLEAN RunIrqSpinLockDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::System::Architecture::CpuArchitecture;
-		using Kernel::System::Architecture::CpuArchitectureStatus;
-		using Kernel::System::Architecture::CpuInterruptState;
-		using Kernel::System::Interrupts::InterruptDispatcher;
-		using Kernel::System::Interrupts::InterruptStatus;
-		constexpr UINT32 InterruptEnableFlag = 1U << 9;
-		constexpr UINTN DiagnosticVector = 0xF2;
-
-		CpuInterruptState originalState{};
-		const BOOLEAN initialStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&originalState) ==
-			CpuArchitectureStatus::Success;
-		const BOOLEAN initialRestoreSucceeded = initialStateSaved &&
-			CpuArchitecture::RestoreInterrupts(originalState) == CpuArchitectureStatus::Success;
-		const BOOLEAN originallyEnabled = (originalState.Value & InterruptEnableFlag) != 0;
-		const auto registrationStatus = initialRestoreSucceeded
-			? InterruptDispatcher::RegisterHandler(DiagnosticVector, IrqLockDiagnosticHandler, nullptr)
-			: InterruptStatus::UnsupportedArchitecture;
-		BOOLEAN enabledStateRestored = FALSE;
-		BOOLEAN dispatchSucceeded = FALSE;
-		if (registrationStatus == InterruptStatus::Success)
-		{
-			BOOLEAN registrationStateEnabled = FALSE;
-			enabledStateRestored = CaptureInterruptEnableState(&registrationStateEnabled) &&
-				registrationStateEnabled == originallyEnabled;
-			dispatchSucceeded = InterruptDispatcher::Dispatch(DiagnosticVector, nullptr) ==
-				InterruptStatus::Success;
-			BOOLEAN dispatchStateEnabled = FALSE;
-			dispatchSucceeded = dispatchSucceeded && CaptureInterruptEnableState(&dispatchStateEnabled) &&
-				dispatchStateEnabled == originallyEnabled;
-		}
-
-		CpuInterruptState outerState{};
-		const BOOLEAN outerStateSaved = CpuArchitecture::SaveAndDisableInterrupts(&outerState) ==
-			CpuArchitectureStatus::Success;
-		BOOLEAN remainedDisabled = FALSE;
-		BOOLEAN unregistered = FALSE;
-		if (outerStateSaved && registrationStatus == InterruptStatus::Success)
-		{
-			unregistered = InterruptDispatcher::UnregisterHandler(DiagnosticVector) == InterruptStatus::Success;
-			CpuInterruptState afterDisabledScope{};
-			const BOOLEAN disabledStateCaptured = CpuArchitecture::SaveAndDisableInterrupts(&afterDisabledScope) ==
-				CpuArchitectureStatus::Success;
-			remainedDisabled = disabledStateCaptured &&
-				(afterDisabledScope.Value & InterruptEnableFlag) == 0;
-			if (disabledStateCaptured)
-				CpuArchitecture::RestoreInterrupts(afterDisabledScope);
-			CpuArchitecture::RestoreInterrupts(outerState);
-		}
-		else if (outerStateSaved)
-		{
-			CpuArchitecture::RestoreInterrupts(outerState);
-		}
-
-		if (initialStateSaved)
-			CpuArchitecture::RestoreInterrupts(originalState);
-		g_irqSpinLockDiagnosticsPassed = registrationStatus == InterruptStatus::Success &&
-			enabledStateRestored && dispatchSucceeded && unregistered && remainedDisabled;
-		WriteDiagnosticResult(console, u8"IRQ-safe handler registry preserves prior interrupt state",
-			registrationStatus == InterruptStatus::Success && enabledStateRestored && dispatchSucceeded
-			? u8"PASS" : u8"FAIL");
-		WriteDiagnosticResult(console, u8"IRQ-safe handler registry preserves disabled interrupt state",
-			unregistered && remainedDisabled ? u8"PASS" : u8"FAIL");
-		return g_irqSpinLockDiagnosticsPassed;
 	}
 
 	BOOLEAN RunLocalTimerDiagnostics(Kernel::System::Console& console)
