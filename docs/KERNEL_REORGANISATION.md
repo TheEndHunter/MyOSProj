@@ -242,3 +242,73 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 - ARM64: build compatibility PASS in Debug/Release; runtime NOT_REQUIRED by S11. Existing ARM64 exception/context diagnostics remain unchanged and outside this x64-only migration.
 - No new follow-up task identifier is assigned; the manifest has no formal KR task IDs and S11 remains `VERIFIED`. This checkpoint does not change task-manifest status.
 - `HEAD` remains `407374922777b963355a7cbf03a636ffc157d15e`; the extended-state migration and ledger update are uncommitted. No commit or push was made. Stop here before beginning another diagnostic group.
+
+## KR03 checkpoint — x64 CPU inventory diagnostics
+
+### Migration and verification
+
+- The checkpoint started from clean `HEAD` `027b3204fc30a7fe07a91786a6b4c1143249ed49`, newer than the prior checkpoint's recorded HEAD. Inspection of the intervening commit confirmed it recorded the filesystem, freestanding-runtime and extended-state migrations; it did not move or replace the CPU inventory diagnostics.
+- Moved the existing x64 Debug CPU inventory, BSP identity/GS-local-state, per-CPU GDT/TSS isolation, record uniqueness/lifecycle and invalid-query checks into `Diagnostics/X64CpuDiagnostics.cpp/.h`. Kernel retains CPU-manager initialization, per-CPU descriptor setup, the original invocation point, and suite aggregation. Existing result names and inventory count output are preserved. No production CPU code, public kernel interface, `Kernel.h`, `KrnlMain`, ARM64 diagnostic, or boot order changed.
+- This is a diagnostic ownership change only; it does not implement or verify P01, P09 or P06. P01 remains `VERIFICATION_REQUIRED` with x64 implementation `PARTIAL`; its prerequisites are I02 `VERIFIED` and S05 `VERIFICATION_REQUIRED`. P09 remains `VERIFICATION_REQUIRED` with both architectures `NOT_ASSESSED`; its document is proposed and requires equivalent x64/ARM64 inventory diagnostics. P06 remains `VERIFICATION_REQUIRED`, with ARM64 `NOT_ASSESSED`. No manifest status or parity gap was changed.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The passing invocation used `VsDevCmd.bat -arch=<x64|arm64> -host_arch=x64`, then `MSBuild.exe Kernel\Kernel.vcxproj /t:Rebuild /p:SolutionDir=A:\Dev\Projects\MyOSProj\ /p:Configuration=<Debug|Release> /p:Platform=<x64|ARM64> /m /nologo`; all four configuration/platform combinations were built. The first direct-project invocation lacked `SolutionDir` and failed resolving existing `LibCommon` headers. Compilation then exposed and corrected the new API's `BootInformation` namespace qualification before the final matrix passed. `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `F5AAC0B0C212F900903BA8681B7DA85224EDE8732A9E04297065B0AB6E8FD986` | `9E3952C769262FAB6A3E6992186B07702A27D8C43D57BF6FF058D4C2C1BFDEB3` | PASS | x64 Debug CPU diagnostic profiles passed |
+| ARM64 | `E100C44063F72C04CD02F5198EB6878B770BCB8BE640429EC27DB6E7CA383952` | `7E86C8DF540B35378A268BEDFBB861822ADE6B5D7D33CE481F852D0585EC5C2B` | PASS | NOT_REQUIRED for this x64-only diagnostic move; no ARM64 runtime claim |
+
+- Current-source x64 captures were produced with `Tests/run-kernel-regression.ps1 -CpuModels qemu64` and `Tests/run-kernel-regression.ps1 -CpuModels max`, and are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`. Both passed all five CPU diagnostic markers, the overall diagnostic suite, and the regression harness:
+
+| Profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| qemu64 | `20261212-180325-660-qemu64-5c125f80` | 124/5/0 | PASS |
+| max | `20261212-180347-467-max-a3280747` | 128/1/0 | PASS |
+
+- Both captures observed one processor. Runtime used QEMU TCG; this validates the existing single-CPU diagnostic path only and does not establish multi-CPU topology, SMP, or physical-hardware behavior. ARM64 Debug/Release builds passed, but ARM64 runtime and equivalent inventory/topology diagnostics were not part of this x64-only migration. P09 remains the follow-up for the shared inventory contract; P06 consumes that inventory for ARM64 SMP.
+- `HEAD` remains `027b3204fc30a7fe07a91786a6b4c1143249ed49`; this migration and ledger update are uncommitted. No commit or push was made.
+
+## KR03 checkpoint — exception and interrupt dispatch diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `027b3204fc30a7fe07a91786a6b4c1143249ed49` with the prior CPU-inventory migration still uncommitted. Moved the existing classifier, reserved-vector, source-allocation/completion, and controlled-breakpoint diagnostics into `Diagnostics/ExceptionDispatchDiagnostics.cpp/.h`. Kernel retains both architecture-specific call sites, boot order, and suite aggregation; KTest retains shared result reporting only. The duplicate diagnostic implementations and obsolete KTest declarations were removed after the redirected-call validation passed.
+- Preserved all diagnostic result names and harness markers. x64 retains its exception/syscall/scheduler/spurious-vector checks; ARM64 retains its core-owned timer PPI and GIC SPI 48 registration checks. The common source-allocation and completion-policy cases are shared. No production interrupt/exception handling, public kernel interface, `Kernel.h`, `KrnlMain`, I02 task status, boot order, or manifest parity gap changed.
+- The pre-removal redirection stage passed x64 `max`/`qemu64` and ARM64 GICv2/GICv3 baseline/no-framebuffer captures. After removing the old copies, native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release, `run_build` passed, the regression harness self-test passed, and the same six runtime profiles passed again. Existing D9025, LNK4210 and Release LTCG notices remain; no compiler settings were changed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime result |
+|---|---|---|---|---|
+| x64 | `AE29D96C44A1C745676516FA288AE18AB6D0E2C6D0098733294657A4758A744C` | `CCA21A8AA8490DDF3557A580C99BC8F1B9387660BC1C3B915EA46116935F4025` | PASS | `max` and `qemu64` PASS |
+| ARM64 | `8C54A690A949D521DFAE29DDDA57DE590B2AD9727120CBE1703F7CA71343E0B6` | `3FAC0FF862E66C87F6F72913F65639487551F3A99FE54C86840CB2B6860C9FF7` | PASS | GICv2/GICv3 baseline and no-framebuffer PASS |
+
+| Post-removal profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-181913-347-max-3ccf0383` | 128/1/0 | PASS |
+| x64 `qemu64` | `20261212-181928-393-qemu64-cce0a024` | 124/5/0 | PASS |
+| ARM64 baseline GICv2 | `arm64-baseline-gicv2-20261212-181949-006-547bc00c` | 59/0/0 | PASS |
+| ARM64 no-framebuffer GICv2 | `arm64-no-framebuffer-gicv2-20261212-181953-604-e0de934d` | 58/0/0 | PASS |
+| ARM64 baseline GICv3 | `arm64-baseline-gicv3-20261212-181957-574-d066fbcf` | 59/0/0 | PASS |
+| ARM64 no-framebuffer GICv3 | `arm64-no-framebuffer-gicv3-20261212-182001-580-f9f2834b` | 58/0/0 | PASS |
+
+- Captures and serial logs are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`. QEMU used TCG; no physical-hardware behavior is claimed. No new architecture disparity or follow-up task identifier was introduced, and no manifest task status was changed.
+- `HEAD` remains `027b3204fc30a7fe07a91786a6b4c1143249ed49`; the CPU-inventory and exception/interrupt diagnostic migrations and this ledger entry are uncommitted. No commit or push was made.
+
+## KR03 checkpoint — x64 syscall-safety diagnostics
+
+### Migration and verification
+
+- Continued from `HEAD` `027b3204fc30a7fe07a91786a6b4c1143249ed49` with the CPU-inventory and exception/interrupt migrations still uncommitted. Moved the x64 Debug syscall-entry and reserved-vector diagnostic into `Diagnostics/X64SyscallDiagnostics.cpp/.h`. Kernel retains the x64 suite call and aggregation; KTest retains shared result reporting. The duplicate Kernel/KTest implementations, handlers and obsolete KTest declaration were removed only after the redirected-call captures passed.
+- Preserved the result text `[KTEST] user syscall entry remains disabled and vector 0x80 is reserved: PASS`. This is an x64-only diagnostic for the x64 syscall interrupt vector `0x80`; no ARM64 equivalent was previously invoked by the boot suite. ARM64 Debug/Release builds passed, but ARM64 runtime is NOT_APPLICABLE to this x64-only check; this checkpoint makes no claim about ARM64 SVC diagnostics and does not change any parity gap or manifest task status.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release; `run_build`, regression-harness self-tests and CRLF-aware diff checks passed. The syscall PASS marker appeared exactly once in both post-removal x64 serial captures. Existing D9025, LNK4210 and Release LTCG notices remain unchanged; no compiler settings or production syscall behavior changed.
+
+| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
+|---|---|---|---|---|
+| x64 | `89AAC94F63D3185956EA60D5E4B181FA49A561F164E1E1C01DED838126EE0DB9` | `10593DCCA21C052ED0D60F5D7870E0D4DED7E2B6756D419972858EF056B46245` | PASS | x64 `max` and `qemu64` PASS |
+| ARM64 | `920824FB3D7ED137C7B65997FA12C547DA2ADC552A22322B447019B6AABD1C6D` | `886B4CEF04310B562482AEDC3FCF77BC1B1639DC004DF3DA89A429D314DECB48` | PASS | NOT_APPLICABLE — x64-only diagnostic |
+
+| Post-removal profile | Capture | PASS/SKIP/FAIL | Result |
+|---|---|---:|---|
+| x64 `max` | `20261212-183948-566-max-d847c9df` | 128/1/0 | PASS |
+| x64 `qemu64` | `20261212-184003-774-qemu64-7165d4cc` | 124/5/0 | PASS |
+
+- The pre-removal redirected-call captures also passed: x64 `max` `20261212-183835-540-max-9cf54e37` (128/1/0) and `qemu64` `20261212-183850-889-qemu64-69629429` (124/5/0). All captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`; QEMU used TCG, with no physical-hardware claim.
+- No follow-up task identifier was added and no manifest task status changed. `HEAD` remains `027b3204fc30a7fe07a91786a6b4c1143249ed49`; these migrations and ledger entries are uncommitted. No commit or push was made.

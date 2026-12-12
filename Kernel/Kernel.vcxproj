@@ -208,6 +208,9 @@
     <ClCompile Include="Diagnostics\FilesystemDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\FreestandingRuntimeDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\StorageDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64CpuDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\ExceptionDispatchDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\X64SyscallDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="KTest\KTest.cpp" />
   </ItemGroup>
@@ -226,6 +229,9 @@
     <ClInclude Include="Diagnostics\FilesystemDiagnostics.h" />
     <ClInclude Include="Diagnostics\FreestandingRuntimeDiagnostics.h" />
     <ClInclude Include="Diagnostics\StorageDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64CpuDiagnostics.h" />
+    <ClInclude Include="Diagnostics\ExceptionDispatchDiagnostics.h" />
+    <ClInclude Include="Diagnostics\X64SyscallDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
     <ClInclude Include="TypeDefs.h" />

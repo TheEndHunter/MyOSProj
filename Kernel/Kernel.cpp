@@ -35,6 +35,9 @@
 #include "Diagnostics/StorageDiagnostics.h"
 #include "Diagnostics/FilesystemDiagnostics.h"
 #include "Diagnostics/ExtendedStateDiagnostics.h"
+#include "Diagnostics/X64CpuDiagnostics.h"
+#include "Diagnostics/ExceptionDispatchDiagnostics.h"
+#include "Diagnostics/X64SyscallDiagnostics.h"
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 extern "C" UINT32 CDECL RunAsyncRegisterDiagnostic(VOID_PTR state, UINTN threadIndex);
 extern "C" UINT64 CDECL ReadCpuFlagsX64();
@@ -1166,347 +1169,6 @@ namespace
 	{
 		Kernel::System::KTest::WriteResult(console, name, result);
 	}
-
-#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
-	void ExceptionDispatchDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
-	{}
-
-	struct FakeInterruptControllerState
-	{
-		UINT8 Operations[4]{};
-		UINTN OperationCount = 0;
-		Kernel::System::Interrupts::InterruptArchitectureStatus MaskStatus =
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-		Kernel::System::Interrupts::InterruptArchitectureStatus CompleteStatus =
-			Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-		UINT32 ReadPendingCount = 0;
-		UINT32 MaskCount = 0;
-		UINT32 CompleteCount = 0;
-		UINT32 ExpectedHardwareId = 0;
-		UINT32 ExpectedAcknowledgeToken = 0;
-		BOOLEAN CallsValid = TRUE;
-	};
-
-	enum class FakeInterruptOperation : UINT8
-	{
-		ReadPending = 1,
-		Mask = 2,
-		Complete = 3
-	};
-
-	void RecordFakeInterruptOperation(FakeInterruptControllerState& state,
-		FakeInterruptOperation operation)
-	{
-		if (state.OperationCount < sizeof(state.Operations))
-			state.Operations[state.OperationCount++] = static_cast<UINT8>(operation);
-		else
-			state.CallsValid = FALSE;
-	}
-
-	Kernel::System::Interrupts::InterruptArchitectureStatus FakeReadPendingInterrupt(
-		UINT32* hardwareId, UINT32* acknowledgeToken, VOID_PTR context)
-	{
-		auto& state = *static_cast<FakeInterruptControllerState*>(context);
-		RecordFakeInterruptOperation(state, FakeInterruptOperation::ReadPending);
-		++state.ReadPendingCount;
-		*hardwareId = state.ExpectedHardwareId;
-		*acknowledgeToken = state.ExpectedAcknowledgeToken;
-		return Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
-	}
-
-	Kernel::System::Interrupts::InterruptArchitectureStatus FakeMaskInterruptSource(
-		UINT32 hardwareId, VOID_PTR context)
-	{
-		auto& state = *static_cast<FakeInterruptControllerState*>(context);
-		RecordFakeInterruptOperation(state, FakeInterruptOperation::Mask);
-		++state.MaskCount;
-		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId;
-		return state.MaskStatus;
-	}
-
-	Kernel::System::Interrupts::InterruptArchitectureStatus FakeCompleteInterrupt(
-		UINT32 hardwareId, UINT32 acknowledgeToken, VOID_PTR context)
-	{
-		auto& state = *static_cast<FakeInterruptControllerState*>(context);
-		RecordFakeInterruptOperation(state, FakeInterruptOperation::Complete);
-		++state.CompleteCount;
-		state.CallsValid = state.CallsValid && hardwareId == state.ExpectedHardwareId &&
-			acknowledgeToken == state.ExpectedAcknowledgeToken;
-		return state.CompleteStatus;
-	}
-
-	BOOLEAN VerifyFakeCompletionCase(
-		const Kernel::System::Interrupts::InterruptSourceDescriptor* source,
-		BOOLEAN sourceKnown, BOOLEAN handlerSucceeded, BOOLEAN sourceCleared, BOOLEAN spurious,
-		BOOLEAN readPending, Kernel::System::Interrupts::InterruptArchitectureStatus maskStatus,
-		Kernel::System::Interrupts::InterruptArchitectureStatus expectedStatus,
-		const UINT8* expectedOperations, UINTN expectedOperationCount,
-		UINT32 expectedReads, UINT32 expectedMasks, UINT32 expectedCompletions)
-	{
-		using namespace Kernel::System::Interrupts;
-		FakeInterruptControllerState state{};
-		state.ExpectedHardwareId = sourceKnown && source != nullptr ? source->HardwareId : 0xA5700001;
-		state.ExpectedAcknowledgeToken = 0x51A7;
-		state.MaskStatus = maskStatus;
-		InterruptControllerOperations operations{};
-		operations.Mask = &FakeMaskInterruptSource;
-		operations.Acknowledge = &FakeReadPendingInterrupt;
-		operations.Complete = &FakeCompleteInterrupt;
-		operations.Context = &state;
-		UINT32 hardwareId = state.ExpectedHardwareId;
-		UINT32 acknowledgeToken = state.ExpectedAcknowledgeToken;
-		if (readPending && operations.Acknowledge(&hardwareId, &acknowledgeToken,
-			operations.Context) != InterruptArchitectureStatus::Success)
-			return FALSE;
-		const InterruptCompletionPlan plan = BuildInterruptCompletionPlan(
-			source, sourceKnown, handlerSucceeded, sourceCleared, spurious);
-		const auto status = ApplyInterruptCompletionPlan(plan, hardwareId,
-			acknowledgeToken, operations);
-		if (status != expectedStatus)
-			return FALSE;
-		if (state.OperationCount != expectedOperationCount)
-			return FALSE;
-		for (UINTN index = 0; index < expectedOperationCount; ++index)
-			if (state.Operations[index] != expectedOperations[index])
-				return FALSE;
-		return state.CallsValid && state.ReadPendingCount == expectedReads &&
-			state.MaskCount == expectedMasks && state.CompleteCount == expectedCompletions;
-	}
-
-	BOOLEAN RunInterruptSourceDiagnostics()
-	{
-		using namespace Kernel::System::Interrupts;
-		const InterruptControllerType controller = InterruptArchitecture::GetControllerType();
-		if (controller == InterruptControllerType::Unknown)
-			return FALSE;
-
-		InterruptSourceDescriptor edgeSource{};
-		edgeSource.Controller = controller;
-		edgeSource.HardwareId = 0xA5700001;
-		edgeSource.Trigger = InterruptTriggerMode::Edge;
-		edgeSource.Polarity = InterruptPolarity::ActiveHigh;
-		edgeSource.Maskable = TRUE;
-		edgeSource.AffinityMask = 1;
-		edgeSource.DeviceOwner = 0xA57;
-		edgeSource.Delivery = controller == InterruptControllerType::Apic
-			? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
-
-		const InterruptStatus firstRegistration = InterruptDispatcher::RegisterSourceHandler(
-			&edgeSource, &ExceptionDispatchDiagnosticHandler, nullptr);
-		BOOLEAN sourceRegistryPassed = firstRegistration == InterruptStatus::Success &&
-			edgeSource.Vector >= 32 && edgeSource.Vector < 48 &&
-			edgeSource.Vector != edgeSource.HardwareId;
-#if defined(KERNEL_ARCH_X64)
-		constexpr UINTN reservedVectors[] = { 14, LocalTimerInterruptVector, 0x80, 0xFF };
-		for (const UINTN vector : reservedVectors)
-			sourceRegistryPassed = sourceRegistryPassed &&
-				InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler,
-					nullptr) == InterruptStatus::ReservedVector;
-#elif defined(KERNEL_ARCH_ARM64)
-		for (UINTN vector = 0; vector < InterruptDispatcher::VectorCount; ++vector)
-			if (InterruptArchitecture::IsLocalTimerInterrupt(static_cast<UINT32>(vector)))
-				sourceRegistryPassed = sourceRegistryPassed &&
-					InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler,
-						nullptr) == InterruptStatus::ReservedVector;
-#endif
-		UINTN resolvedVector = 0;
-		InterruptSourceDescriptor storedSource{};
-		sourceRegistryPassed = sourceRegistryPassed &&
-			InterruptDispatcher::FindVectorForHardwareSource(edgeSource.HardwareId, &resolvedVector) &&
-			resolvedVector == edgeSource.Vector &&
-			InterruptDispatcher::GetSourceDescriptor(edgeSource.Vector, &storedSource) &&
-			storedSource.DeviceOwner == edgeSource.DeviceOwner &&
-			storedSource.HardwareId == edgeSource.HardwareId;
-		InterruptSourceDescriptor duplicateSource = edgeSource;
-		sourceRegistryPassed = sourceRegistryPassed &&
-			InterruptDispatcher::RegisterSourceHandler(&duplicateSource,
-				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::SourceAlreadyRegistered;
-
-		InterruptSourceDescriptor invalidLevelSource = edgeSource;
-		invalidLevelSource.HardwareId = 0xA5700002;
-		invalidLevelSource.Trigger = InterruptTriggerMode::Level;
-		sourceRegistryPassed = sourceRegistryPassed &&
-			InterruptDispatcher::RegisterSourceHandler(&invalidLevelSource,
-				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::InvalidParameters;
-		if (firstRegistration == InterruptStatus::Success)
-			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(edgeSource.Vector) ==
-				InterruptStatus::Success && sourceRegistryPassed;
-
-		InterruptSourceDescriptor allocatedSources[16]{};
-		UINTN allocatedCount = 0;
-		for (UINTN index = 0; index < 16; ++index)
-		{
-			auto& source = allocatedSources[index];
-			source.Controller = controller;
-			source.HardwareId = 0xA5710000 + static_cast<UINT32>(index);
-			source.Maskable = TRUE;
-			source.AffinityMask = 1;
-			source.DeviceOwner = 0xA580 + index;
-			source.Delivery = controller == InterruptControllerType::Apic
-				? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
-			const auto status = InterruptDispatcher::RegisterSourceHandler(&source,
-				&ExceptionDispatchDiagnosticHandler, nullptr);
-			if (status == InterruptStatus::NoVectorAvailable)
-				break;
-			if (status != InterruptStatus::Success)
-			{
-				sourceRegistryPassed = FALSE;
-				break;
-			}
-			for (UINTN previous = 0; previous < allocatedCount; ++previous)
-				if (allocatedSources[previous].Vector == source.Vector)
-					sourceRegistryPassed = FALSE;
-			++allocatedCount;
-		}
-		InterruptSourceDescriptor exhaustedSource = edgeSource;
-		exhaustedSource.HardwareId = 0xA5720001;
-		sourceRegistryPassed = sourceRegistryPassed && allocatedCount != 0 &&
-			InterruptDispatcher::RegisterSourceHandler(&exhaustedSource,
-				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::NoVectorAvailable;
-		for (UINTN index = 0; index < allocatedCount; ++index)
-			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(allocatedSources[index].Vector) ==
-				InterruptStatus::Success && sourceRegistryPassed;
-		InterruptSourceDescriptor reusedSource = edgeSource;
-		reusedSource.HardwareId = 0xA5720002;
-		const auto reuseStatus = InterruptDispatcher::RegisterSourceHandler(&reusedSource,
-			&ExceptionDispatchDiagnosticHandler, nullptr);
-		sourceRegistryPassed = sourceRegistryPassed && reuseStatus == InterruptStatus::Success &&
-			reusedSource.Vector >= 32 && reusedSource.Vector < 48;
-		if (reuseStatus == InterruptStatus::Success)
-			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(reusedSource.Vector) ==
-				InterruptStatus::Success && sourceRegistryPassed;
-
-		InterruptSourceDescriptor edgePolicySource{};
-		edgePolicySource.HardwareId = 0xA5700001;
-		edgePolicySource.Trigger = InterruptTriggerMode::Edge;
-		InterruptSourceDescriptor levelPolicySource = edgePolicySource;
-		levelPolicySource.HardwareId = 0xA5700002;
-		levelPolicySource.Trigger = InterruptTriggerMode::Level;
-		constexpr UINT8 edgeOperations[] = {
-			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
-			static_cast<UINT8>(FakeInterruptOperation::Complete)
-		};
-		constexpr UINT8 levelFailureOperations[] = {
-			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
-			static_cast<UINT8>(FakeInterruptOperation::Mask),
-			static_cast<UINT8>(FakeInterruptOperation::Complete)
-		};
-		constexpr UINT8 maskFailureOperations[] = {
-			static_cast<UINT8>(FakeInterruptOperation::ReadPending),
-			static_cast<UINT8>(FakeInterruptOperation::Mask)
-		};
-		constexpr UINT8 spuriousOperations[] = {
-			static_cast<UINT8>(FakeInterruptOperation::ReadPending)
-		};
-		const BOOLEAN completionPolicyPassed =
-			VerifyFakeCompletionCase(&edgePolicySource, TRUE, TRUE, TRUE, FALSE, TRUE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				edgeOperations, 2, 1, 0, 1) &&
-			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, TRUE, FALSE, TRUE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				edgeOperations, 2, 1, 0, 1) &&
-			VerifyFakeCompletionCase(&levelPolicySource, TRUE, TRUE, FALSE, FALSE, TRUE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				levelFailureOperations, 3, 1, 1, 1) &&
-			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, FALSE, TRUE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				levelFailureOperations, 3, 1, 1, 1) &&
-			VerifyFakeCompletionCase(&levelPolicySource, TRUE, FALSE, FALSE, FALSE, TRUE,
-				InterruptArchitectureStatus::UnsupportedArchitecture,
-				InterruptArchitectureStatus::UnsupportedArchitecture,
-				maskFailureOperations, 2, 1, 1, 0) &&
-			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, TRUE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				spuriousOperations, 1, 1, 0, 0) &&
-			VerifyFakeCompletionCase(nullptr, FALSE, FALSE, FALSE, TRUE, FALSE,
-				InterruptArchitectureStatus::Success, InterruptArchitectureStatus::Success,
-				nullptr, 0, 0, 0, 0);
-		return sourceRegistryPassed && completionPolicyPassed;
-	}
-
-	BOOLEAN RunExceptionDispatchDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::System::Interrupts::ExceptionDispatcher;
-		using Kernel::System::Interrupts::InterruptDispatcher;
-		using Kernel::System::Interrupts::InterruptStatus;
-		const BOOLEAN classifierPassed = ExceptionDispatcher::VerifyClassifierDiagnostics();
-		WriteDiagnosticResult(console, u8"synthetic native trap classifier boundaries",
-			classifierPassed ? u8"PASS" : u8"FAIL");
-
-		BOOLEAN registryPassed = FALSE;
-#if defined(KERNEL_ARCH_X64)
-		constexpr UINTN ReservedVectors[] = { 0, 2, 3, 8, 14, 31,
-			Kernel::System::Interrupts::LocalTimerInterruptVector,
-			Kernel::System::Processes::SyscallInterruptVector, 0xFF };
-		registryPassed = TRUE;
-		for (const UINTN vector : ReservedVectors)
-			registryPassed = registryPassed &&
-				InterruptDispatcher::RegisterHandler(vector, &ExceptionDispatchDiagnosticHandler, nullptr) ==
-					InterruptStatus::ReservedVector &&
-				InterruptDispatcher::UnregisterHandler(vector) == InterruptStatus::ReservedVector;
-		WriteDiagnosticResult(console, u8"x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry",
-			registryPassed ? u8"PASS" : u8"FAIL");
-#elif defined(KERNEL_ARCH_ARM64)
-		UINTN localTimerId = InterruptDispatcher::VectorCount;
-		for (UINTN interruptId = 0; interruptId < InterruptDispatcher::VectorCount; ++interruptId)
-			if (Kernel::System::Interrupts::InterruptArchitecture::IsLocalTimerInterrupt(
-				static_cast<UINT32>(interruptId)))
-			{
-				localTimerId = interruptId;
-				break;
-			}
-		const InterruptStatus timerRegisterStatus = localTimerId < InterruptDispatcher::VectorCount
-			? InterruptDispatcher::RegisterHandler(localTimerId, &ExceptionDispatchDiagnosticHandler, nullptr)
-			: InterruptStatus::HandlerNotRegistered;
-		const InterruptStatus timerRemoveStatus = localTimerId < InterruptDispatcher::VectorCount &&
-			(timerRegisterStatus == InterruptStatus::Success ||
-				timerRegisterStatus == InterruptStatus::ReservedVector)
-			? InterruptDispatcher::UnregisterHandler(localTimerId)
-			: InterruptStatus::HandlerNotRegistered;
-		const InterruptStatus registerStatus = InterruptDispatcher::RegisterHandler(
-			48, &ExceptionDispatchDiagnosticHandler, nullptr);
-		const InterruptStatus removeStatus = registerStatus == InterruptStatus::Success
-			? InterruptDispatcher::UnregisterHandler(48) : InterruptStatus::HandlerNotRegistered;
-		registryPassed = localTimerId < InterruptDispatcher::VectorCount &&
-			timerRegisterStatus == InterruptStatus::ReservedVector &&
-			timerRemoveStatus == InterruptStatus::ReservedVector &&
-			registerStatus == InterruptStatus::Success &&
-			removeStatus == InterruptStatus::Success;
-		WriteDiagnosticResult(console, u8"ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable",
-			registryPassed ? u8"PASS" : u8"FAIL");
-#endif
-		const BOOLEAN sourcePolicyPassed = RunInterruptSourceDiagnostics();
-		WriteDiagnosticResult(console, u8"source-aware interrupt allocation and completion policy",
-			sourcePolicyPassed ? u8"PASS" : u8"FAIL");
-
-		BOOLEAN breakpointPassed = FALSE;
-#if defined(KERNEL_ARCH_X64)
-		const UINT64 expectedProgramCounter = static_cast<UINT64>(
-			reinterpret_cast<UINTN>(&TriggerKernelBreakpoint)) + 1;
-		const BOOLEAN armed = ExceptionDispatcher::ArmBreakpointRecoveryForTesting(
-			expectedProgramCounter, 0, 0);
-		if (armed)
-			TriggerKernelBreakpoint();
-		breakpointPassed = armed && ExceptionDispatcher::WasBreakpointRecoverySuccessfulForTesting();
-#elif defined(KERNEL_ARCH_ARM64)
-		const UINT64 expectedProgramCounter = static_cast<UINT64>(
-			reinterpret_cast<UINTN>(&Arm64RunKnownBreakpointDiagnostic));
-		const BOOLEAN armed = ExceptionDispatcher::ArmBreakpointRecoveryForTesting(
-			expectedProgramCounter, 0x51, 4);
-		const UINT32 diagnosticResult = armed ? Arm64RunKnownBreakpointDiagnostic() : 0;
-		breakpointPassed = armed && diagnosticResult == 1 &&
-			ExceptionDispatcher::WasBreakpointRecoverySuccessfulForTesting();
-#endif
-		ExceptionDispatcher::ClearBreakpointRecoveryForTesting();
-		WriteDiagnosticResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
-			breakpointPassed ? u8"PASS" : u8"FAIL");
-
-		const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed && breakpointPassed;
-		WriteDiagnosticResult(console, u8"exception/interrupt dispatch separation",
-			passed ? u8"PASS" : u8"FAIL");
-		return passed;
-	}
-#endif
 
 	BOOLEAN RunKernelRangeReservationDiagnostics(Kernel::System::Console& console)
 	{
@@ -3218,7 +2880,6 @@ namespace
 	BOOLEAN RunAddressSpaceDiagnostics(Kernel::System::Console& console, UINT64 firmwareCr3,
 		UINT64* userAddressBase);
 	BOOLEAN RunCapabilityDiagnostics(Kernel::System::Console& console, UINT64 userAddressBase);
-	BOOLEAN RunSyscallSafetyDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunIrqSpinLockDiagnostics(Kernel::System::Console& console);
 	BOOLEAN RunLocalTimerDiagnostics(Kernel::System::Console& console);
@@ -3613,123 +3274,8 @@ namespace kernel
 				console.Write(descriptorInitializationFailure, sizeof(descriptorInitializationFailure) - 1);
 			}
 #if defined(_DEBUG)
-			using Kernel::System::Architecture::CpuInformation;
-			using Kernel::System::Architecture::CpuManager;
-			using Kernel::System::Architecture::CpuManagerStatus;
-			using Kernel::System::Architecture::CpuTopologySummary;
-			using Kernel::System::Architecture::ProcessorControlBlock;
-			using Kernel::System::Architecture::ProcessorLifecycleState;
-			CpuTopologySummary cpuSummary{};
-			CpuInformation bootstrapCpu{};
-			ProcessorControlBlock* currentProcessor = nullptr;
-			UINT32 currentCpuId = ~static_cast<UINT32>(0);
-			const BOOLEAN summaryReadable = CpuManager::GetTopologySummary(&cpuSummary) ==
-				CpuManagerStatus::Success;
-			const BOOLEAN bootstrapReadable = CpuManager::GetCpuInformation(0, &bootstrapCpu) ==
-				CpuManagerStatus::Success;
-			const BOOLEAN currentCpuReadable = CpuManager::GetCurrentCpuId(&currentCpuId) ==
-				CpuManagerStatus::Success;
-			const BOOLEAN currentProcessorReadable = CpuManager::GetCurrentProcessorControlBlock(&currentProcessor) ==
-				CpuManagerStatus::Success;
-			WriteDiagnosticText(console, u8"[KTEST] CPU inventory total=");
-			WriteDiagnosticHex64(console, cpuSummary.ProcessorCount);
-			WriteDiagnosticText(console, u8" enabled=");
-			WriteDiagnosticHex64(console, cpuSummary.EnabledProcessorCount);
-			WriteDiagnosticText(console, u8" online=");
-			WriteDiagnosticHex64(console, cpuSummary.OnlineProcessorCount);
-			WriteDiagnosticText(console, u8"\r\n");
-			const BOOLEAN bootstrapIdentityPassed = cpuManagerStatus == CpuManagerStatus::Success &&
-				summaryReadable && bootstrapReadable && currentCpuReadable &&
-				cpuSummary.ProcessorCount != 0 && cpuSummary.ProcessorCount <= CpuManager::MaximumCpuCount &&
-				cpuSummary.EnabledProcessorCount != 0 &&
-				cpuSummary.EnabledProcessorCount <= cpuSummary.ProcessorCount &&
-				cpuSummary.OnlineProcessorCount == 1 && cpuSummary.BootstrapCpuId == 0 &&
-				bootstrapCpu.CpuId == 0 && bootstrapCpu.IsBootstrapProcessor &&
-				bootstrapCpu.State == ProcessorLifecycleState::Online && currentCpuId == 0;
-			WriteDiagnosticResult(console, u8"ACPI MADT inventory and BSP identity",
-				bootstrapIdentityPassed ? u8"PASS" : u8"FAIL");
-			const BOOLEAN bootstrapLocalStatePassed = currentProcessorReadable && currentProcessor != nullptr &&
-				currentProcessor->Information.CpuId == 0 &&
-				currentProcessor->Local.Self == static_cast<UINT64>(
-					reinterpret_cast<UINTN>(&currentProcessor->Local)) &&
-				&Kernel::System::Synchronization::Preemption::CurrentCpuState() ==
-				&currentProcessor->Local.State;
-			WriteDiagnosticResult(console, u8"BSP GS anchor selects its private preemption state",
-				bootstrapLocalStatePassed ? u8"PASS" : u8"FAIL");
-			BOOLEAN perCpuGdtStatePassed = perCpuGdtStatesReady &&
-				Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(0) &&
-				Kernel::System::MemoryManagement::GDT::InitializeForCpu(
-					static_cast<UINT32>(MyOS::Common::MaximumProcessorCount)) ==
-				Kernel::System::MemoryManagement::GDT::GDTStatus::InvalidParameters;
-			for (UINT32 cpuId = 1; perCpuGdtStatePassed && cpuId < cpuSummary.ProcessorCount; ++cpuId)
-			{
-				CpuInformation information{};
-				if (CpuManager::GetCpuInformation(cpuId, &information) != CpuManagerStatus::Success)
-				{
-					perCpuGdtStatePassed = FALSE;
-					break;
-				}
-				const BOOLEAN enabled = (information.FirmwareFlags & 1U) != 0;
-				if (Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(cpuId) != enabled ||
-					Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(cpuId) ||
-					(enabled && Kernel::System::MemoryManagement::GDT::LoadForCpu(cpuId) !=
-						Kernel::System::MemoryManagement::GDT::GDTStatus::InvalidParameters))
-					perCpuGdtStatePassed = FALSE;
-			}
-			WriteDiagnosticResult(console, u8"per-CPU GDT/TSS state remains isolated from BSP load",
-				perCpuGdtStatePassed ? u8"PASS" : u8"FAIL");
-
-			BOOLEAN cpuRecordsPassed = bootstrapIdentityPassed;
-			UINT32 observedEnabledCount = 0;
-			UINT32 observedOnlineCount = 0;
-			for (UINT32 cpuId = 0; cpuRecordsPassed && cpuId < cpuSummary.ProcessorCount; ++cpuId)
-			{
-				CpuInformation information{};
-				if (CpuManager::GetCpuInformation(cpuId, &information) != CpuManagerStatus::Success ||
-					information.CpuId != cpuId || information.IsBootstrapProcessor != (cpuId == 0))
-				{
-					cpuRecordsPassed = FALSE;
-					break;
-				}
-				const BOOLEAN enabled = (information.FirmwareFlags & 1U) != 0;
-				const ProcessorLifecycleState expectedState = cpuId == 0
-					? ProcessorLifecycleState::Online
-					: enabled ? ProcessorLifecycleState::Discovered : ProcessorLifecycleState::Offline;
-				if (information.State != expectedState)
-					cpuRecordsPassed = FALSE;
-				if (enabled)
-					++observedEnabledCount;
-				if (information.State == ProcessorLifecycleState::Online)
-					++observedOnlineCount;
-				for (UINT32 previousId = 0; cpuRecordsPassed && previousId < cpuId; ++previousId)
-				{
-					CpuInformation previous{};
-					if (CpuManager::GetCpuInformation(previousId, &previous) != CpuManagerStatus::Success ||
-						previous.HardwareId == information.HardwareId ||
-						previous.FirmwareProcessorId == information.FirmwareProcessorId)
-						cpuRecordsPassed = FALSE;
-				}
-			}
-			cpuRecordsPassed = cpuRecordsPassed && observedEnabledCount == cpuSummary.EnabledProcessorCount &&
-				observedOnlineCount == cpuSummary.OnlineProcessorCount;
-			WriteDiagnosticResult(console, u8"CPU inventory IDs, uniqueness and lifecycle states",
-				cpuRecordsPassed ? u8"PASS" : u8"FAIL");
-
-			CpuInformation missingCpu{};
-			missingCpu.CpuId = 0xFFFFFFFFU;
-			const BOOLEAN invalidQueriesRejected =
-				CpuManager::GetTopologySummary(nullptr) == CpuManagerStatus::InvalidParameters &&
-				CpuManager::GetCpuInformation(0, nullptr) == CpuManagerStatus::InvalidParameters &&
-				CpuManager::GetCurrentCpuId(nullptr) == CpuManagerStatus::InvalidParameters &&
-				CpuManager::GetCurrentProcessorControlBlock(nullptr) == CpuManagerStatus::InvalidParameters &&
-				CpuManager::GetCpuInformation(cpuSummary.ProcessorCount, &missingCpu) ==
-				CpuManagerStatus::CpuNotFound && missingCpu.CpuId == 0 &&
-				CpuManager::Initialize(bootInformation) == CpuManagerStatus::AlreadyInitialized;
-			WriteDiagnosticResult(console, u8"CPU manager rejects invalid queries and repeat initialization",
-				invalidQueriesRejected ? u8"PASS" : u8"FAIL");
-			g_cpuTopologyDiagnosticsPassed = bootstrapIdentityPassed && bootstrapLocalStatePassed &&
-				perCpuGdtStatePassed &&
-				cpuRecordsPassed && invalidQueriesRejected;
+			g_cpuTopologyDiagnosticsPassed = Kernel::System::Diagnostics::RunX64CpuDiagnostics(
+				console, bootInformation, cpuManagerStatus, perCpuGdtStatesReady);
 #endif
 			constexpr CHAR8 virtualMemoryReady[] = u8"\r\nx64 kernel page-table root active; user address spaces are available to kernel callers.\r\n";
 			console.Write(virtualMemoryReady, sizeof(virtualMemoryReady) - 1);
@@ -3904,7 +3450,8 @@ namespace kernel
 				Kernel::System::Processes::ThreadManager::VerifyExecutionContextForTesting();
 			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
 				arm64ExecutionContextPassed ? u8"PASS" : u8"FAIL");
-			const BOOLEAN arm64ExceptionDispatchPassed = RunExceptionDispatchDiagnostics(console);
+			const BOOLEAN arm64ExceptionDispatchPassed =
+				Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
 			const BOOLEAN arm64SerialReceiveDiagnosticsPassed =
 				RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 			const CHAR8* arm64InterruptResult =
@@ -4187,10 +3734,12 @@ namespace kernel
 		g_threadManagerDiagnosticsPassed = RunThreadManagerDiagnostics(console);
 		g_timedWaitDiagnosticsPassed = RunTimedWaitDiagnostics(console);
 		RunAsyncPreemptionDiagnostics(console);
-		g_syscallDiagnosticsPassed = RunSyscallSafetyDiagnostics(console);
+		g_syscallDiagnosticsPassed =
+			Kernel::System::Diagnostics::RunSyscallSafetyDiagnostics(console);
 		WriteDiagnosticResult(console, u8"syscall safety diagnostics",
 			g_syscallDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		g_exceptionDispatchDiagnosticsPassed = RunExceptionDispatchDiagnostics(console);
+		g_exceptionDispatchDiagnosticsPassed =
+			Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
 		const BOOLEAN serialReceiveDiagnosticsPassed =
 			RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
@@ -4836,39 +4385,6 @@ namespace
 			unmapStatus == ProcessStatus::Success && revokedGrantDenied && expiredDenied && destroyed &&
 			otherProcessDestroyed;
 		return g_capabilityDiagnosticsPassed;
-	}
-
-	Kernel::System::Processes::SyscallStatus SyscallDiagnosticHandler(
-		const Kernel::System::Processes::SyscallContext&, UINT64*, VOID_PTR)
-	{
-		return Kernel::System::Processes::SyscallStatus::Success;
-	}
-
-	void ReservedVectorDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
-	{}
-
-	BOOLEAN RunSyscallSafetyDiagnostics(Kernel::System::Console& console)
-	{
-		using Kernel::System::Interrupts::InterruptDispatcher;
-		using Kernel::System::Interrupts::InterruptStatus;
-		using Kernel::System::Processes::SyscallAbi;
-		using Kernel::System::Processes::SyscallDispatcher;
-		using Kernel::System::Processes::SyscallStatus;
-		const SyscallStatus entryDisabled = SyscallDispatcher::InstallAbiHandler(
-			SyscallAbi::NativeMyOS, &SyscallDiagnosticHandler, nullptr);
-		const SyscallStatus invalidAbi = SyscallDispatcher::InstallAbiHandler(
-			static_cast<SyscallAbi>(0xFF), &SyscallDiagnosticHandler, nullptr);
-		const InterruptStatus reservedRegistration = InterruptDispatcher::RegisterHandler(
-			Kernel::System::Processes::SyscallInterruptVector, &ReservedVectorDiagnosticHandler, nullptr);
-		const InterruptStatus reservedRemoval = InterruptDispatcher::UnregisterHandler(
-			Kernel::System::Processes::SyscallInterruptVector);
-		g_syscallDiagnosticsPassed = entryDisabled == SyscallStatus::EntryDisabled &&
-			invalidAbi == SyscallStatus::InvalidParameters &&
-			reservedRegistration == InterruptStatus::ReservedVector &&
-			reservedRemoval == InterruptStatus::ReservedVector;
-		WriteDiagnosticResult(console, u8"user syscall entry remains disabled and vector 0x80 is reserved",
-			g_syscallDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		return g_syscallDiagnosticsPassed;
 	}
 
 	BOOLEAN RunCpuContextDiagnostics(Kernel::System::Console& console)

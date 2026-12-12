@@ -58,8 +58,6 @@ namespace Kernel
 			BOOLEAN RunThreadManagerDiagnostics(Console& console);
 			BOOLEAN RunKernelRangeReservationDiagnostics(Console& console);
 			BOOLEAN RunUserMemoryRangeDiagnostics(Console& console);
-			BOOLEAN RunInterruptSourceDiagnostics();
-			BOOLEAN RunExceptionDispatchDiagnostics(Console& console);
 #if defined(KERNEL_ARCH_ARM64)
 			BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console);
 			BOOLEAN RunArm64ContextSwitchDiagnostics(Console& console);
@@ -87,7 +85,6 @@ namespace Kernel
 			BOOLEAN RunAddressSpaceDiagnostics(Console& console, UINT64 firmwareCr3,
 				UINT64* userAddressBase);
 			BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase);
-			BOOLEAN RunSyscallSafetyDiagnostics(Console& console);
 			BOOLEAN RunCpuContextDiagnostics(Console& console);
 			BOOLEAN RunIrqSpinLockDiagnostics(Console& console);
 			BOOLEAN RunLocalTimerDiagnostics(Console& console, BOOLEAN* interruptWaitPassed);
