@@ -92,7 +92,7 @@
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
                 "Port": 4242,
-                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "WorkingSourceDirectory": "D:\\Dev\\Projects\\MyOSProj\\",
                 "BinaryDir": ".\\bin\\x86\\Debug\\",
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTIA32.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTIA32.pdb"
@@ -115,7 +115,7 @@
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
                 "Port": 4242,
-                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "WorkingSourceDirectory": "D:\\Dev\\Projects\\MyOSProj\\",
                 "BinaryDir": ".\\bin\\x64\\Debug\\",
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTX64.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTX64.pdb"
@@ -138,7 +138,7 @@
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
                 "Port": 4242,
-                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "WorkingSourceDirectory": "D:\\Dev\\Projects\\MyOSProj\\",
                 "BinaryDir": ".\\bin\\ARM\\Debug\\",
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTARM.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTARM.pdb"
@@ -161,7 +161,7 @@
             "LLDBConfig": {
                 "Remote": "127.0.0.1",
                 "Port": 4242,
-                "WorkingSourceDirectory": "A:\\Dev\\Projects\\MyOSProj\\",
+                "WorkingSourceDirectory": "D:\\Dev\\Projects\\MyOSProj\\",
                 "BinaryDir": ".\\bin\\ARM64\\Debug\\",
                 "RelativeExecutableLocation": ".\\EFI\\efi\\boot\\BOOTAA64.efi",
                 "RelativeSymbolLocation": ".\\EFI\\efi\\boot\\BOOTAA64.pdb"

@@ -18,14 +18,14 @@ namespace Kernel::System::Diagnostics
 	struct GuardedEntryStackRollbackDiagnosticInputs
 	{
 		const UINTN* BootstrapStackTops = nullptr;
-		Kernel::Memory::KernelStack* const* Stacks = nullptr;
+		const Kernel::Memory::KernelStack* const* Stacks = nullptr;
 		UINTN StackCount = 0;
 		const BOOLEAN* Configured = nullptr;
 		GuardedEntryStackAllocationFailureCallback AttemptAllocationFailure = nullptr;
 	};
 
 	BOOLEAN VerifyGuardedEntryStackConfigurationDiagnostics(
-		Kernel::Memory::KernelStack* const* stacks, UINTN stackCount,
+		const Kernel::Memory::KernelStack* const* stacks, UINTN stackCount,
 		UINT64 expectedStackSize, BOOLEAN configured);
 	BOOLEAN RunGuardedEntryStackAllocationRollbackDiagnostics(
 		const GuardedEntryStackRollbackDiagnosticInputs& inputs);

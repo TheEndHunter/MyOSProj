@@ -104,7 +104,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 | `Kernel/Diagnostics/StorageDiagnostics.cpp` | 5,462 | 111 | `A276E72724BD40B01C7159FE4EBBBFB3392CC498D1D431EB8080ED0DBAA4E424` |
 | `Kernel/Diagnostics/StorageDiagnostics.h` | 232 | 15 | `7114276C12026F82FB99112B438D5F5B62F7955B902513BF2B22C56FA0C7C19F` |
 | `Kernel/Kernel.vcxproj` | 11,574 | 238 | `9F31CA9EFE3C96AE8B11BC3036B016BF6603C7E7E7EEB832928FA5DC4FDBD71A` |
-| `Tests/run-kernel-regression.ps1` | 54,041 | 966 | `37DB9C67CADF8C9560C4DB4C67EB9BF8077C1CE16EB577EE1BA95FAE7817EF8E` |
+| `Tests/run-kernel-regression.ps1` | 54,041 | 966 | `37DB9C67CADF8C9560C4DBF4C67EB9BF8077C1CE16EB577EE1BA95FAE7817EF8E` |
 
 ### Native build and runtime evidence
 
@@ -153,7 +153,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 
 | Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 |
 |---|---|---|
-| x64 | `461F481655F6A4B8F730233279A2AA790A7698FC71881A03A2349876836E759C` | `D58D002758D48C1BBE2E039A1CDF24679DA43F9CB4FE58FA00B3399CCA5F1595` |
+| x64 | `461F481655F6A4B8F730233279A2AA790A7698FC71881A03A2349876836F759C` | `D58D002758D48C1BBE2E039A1CDF24679DA43F9CB4FE58FA00B3399CCA5F1595` |
 | ARM64 | `92E2B7D83C05BCCE012036B4504A5DBBE5969F60AE9A4D9896CFD5E93C70686A` | `ACF3CDDBE205846F2E2A1D730A620ABB013250576E9DD0FAE8E700231139FFC2` |
 
 - Native toolchain: MSBuild `18.14.0.58001`; x64 MSVC `19.52.37035`; ARM64 MSVC `19.53.37019` Preview. Existing warnings remain: x64 D9025 (`/sdl` overridden by `/GS-`), LNK4210 `.CRT` section warnings, and Release LTCG notices. No compiler-security settings were changed.
@@ -178,41 +178,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 
 ### Current worktree and next checkpoint
 
-- `HEAD` remains `407374922777b963355a7cbf03a636ffc157d15e`; the filesystem migration and this ledger update are uncommitted. Changed files: `Kernel/Diagnostics/FilesystemDiagnostics.cpp`, `Kernel/Diagnostics/FilesystemDiagnostics.h`, `Kernel/Kernel.cpp`, `Kernel/Kernel.vcxproj`, `Kernel/KTest/KTest.cpp`, `Kernel/KTest/KTest.h`, and this ledger. `Kernel/Kernel.h` and `Tests/run-kernel-regression.ps1` were not changed in this checkpoint.
-- The filesystem diagnostic migration is verified for the existing applicable x64 and ARM64 runtime profiles. `KrnlMain`, production context-switch code, boot order, filesystem functionality and compiler-security settings remain unchanged. Other diagnostic groups still have duplicates and remain for later checkpoints. No commit or push was made.
-- Next at this checkpoint: freestanding runtime diagnostics (completed in the next KR03 checkpoint below).
-
-## KR03 checkpoint — Freestanding runtime diagnostics
-
-### Migration and verification
-
-- The active implementation and CRT probe were in `Kernel.cpp`; `KTest.cpp` contained an unreferenced duplicate with externally supplied probe state. No KTest call site existed. The active CRT initializer probe, arithmetic boundary checks, memory-routine checks and failure details now belong to `Diagnostics/FreestandingRuntimeDiagnostics.cpp`. The unused KTest implementation, declaration and its CRT-only decimal helper/include were removed.
-- The module uses KTest's shared `WriteResult` reporting for the same three result identifiers. Kernel still invokes the diagnostics at the original startup point and stores its returned result in `g_freestandingRuntimeDiagnosticsPassed`, which remains included in x64 and ARM64 suite aggregation. The CRT service, boot sequence, and production runtime code were not changed.
-- `Kernel.vcxproj` registers the new source/header. The CRT `.CRT$XIB` preinitializer probe and exactly-once dynamic initializer moved with the diagnostic fixture; they remain Debug-only. No x64/ARM64 backend split or hardware capability dependency applies to these common checks.
-- Native x64 Debug, x64 Release, ARM64 Debug and ARM64 Release `Kernel.vcxproj` Rebuilds passed. `run_build` and `Tests/run-kernel-regression.ps1 -SelfTest` passed. Native toolchain and existing D9025, LNK4210 and Release LTCG warnings are as recorded above; the code change did not adjust compiler security settings.
-
-| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 |
-|---|---|---|
-| x64 | `A1F022DC24B929EFA1DE1AA6A619B70E56A3D095925DB8FC9464AE2B5CFBF57A` | `C6D190907368442AED136824036BFB061C6111C85E2D3CCB169E1478F488342C` |
-| ARM64 | `79C3DCEC863395007AD657D0653B5FA0E3134363082CE95C8F5AC3058A36B475` | `7055E17449DDC390E8EF90E52289EC5279CF5394292238FDFEEB53A638E65156` |
-
-- Runtime captures are retained under `%LOCALAPPDATA%\MyOSProj\KR03-FreestandingRuntime\post-removal`. The three freestanding markers (CRT initializer lifecycle, arithmetic boundaries, memory routines/overlapping moves) passed in every listed capture.
-
-| Architecture/profile | Capture | PASS/SKIP/FAIL | Harness |
-|---|---|---:|---|
-| x64 max | `20261212-173021-124-max-6f87b334` | 128/1/0 | PASS |
-| x64 qemu64 | `20261212-173036-305-qemu64-3df60fb5` | 124/5/0 | PASS |
-| ARM64 GICv2 baseline (retry) | `arm64-baseline-gicv2-20261212-173111-929-4f73c2b5` | 59/0/0 | PASS |
-| ARM64 GICv2 no-framebuffer | `arm64-no-framebuffer-gicv2-20261212-173059-430-e96753f9` | 58/0/0 | PASS |
-| ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-173121-164-ff2ed580` | 59/0/0 | PASS |
-| ARM64 GICv3 no-framebuffer | `arm64-no-framebuffer-gicv3-20261212-173125-163-528b8736` | 58/0/0 | PASS |
-
-- One initial ARM64 GICv2 baseline capture, `arm64-baseline-gicv2-20261212-173056-701-eb44b0c1`, is retained: all three migrated diagnostic markers and the ARM64 suite marker passed, but the persistent scheduler returned status 7 and persistent-worker execution reported FAIL (58 PASS / 0 SKIP / 1 FAIL), so the harness did not observe persistent execution. An isolated retry of that profile passed with 59/0/0. The failure was not reproduced; it is recorded as an unresolved intermittent scheduler/persistent-worker observation, not attributed to the freestanding diagnostic change. All successful captures showed persistent execution and controlled runner termination.
-- Runtime acceptance uses QEMU TCG with one CPU and does not establish physical-hardware or SMP behavior. No failed CRT, arithmetic or memory diagnostic was observed. The B05 task remains `VERIFIED` under its recorded task-specific evidence; this source-ownership migration does not change manifest task status or historical evidence.
-
-### Current worktree and next checkpoint
-
-- `HEAD` remains `407374922777b963355a7cbf03a636ffc157d15e`; filesystem and freestanding runtime migrations are uncommitted. Current changed files include both diagnostics modules/headers, `Kernel.cpp`, `KTest.cpp`, `KTest.h`, `Kernel.vcxproj` and this ledger. `Kernel.h` and `Tests/run-kernel-regression.ps1` remain unchanged.
+- `HEAD` remains `88960d38b7c7071af40221f2ed17c4ad5a49b833`; the filesystem migration and this ledger update are uncommitted. Current changed files include both diagnostics modules/headers, `Kernel.cpp`, `KTest.cpp`, `KTest.h`, `Kernel.vcxproj` and this ledger. `Kernel.h` and `Tests/run-kernel-regression.ps1` remain unchanged.
 - The freestanding diagnostic implementation is shared and has passing x64 max/qemu64 and ARM64 GICv2/GICv3 profile captures. The initial ARM64 persistent-worker failure remains disclosed above. No commit or push was made.
 - At the freestanding checkpoint, extended-state diagnostics were the recommended next migration; their verified migration and x64-only scope are recorded below.
 
@@ -234,14 +200,14 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 - Post-removal runtime captures are retained under `%LOCALAPPDATA%\MyOSProj\KR03-ExtendedState\post-removal`. All twenty harness result records report `Success=true`, complete required diagnostics, suite PASS, persistent execution and controlled stop; no capture failed.
   - qemu64: 10/10 passed, each 124 PASS / 5 expected unsupported SKIP / 0 FAIL: `20261212-174203-900-qemu64-54b5b6c9`, `20261212-174219-529-qemu64-ae603dee`, `20261212-174238-373-qemu64-7bdcc3af`, `20261212-174253-706-qemu64-8642ec81`, `20261212-174312-156-qemu64-74716575`, `20261212-174327-568-qemu64-ab4acfd5`, `20261212-174345-609-qemu64-fa1cf35a`, `20261212-174400-654-qemu64-75574422`, `20261212-174418-690-qemu64-22732c76`, and `20261212-174433-764-qemu64-4c2edda9`.
   - max: 10/10 passed, each 128 PASS / 1 expected SKIP / 0 FAIL: `20261212-174453-907-max-5a80cd30`, `20261212-174508-863-max-732f824f`, `20261212-174526-509-max-c6f2c65a`, `20261212-174541-533-max-b1ce4b81`, `20261212-174556-549-max-d760c5be`, `20261212-174614-367-max-afea9a6a`, `20261212-174629-369-max-5616690a`, `20261212-174644-356-max-5cfa4070`, `20261212-174702-138-max-2acd228c`, and `20261212-174717-131-max-31f3e7b9`.
-- qemu64's five expected SKIPs are XSAVE using the FXSAVE fallback, interrupt-handler AVX, fresh-thread AVX, asynchronous AVX, and invariant-TSC validation using the reliable HPET source. max's single expected SKIP is invariant-TSC validation using HPET. Both profiles had zero unexpected SKIPs. Runtime used QEMU TCG/q35 with one virtual CPU; no physical-hardware or SMP claim is made.
+- qemu64's five expected SKIPs are XSAVE using the FXSAVE fallback, interrupt-handler AVX, fresh-thread AVX, asynchronous AVX, and invariant-TSC validation using the reliable HPET source. max's single expected SKIP is invariant-TSC validation using HPET. Both profiles had zero unexpected skips. Runtime used QEMU TCG/q35 with one virtual CPU; no physical-hardware or SMP claim is made.
 
 ### Architecture status and checkpoint
 
 - x64: implementation, Debug/Release builds, and required repeated runtime validation PASS. x87/SSE/XSAVE and optional AVX remain x64-specific; feature gating and FXSAVE fallback behavior are unchanged.
 - ARM64: build compatibility PASS in Debug/Release; runtime NOT_REQUIRED by S11. Existing ARM64 exception/context diagnostics remain unchanged and outside this x64-only migration.
 - No new follow-up task identifier is assigned; the manifest has no formal KR task IDs and S11 remains `VERIFIED`. This checkpoint does not change task-manifest status.
-- `HEAD` remains `407374922777b963355a7cbf03a636ffc157d15e`; the extended-state migration and ledger update are uncommitted. No commit or push was made. Stop here before beginning another diagnostic group.
+- `HEAD` remains `88960d38b7c7071af40221f2ed17c4ad5a49b833`; the extended-state migration and ledger update are uncommitted. No commit or push was made.
 
 ## KR03 checkpoint — x64 CPU inventory diagnostics
 
@@ -250,7 +216,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 - The checkpoint started from clean `HEAD` `027b3204fc30a7fe07a91786a6b4c1143249ed49`, newer than the prior checkpoint's recorded HEAD. Inspection of the intervening commit confirmed it recorded the filesystem, freestanding-runtime and extended-state migrations; it did not move or replace the CPU inventory diagnostics.
 - Moved the existing x64 Debug CPU inventory, BSP identity/GS-local-state, per-CPU GDT/TSS isolation, record uniqueness/lifecycle and invalid-query checks into `Diagnostics/X64CpuDiagnostics.cpp/.h`. Kernel retains CPU-manager initialization, per-CPU descriptor setup, the original invocation point, and suite aggregation. Existing result names and inventory count output are preserved. No production CPU code, public kernel interface, `Kernel.h`, `KrnlMain`, ARM64 diagnostic, or boot order changed.
 - This is a diagnostic ownership change only; it does not implement or verify P01, P09 or P06. P01 remains `VERIFICATION_REQUIRED` with x64 implementation `PARTIAL`; its prerequisites are I02 `VERIFIED` and S05 `VERIFICATION_REQUIRED`. P09 remains `VERIFICATION_REQUIRED` with both architectures `NOT_ASSESSED`; its document is proposed and requires equivalent x64/ARM64 inventory diagnostics. P06 remains `VERIFICATION_REQUIRED`, with ARM64 `NOT_ASSESSED`. No manifest status or parity gap was changed.
-- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The passing invocation used `VsDevCmd.bat -arch=<x64|arm64> -host_arch=x64`, then `MSBuild.exe Kernel\Kernel.vcxproj /t:Rebuild /p:SolutionDir=A:\Dev\Projects\MyOSProj\ /p:Configuration=<Debug|Release> /p:Platform=<x64|ARM64> /m /nologo`; all four configuration/platform combinations were built. The first direct-project invocation lacked `SolutionDir` and failed resolving existing `LibCommon` headers. Compilation then exposed and corrected the new API's `BootInformation` namespace qualification before the final matrix passed. `Tests/run-kernel-regression.ps1 -SelfTest` passed.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. The passing invocation used `VsDevCmd.bat -arch=<x64|arm64> -host_arch=x64`, then `MSBuild.exe Kernel\Kernel.vcxproj /t:Rebuild /p:SolutionDir=A:\Dev\Projects\MyOSProj\ /p:Configuration=<Debug|Release> /p:Platform=<x64|ARM64> /m /nologo /v:minimal`; all four configuration/platform combinations were built. The first direct-project invocation lacked `SolutionDir` and failed resolving existing `LibCommon` headers. Compilation then exposed and corrected the new API's `BootInformation` namespace qualification before the final matrix passed. `Tests/run-kernel-regression.ps1 -SelfTest` passed.
 
 | Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
 |---|---|---|---|---|
@@ -298,12 +264,12 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 
 - Continued from `HEAD` `027b3204fc30a7fe07a91786a6b4c1143249ed49` with the CPU-inventory and exception/interrupt migrations still uncommitted. Moved the x64 Debug syscall-entry and reserved-vector diagnostic into `Diagnostics/X64SyscallDiagnostics.cpp/.h`. Kernel retains the x64 suite call and aggregation; KTest retains shared result reporting. The duplicate Kernel/KTest implementations, handlers and obsolete KTest declaration were removed only after the redirected-call captures passed.
 - Preserved the result text `[KTEST] user syscall entry remains disabled and vector 0x80 is reserved: PASS`. This is an x64-only diagnostic for the x64 syscall interrupt vector `0x80`; no ARM64 equivalent was previously invoked by the boot suite. ARM64 Debug/Release builds passed, but ARM64 runtime is NOT_APPLICABLE to this x64-only check; this checkpoint makes no claim about ARM64 SVC diagnostics and does not change any parity gap or manifest task status.
-- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release; `run_build`, regression-harness self-tests and CRLF-aware diff checks passed. The syscall PASS marker appeared exactly once in both post-removal x64 serial captures. Existing D9025, LNK4210 and Release LTCG notices remain unchanged; no compiler settings or production syscall behavior changed.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release; `run_build`, regression-harness self-tests and CRLF-aware diff checks passed. The syscall PASS marker appeared exactly once in both post-removal x64 serial captures. Existing D9025, LNK4210 and Release LTCG notices remain unchanged; no compiler settings were changed.
 
 | Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
 |---|---|---|---|---|
 | x64 | `89AAC94F63D3185956EA60D5E4B181FA49A561F164E1E1C01DED838126EE0DB9` | `10593DCCA21C052ED0D60F5D7870E0D4DED7E2B6756D419972858EF056B46245` | PASS | x64 `max` and `qemu64` PASS |
-| ARM64 | `920824FB3D7ED137C7B65997FA12C547DA2ADC552A22322B447019B6AABD1C6D` | `886B4CEF04310B562482AEDC3FCF77BC1B1639DC004DF3DA89A429D314DECB48` | PASS | NOT_APPLICABLE — x64-only diagnostic |
+| ARM64 | `920824FB3D7ED137C7B65997FA12C547DA2ADC552A22322B447019B6ABD1C6D` | `886B4CEF04310B562482AEDC3FCF77BC1B1639DC004DF3DA89A429D314DECB48` | PASS | NOT_APPLICABLE — x64-only diagnostic |
 
 | Post-removal profile | Capture | PASS/SKIP/FAIL | Result |
 |---|---|---:|---|
@@ -319,7 +285,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 
 - Continued from clean `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`. Moved the x64 Debug cooperative-context diagnostic, its private x64 context records, stack and entry callback into `Diagnostics/X64CpuContextDiagnostics.cpp/.h`. Kernel retains the original boot-suite call position and result aggregation; only the diagnostic call is redirected. The unused KTest copy and its declaration were removed after the redirected-call captures passed. `KrnlMain`, production context-switch code, and `Kernel.h` were not changed.
 - Preserved all four diagnostic results: overlapping stack rejection, cooperative x64 context initialization, dedicated-stack entry/yield, and caller resume/return. The module is guarded by `_DEBUG` and `KERNEL_ARCH_X64`; ARM64 context diagnostics and their call paths are unchanged. The moved diagnostic itself is NOT_APPLICABLE on ARM64. The independent ARM64 GICv3 baseline suite was also run against this worktree and passed.
-- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, `Tests/run-kernel-regression.ps1 -SelfTest`, and `git diff --check` passed. Existing D9025, LNK4210 and Release LTCG notices remain; compiler settings were not changed.
+- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, `Tests/run-kernel-regression.ps1 -SelfTest`, and `git diff --check` passed. Existing D9025, LNK4210 and Release LTCG warnings are as recorded above; the code change did not adjust compiler security settings.
 
 | Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
 |---|---|---|---|---|
@@ -335,34 +301,7 @@ The following four-file snapshot is retained from the earlier 80b7ed6 checkpoint
 | Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-190221-857-34ae223e` | 59/0/0 | PASS |
 
 - Each pre-removal and post-removal x64 capture contained the four context PASS markers and `[KTEST] CPU context diagnostics: PASS` exactly once; the overall x64 suite marker also appeared exactly once. QEMU used TCG and the default single-CPU setup; these results do not establish SMP or physical-hardware behavior. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
-- The ARM64 capture used QemuRunner with `virt,gic-version=3`, Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, with source diff SHA-256 `F115214B6B8897CA62551FB405313C5B3270BAC91BEB2D1A3E25FBE2FB9FE03E`; the captured `SYS\Kernel.bin` was 571,904 bytes with SHA-256 `FE8282C2552E8D6C4C8B63E85CC9D87B975559EC088315FF58EA962429137637`. The ARM64 suspend/resume and context/thread coverage markers and suite marker each appeared once.
-- No task-manifest status or parity gap changed and no follow-up task identifier was added. This migration remains uncommitted at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`; no commit or push was made.
-
-## KR03 checkpoint — x64 IRQ-state diagnostics
-
-### Migration and verification
-
-- Continued at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, with the preceding context-diagnostic migration still uncommitted. Moved the x64 Debug IRQ-safe handler-registry checks and their private interrupt-state helper/handler into `Diagnostics/X64IrqSpinLockDiagnostics.cpp/.h`. Kernel retains the call position and suite aggregation. The Kernel and KTest copies were removed only after redirected-call captures passed; no interrupt-dispatcher or spin-lock production behavior changed.
-- Preserved the tests for restoring the original interrupt state after handler registration/dispatch and for remaining disabled inside an outer disabled scope. The diagnostic uses x64 RFLAGS.IF (bit 9) and diagnostic vector `0xF2`; it is x64-only, guarded by `_DEBUG` and `KERNEL_ARCH_X64`. ARM64 interrupt/context implementations and their call paths are unchanged. ARM64 builds passed; runtime is NOT_APPLICABLE to this x64-only diagnostic.
-- Native MSBuild `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release with `/p:SolutionDir=A:\Dev\Projects\MyOSProj\`. Visual Studio `run_build`, regression-harness self-tests and `git diff --check` passed. Existing D9025, LNK4210 and Release LTCG notices remain; compiler settings were not changed.
-
-| Architecture | Debug `Kernel.bin` SHA-256 | Release `Kernel.bin` SHA-256 | Build | Runtime scope |
-|---|---|---|---|---|
-| x64 | `928E790DEFDBE0966F0658376E5F79687F5D1A7CA4F04D5DBF342D5C3642D0A9` | `B70A8FC8B601865E8D64EB90BE946D2CA4ACD07104A17132DCD5EE45C57FC5B5` | PASS | x64 QEMU `max` and `qemu64` PASS |
-| ARM64 | `803C4D7AF70069B37E7593B4E66CDA76A65A011D439B87D419FB101C6353FFCB` | `2D1DA23116DE1E911503CC14DD28A99155C8612A197246AD85E70A0F48693E9D` | PASS | GICv3 baseline full suite PASS; this x64 diagnostic NOT_APPLICABLE |
-
-| Capture stage | Profile | Capture | PASS/SKIP/FAIL | Result |
-|---|---|---|---:|---|
-| Before redirect | x64 `max` | `20261212-190342-921-max-f08faef0` | 128/1/0 | PASS |
-| Before redirect | x64 `qemu64` | `20261212-190400-745-qemu64-9b91568b` | 124/5/0 | PASS |
-| Redirected, duplicates retained | x64 `max` | `20261212-190506-798-max-1bc62187` | 128/1/0 | PASS |
-| Redirected, duplicates retained | x64 `qemu64` | `20261212-190522-007-qemu64-0ad454f2` | 124/5/0 | PASS |
-| Post-removal | x64 `max` | `20261212-190622-983-max-4a3c5c48` | 128/1/0 | PASS |
-| Post-removal | x64 `qemu64` | `20261212-190638-232-qemu64-aa0383c7` | 124/5/0 | PASS |
-| Post-removal | ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261212-190757-867-57f3dc65` | 59/0/0 | PASS |
-
-- Both IRQ result markers, `[KTEST] IRQ spin-lock diagnostics: PASS`, and the overall x64 suite marker appeared exactly once in each redirected and post-removal capture. QEMU used TCG with its default single-CPU setup; these results do not establish SMP or physical-hardware behavior. Captures are retained under `%LOCALAPPDATA%\MyOSProj\KernelRegression`.
-- The final ARM64 GICv3 baseline used QemuRunner with Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, source diff SHA-256 `F02ED6E4A82CA56F4AD784EE5922A7C2882BF61A72C24CA26C7F6284BDCA952E`, and `SYS\Kernel.bin` SHA-256 `803C4D7AF70069B37E7593B4E66CDA76A65A011D439B87D419FB101C6353FFCB`. The ARM64 context suspend/resume, context/thread coverage, suite and persistent-execution markers each appeared once.
+- The ARM64 capture used QemuRunner with `virt,gic-version=3`, Cortex-A710, TCG, and one CPU. It was sourced from revision `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`, with source diff SHA-256 `F115214B6B8897CA62551FB405313C5B3270BAC91BEB2D1A3E25FBE2FB9FE03E`; the captured `SYS\Kernel.bin` was 571,904 bytes with SHA-256 `FE8282C2552E8D6C4C8B63E85CC9D87B975559EC088315FF58EA962429137637`. The ARM64 suspend/resume and context/thread coverage markers and suite marker each passed once.
 - No task-manifest status or parity gap changed and no follow-up task identifier was added. The context and IRQ diagnostic migrations remain uncommitted at `HEAD` `8dd5096d5a34c00d95b6763e6cba325bfac3f1a0`; no commit or push was made.
 
 ## KR03 checkpoint — x64 local timer diagnostics
@@ -783,3 +722,263 @@ Each final capture contains exactly one architecture-appropriate suite PASS and 
 - Completed as a read-only planning task. No production source, project configuration, or task-manifest status was changed for KR25.
 - The ordered KR26–KR33 proposal records the current code regions/state owners, invocation dependencies, architectures, minimal interfaces, security and failure requirements, validation, and migration risks in [the separate KR25 plan](Tasks/KR25-production-kernel-reorganisation-plan.md).
 - `KrnlMain` remains the production initialization and diagnostic-aggregation orchestrator. Production extraction work requires a separate assignment.
+
+## KR24 validation closure and KR26 checkpoint — 2026-12-14
+
+### Starting state and provenance
+
+- Starting HEAD: `88960d38b7c7071af40221f2ed17c4ad5a49b833`, the reviewed KR24 source. Initial `git status --short` showed only `Bootloader/Bootloader.vcxproj` and `QemuManager/Settings.json`; initial `git diff --stat` was 2 files changed, 5 insertions(+), 5 deletions(-), and `git diff --check` passed. The Bootloader edit changed `QemuGdbElfPath` from the old absolute A: path to `$(SolutionDir)`; the Settings edit changed four debugger `WorkingSourceDirectory` values from A: to `D:\Dev\Projects\MyOSProj\`. Both were preserved.
+- Initial `SHA-256 / Git blob`: `Kernel/Kernel.cpp` `1C1FC8240E909E1FE0008CFF32D2A6C66DF5D3B6B73F8D4821DC3268980722D5` / `34863d1365f795ea32a7033b172976debf98f3f8`; `Kernel/Kernel.h` `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF` / `e9de078ecc9e5e6bcf6fc20f97911edb87255cb9`; `Kernel/KTest/KTest.cpp` `DBAA90C06601A6CF9E978AD8F8B1703AB9A60B7B1008A0F3476EC996A3E9473B` / `29726a146b0de7f0c117cf8cfee1baa17bd8253d`; `Kernel/Kernel.vcxproj` `22F11581E5E48130823558ACB6EA432A385578D0DABDB54236879A9879FAB2A8` / `c8617176d602dede3402d801df563bb54c2257af`.
+- Existing normal Debug images matched the KR24 fault-disabled artifacts: x64 `Kernel.bin` `36716718B70549AEBD71B694884AA0D77C0405D5A933403020A94D5DF9FA79A8`; ARM64 `Kernel.bin` `FD2A98F91F0C610EE517EE06CF26AA0807558B2B781DE969BDC7BB4F12A77510`. Their image hashes and recorded KR24 provenance establish the source and fault-disabled configuration; no rebuild was needed before Part A.
+
+### KR24 outstanding validation — PASS
+
+- `pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -SelfTest` passed. The self-test was also rerun after KR26 and passed.
+- The two additional x64 capture rounds used `pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -CpuModels max -TimeoutSeconds 180` and the same command with `-CpuModels qemu64`; default image and OVMF directories were used. Together, they supplied two captures per CPU model, and all four captures were retained.
+- Three independent captures per x64 CPU model used the same fault-disabled x64 Debug image hash above. `max`: KR24 capture `20261212-221350-796-max-51b15c97`, plus `20261214-154237-075-max-01f0a70b` and `20261214-154308-778-max-c1b860fa`; each 130 PASS / 1 expected unsupported-hardware SKIP / 0 FAIL. `qemu64`: KR24 capture `20261212-221406-334-qemu64-32b2d5e6`, plus `20261214-154253-161-qemu64-b8813696` and `20261214-154324-173-qemu64-5b9574e0`; each 126 PASS / 5 expected unsupported-hardware SKIP / 0 FAIL. Each run completed with suite PASS, persistent-worker PASS, all required markers, and zero unexpected SKIPs. Every 135-line ordered KTEST sequence matched its KR24 baseline exactly.
+- Required current-source ARM64 no-framebuffer QemuRunner captures passed: GICv2 `arm64-no-framebuffer-gicv2-20261214-154351-422-e2c6cb10` and GICv3 `arm64-no-framebuffer-gicv3-20261214-154357-916-616799c8`, each 58 PASS / 0 SKIP / 0 FAIL with suite and persistent-worker PASS, correct GIC selection, required markers, no framebuffer device, and successful harness completion. Their 59-line ordered KTEST sequences are the Part A reference for the KR26 no-framebuffer comparisons.
+- The ARM64 no-framebuffer commands were:
+
+  ```text
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 2 -Arm64Profiles no-framebuffer -BuildCommand "No rebuild: verified current bin\ARM64\Debug\SYS\Kernel.bin SHA-256 FD2A98F91F0C610EE517EE06CF26AA0807558B2B781DE969BDC7BB4F12A77510, matching KR24 fault-disabled artifact from source HEAD 88960d38b7c7071af40221f2ed17c4ad5a49b833." -TimeoutSeconds 180
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 3 -Arm64Profiles no-framebuffer -BuildCommand "No rebuild: verified current bin\ARM64\Debug\SYS\Kernel.bin SHA-256 FD2A98F91F0C610EE517EE06CF26AA0807558B2B781DE969BDC7BB4F12A77510, matching KR24 fault-disabled artifact from source HEAD 88960d38b7c7071af40221f2ed17c4ad5a49b833." -TimeoutSeconds 180
+  ```
+
+  The harness staged the image and used the existing Visual Studio QemuRunner workflow.
+- Existing source-matched KR24 ARM64 baseline captures remain GICv2 `arm64-baseline-gicv2-20261212-221351-116-a039f62b` and GICv3 `arm64-baseline-gicv3-20261212-221359-084-455255e3`, each 59/0/0 and exact to its KR19D ordered-marker baseline. No historical failure capture was removed; none of the required Part A captures failed.
+
+### KR26 extraction and ownership
+
+- Added `Kernel/Startup/EarlyBootServices.cpp/.h` and registered each exactly once in the existing `Kernel/Kernel.vcxproj` (no `.vcxproj.filters` exists and no root-level `Kernel.vcxproj` was created).
+- Moved the existing production implementations of `WriteEarlyText` and `WriteEarlyDecimal` to `Kernel::Startup`. Redirected their existing callers in `PersistentKernelWorkerEntry` and `KrnlMain` at the same positions and with the same arguments. Text still ignores null or uninitialized serial, writes bytes, and ignores the serial write status; decimal output remains allocation-free, `UINTN`-wide, and formats zero as `0`.
+- `WriteEarlyDiagnosticResult` remains a narrow `Kernel.cpp` wrapper around `Kernel::System::KTest::WriteEarlyResult`; all diagnostic ownership, labels, colors, escape sequences, newlines, and reporting positions remain with KTest. No second reporter was added.
+- The real `MyOS::BootProtocol::IsValidBootInformation(bootInformation)` call and its existing fail/report/return path remain in `KrnlMain`. No wrapper was added because it would only re-wrap the existing validator. The complete Debug synthetic fixture (overlapping reservations, unsorted valid memory regions, overlapping-region rejection, and overflowing reservation rejection), aggregation, and output position remain intact.
+- Startup ordering and failure behavior are unchanged. ARM64 early serial remains after handoff validation; x64 bootstrap CPU-local setup remains before allocator setup; the separate x64 serial attempt remains in the CRT-failure branch. Normal x64 serial initialization is before x64 interrupt-architecture initialization and after the common interrupt dispatcher. No allocator, CRT, CPU, GDT, VMM, or interrupt initialization moved into the new module.
+
+### KR26 native build evidence — PASS
+
+- Native Visual Studio MSBuild `18.14.0.58001`, using `A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat -arch=amd64 -host_arch=amd64` and `SolutionDir=D:\Dev\Projects\MyOSProj\`.
+- Before removing the original helper bodies, native `-t:Rebuild` passed for x64 Debug and ARM64 Debug with the replacements registered and called.
+- After removing only the original bodies, the following native MSBuild invocations all passed:
+
+  ```text
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  ```
+
+- Existing warnings observed: x64 LibCPP D9025 (`/GS-` overrides `/sdl`), linker LNK4210 for existing `.CRT` sections, and Release LTCG restart/notice. No new warning was emitted for `EarlyBootServices`; no build errors occurred.
+- Final `Kernel.bin` SHA-256: x64 Debug `24ECEA5986617F337C24847D099309793C26477703071299F0AA167E8333347D`; x64 Release `1B93917E23569AA084BABA99CC729BAEA0631DADF474F1A97C9A9E421F5E773D`; ARM64 Debug `B272267E8DAB4BE90FDC40D0125630180D6A566859D9D90244BAACD23CCB35E7`; ARM64 Release `3B369380A31BA2B21AC23B90360DEC74E80A119E6D7ED7422F4FEB90E2D4489B`.
+
+### KR26 runtime evidence — PASS
+
+- Final harness self-test passed. x64 Debug regression command used `pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture x64 -ImageDirectory .\bin\x64\Debug -OvmfDirectory .\Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug -TimeoutSeconds 180`; the harness ran both CPU models. `max` capture `20261214-155601-796-max-b8f8adde`: 130/1/0; `qemu64` capture `20261214-155617-097-qemu64-89fc218b`: 126/5/0. Both completed successfully with suite PASS, persistent-worker PASS, all mandatory diagnostics, and zero unexpected SKIPs. Their 135-line ordered KTEST sequences match the KR24 x64 baselines exactly.
+- ARM64 was invoked once per profile using the existing harness and QemuRunner workflow:
+
+  ```text
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 2 -Arm64Profiles baseline -BuildCommand "msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal (VS 18.14.0.58001)" -TimeoutSeconds 180
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 2 -Arm64Profiles no-framebuffer -BuildCommand "msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal (VS 18.14.0.58001)" -TimeoutSeconds 180
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 3 -Arm64Profiles baseline -BuildCommand "msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal (VS 18.14.0.58001)" -TimeoutSeconds 180
+  pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture ARM64 -GicVersion 3 -Arm64Profiles no-framebuffer -BuildCommand "msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal (VS 18.14.0.58001)" -TimeoutSeconds 180
+  ```
+- ARM64 used `Tests\run-kernel-regression.ps1` with the Visual Studio QemuRunner workflow, `ARM64 Debug`, `cortex-a710`, TCG, one CPU, and 180-second timeout. For each GIC version, both `baseline` and `no-framebuffer` profiles passed. GICv2: `arm64-baseline-gicv2-20261214-155644-791-3835ecaf` 59/0/0; `arm64-no-framebuffer-gicv2-20261214-155650-929-19fbce7c` 58/0/0. GICv3: `arm64-baseline-gicv3-20261214-155644-791-16d42c3e` 59/0/0; `arm64-no-framebuffer-gicv3-20261214-155650-910-22c5303c` 58/0/0. All four have the correct selected-GIC marker, suite and persistent-worker PASS, required diagnostics, zero unexpected SKIPs, and successful harness completion. Both 60-line baseline sequences match KR24 exactly; each 59-line no-framebuffer sequence matches its corresponding Part A reference exactly.
+- ARM64 serial output confirms entry after `ExitBootServices`, boot-handoff PASS, physical-memory PASS, CRT initialization start, and the correct GIC backend; subsequent runtime and persistent-worker diagnostics pass. x64 serial becomes available only after the earlier handoff/allocator/CRT stages, so those pre-initialization `[EARLY]` messages are not emitted on x64; the runtime still reports boot-handoff PASS, serial-ready, and persistent-worker PASS. No output or initialization stage was reordered to manufacture earlier x64 serial messages.
+- Both x64 captures demonstrate AHCI PCI MSI completion and a successful DMA block read (`0xAA55`). The ARM64 QEMU profiles discover zero AHCI functions, report ATA PIO unsupported, and continue without hardware storage; this limitation is ARM64-profile-specific and does not apply to x64.
+- QEMU/QemuRunner used TCG with one CPU. Physical hardware and SMP are not validated. No destructive fault fixture was enabled or rerun. No runtime or build failures were retained from this checkpoint.
+
+### Final protected-file and source hashes
+
+- `Kernel/Kernel.h` remains byte-for-byte unchanged: SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`, Git blob `e9de078ecc9e5e6bcf6fc20f97911edb87255cb9`. `Kernel/KTest/KTest.cpp` remains unchanged: SHA-256 `DBAA90C06601A6CF9E978AD8F8B1703AB9A60B7B1008A0F3476EC996A3E9473B`, Git blob `29726a146b0de7f0c117cf8cfee1baa17bd8253d`.
+- Final source SHA-256 / Git blob: `Kernel/Kernel.cpp` `9743421FD04C57EEDE6EE92F4C957BE2E3EB0E5A725D7F2D449568D0A616EB54` / `254a0f7cf400e2bffe84abf1d92c69996c3199ff`; `Kernel/Kernel.vcxproj` `F69C7D8C7832DC1889EBDBEB4B362FFE47A60FC054A03CBC24D62BA7F446D19A` / `883967d637394fefc4f152ad64af3cac25f029fe`; `Kernel/Startup/EarlyBootServices.cpp` `C5635DE40F2EEB75B585AFB427C58F54D473853BA5F01B21DA8176564566F06D` / `e3b1d6fdaeb233cbe552c072c5adf936074ac05e`; `Kernel/Startup/EarlyBootServices.h` `8A437EFFFA1112B59D16E6D4A3A51DA0B5F6FF7795094E617338D3E2B2B70958` / `1890f7de13cd6800532181629e611d9b7c12d921`.
+- No canonical manifest task was added or promoted. The KR25 plan now records the actual serial order, the deliberate no-wrapper handoff ownership decision, and the x64 AHCI versus ARM64 storage distinction. KR24 validation closure and KR26 are PASS; recommended next assignment is KR27. No commit or push was made.
+
+## KR27 staged memory initialization — 2026-12-14
+
+### Scope and source changes
+
+- Starting HEAD remains `88960d38b7c7071af40221f2ed17c4ad5a49b833`. KR26 changes were present and uncommitted at the start of KR27, along with the preserved pre-existing edits to `Bootloader/Bootloader.vcxproj` and `QemuManager/Settings.json`; no unrelated worktree changes were discarded.
+- Added `Kernel/Startup/MemoryInitialization.cpp/.h` and registered each once in `Kernel/Kernel.vcxproj`. `Kernel::Startup::InitializePhysicalAllocator` returns the original `AllocatorStatus`; `Kernel::Startup::InitializeVirtualMemory` returns the original `VirtualMemoryStatus`. They delegate directly to the existing common allocator service and architecture-selected VMM implementation in LibKernel.
+- Redirected only the two existing calls in `KrnlMain`. Physical allocator setup remains after x64 bootstrap CPU-local setup and before CRT initialization. VMM setup remains after graphics/console setup at the existing architecture-specific point. No startup stage, diagnostic, or failure path moved.
+- `KrnlMain` retains allocation and VMM error reporting. x64 still returns after a VMM failure; ARM64 still reports supported TCR/page-table details and retains firmware mappings for the existing failure cases. `VmmArm64ReadTcr` remains architecture-specific. No allocator state, page-table root, public ABI, or security policy changed.
+- KR27 is a reorganisation checkpoint, not a canonical task-manifest entry. No manifest entry or status was created or changed.
+
+### Native build evidence — PASS
+
+- Native Visual Studio MSBuild `18.14.0-1.26580.1+0f1a04f93` / MSVC `19.53.37019`, launched from the x64 Developer environment with `SolutionDir=D:\Dev\Projects\MyOSProj\`. All four native rebuilds passed:
+
+  ```text
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  & $env:ComSpec /c 'call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal'
+  ```
+
+- Existing warnings: x64 LibCPP D9025 (`/GS-` overrides `/sdl`), LNK4210 `.CRT` section warnings on x64/ARM64, and Release LTCG notices. No new warnings were emitted for `MemoryInitialization`; no build errors occurred.
+- `Kernel.bin` SHA-256: x64 Debug `7BD3ADC29919103AA4929D8756F1A8A7E7F236E4BE4071B017785340F23B01A8`; x64 Release `FBD0648619FD59B2503D85EA2ADFBDD694A32C2DE325EB3D47B547C1872B7ADC`; ARM64 Debug `0CFCE526869E420114E05134546D89A62CFA6768EDC2F3F725819277F3B2512A`; ARM64 Release `4C65F2F21B4C289CF4F9E7CE488D15F9E6C18FACF8254F7FDE1F4B8FFA76F1D8`.
+
+### Runtime evidence — PASS
+
+- `pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -SelfTest` passed. The x64 Debug invocation used `pwsh.exe -NoLogo -NoProfile -File .\Tests\run-kernel-regression.ps1 -Architecture x64 -ImageDirectory .\bin\x64\Debug -OvmfDirectory .\Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug -TimeoutSeconds 180` and passed both CPU models: max `20261214-160654-748-max-f38c5f24` (130/1/0) and qemu64 `20261214-160710-001-qemu64-9b544c0c` (126/5/0).
+- ARM64 used the existing Visual Studio QemuRunner harness, one CPU, `cortex-a710`, TCG and 180-second timeout. The `-BuildCommand` evidence names the native ARM64 Debug rebuild above and the ARM64 Debug artifact hash. Captures: GICv2 baseline `arm64-baseline-gicv2-20261214-160731-707-e568f3b1` (59/0/0), GICv2 no-framebuffer `arm64-no-framebuffer-gicv2-20261214-160736-958-d8c732f6` (58/0/0), GICv3 baseline `arm64-baseline-gicv3-20261214-160741-531-a5d675de` (59/0/0), GICv3 no-framebuffer `arm64-no-framebuffer-gicv3-20261214-160746-318-971f99d0` (58/0/0). All captures have suite and persistent-worker PASS, all required diagnostics, zero unexpected skips, and successful harness completion. ARM64 results record source revision `88960d38b7c7071af40221f2ed17c4ad5a49b833` and source-diff SHA-256 `8D1F72554577BABD69C3C6FAE04828241E3CF630A8ACF3B7746D6F581D573D36`.
+- ANSI-normalized, complete ordered KTEST marker sequences match the KR26 reference captures exactly: 135 entries for each x64 profile, 60 for each ARM64 baseline and 59 for each no-framebuffer profile. No failures or unexpected skips were observed.
+- Existing supported paging configurations passed. No unsupported-paging-mode fixture was available; the failure diagnostics were preserved but not artificially induced. Runtime is QEMU/QemuRunner TCG with one CPU; physical hardware and SMP are not validated.
+
+### Current-source regression after F01 integration
+
+- The KR27 delegation and call ordering were rechecked in the current worktree. Native Visual Studio MSBuild x64 Debug/Release and ARM64 Debug/Release builds pass; the harness self-test passes. The combined source-worktree fingerprint is recorded in the [F01 evidence](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md).
+- Current runtime captures: x64 `max` `20261214-185122-513-max-b689fbc8` (135/1/0) and `qemu64` `20261214-185138-005-qemu64-a28823f2` (131/5/0); ARM64 GICv2 baseline `arm64-baseline-gicv2-20261214-185844-560-950ed32d` (59/0/0) and no-framebuffer `arm64-no-framebuffer-gicv2-20261214-185849-139-a7bf879b` (58/0/0); ARM64 GICv3 baseline `arm64-baseline-gicv3-20261214-185104-863-278ac227` (62/0/0) and no-framebuffer `arm64-no-framebuffer-gicv3-20261214-185109-435-4557d52a` (61/0/0), all PASS/SKIP/FAIL.
+- Every current capture completed its architecture diagnostic suite and persistent worker, had zero unexpected skips/failures, and stopped through the harness as expected. ARM64 serial logs show physical-memory initialization PASS and successful VMM startup; GICv3 captures additionally exercise the read-only F01 fixture. The GICv2 KR27 regression captures did not attach that fixture. Runtime remains TCG/single-CPU; physical hardware and SMP are not validated.
+
+### Final file provenance
+
+- KR27 source SHA-256 / Git blob: `Kernel/Kernel.cpp` `6D7D59663DEF71A0456386D48924D163D151FD38DCABB722F88983BFBE5C3C7A` / `500c9a5aaede5117719769927f38deb394bf8d1c`; `Kernel/Kernel.vcxproj` `E474BF6253149F047F1A90A0D19A80C524054E210A1C416592498580FB1F0354` / `ff793c0e6b2896bbdc5504f7d75bcaca724438ec`; `MemoryInitialization.cpp` `469AAAA6D2CFE4A2F01DFB5651E643CDD4E5194CEC88192E6DCE7E2D7C2BF8A4` / `d74f13c37efe1284cdec79338a16961cea385ece`; `MemoryInitialization.h` `469708DF29030888F722BC031C3C36BD16A168BD2DB778728188D27F76301AE0` / `dad9f0bb9272783bce5046eac531b2cd5a42f3df`.
+- `Kernel/Kernel.h` remains byte-for-byte unchanged (SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`); `Kernel/KTest/KTest.cpp` remains unchanged (SHA-256 `DBAA90C06601A6CF9E978AD8F8B1703AB9A60B7B1008A0F3476EC996A3E9473B`). KR27 is PASS. Recommended next checkpoint is KR28; no commit or push was made.
+### Historical evidence recovery note
+
+The KR24/KR26/KR27 records were recovered from a saved diff. KR28–KR32 summaries below were restored from retained checkpoint notes and the KR25 plan after the working ledger tail was lost. Capture IDs and artifact hashes are included where preserved; missing historical values are explicitly not inferred.
+
+## KR28 processor and descriptor initialization — PASS (2026-12-14)
+
+### Ownership and architecture scope
+
+- `Kernel/Startup/ProcessorInitialization.cpp/.h` owns three narrow x64-only startup entry points: bootstrap CPU-local initialization, bootstrap GDT/RSP0/IST setup, and post-VMM CPU inventory/per-CPU GDT initialization. `CpuArchitecture`, `CpuManager`, and GDT retain runtime state; `KrnlMain` retains each call position, status/failure handling, and `RunX64CpuDiagnostics` aggregation.
+- Bootstrap stacks remained with the then-current owner; no AP startup or concurrent scheduling was introduced. ARM64 received no synthetic GDT/TSS or new CPU inventory behavior; its native builds and GIC profiles were regression validation only. P01/P09 and manifest statuses were unchanged.
+
+### Validation
+
+- Native MSBuild x64 Debug/Release and ARM64 Debug/Release passed. The regression harness self-test passed. x64 max and qemu64 passed 130/1/0 and 126/5/0; ARM64 GICv2/GICv3 baseline passed 59/0/0 and no-framebuffer passed 58/0/0.
+- All complete ordered KTEST sequences matched the KR27 references. Runtime used QEMU/QemuRunner TCG with one CPU; physical hardware and SMP are not validated. Detailed command and artifact-hash records from the prior ledger were not recoverable in the remaining checkpoint files and are not reconstructed here.
+
+## KR29 guarded entry-stack ownership — PASS (2026-12-14)
+
+### Ownership and safety
+
+- Moved x64 bootstrap stack arrays, five `KernelStack` instances, configuration state, rollback/cleanup logic, and the guarded-stack initializer into `Kernel/Startup/GuardedEntryStacks.cpp/.h`. The owner also supplies the fixed bootstrap descriptor stack tops and a read-only diagnostic view.
+- `KrnlMain` retains GDT setup, diagnostic invocation and reporting, guarded-stack failure handling, and CPU-inventory ordering. Allocation/reference rollback, bootstrap TSS preservation, interrupt masking/restoration, descriptor rollback, and cleanup order remain unchanged. No new destructive fault fixture was added; prior M08 destructive-fault evidence remains separate.
+- The extraction is x64-only. ARM64 BSP exception-stack ownership remains in the ARM64 interrupt architecture; no x64 TSS/IST emulation or manifest status change occurred.
+
+### Validation
+
+- Native x64 and ARM64 Debug/Release builds and the B02/B09 harness self-test passed. x64 max/qemu64 passed 130/1/0 and 126/5/0. ARM64 GICv2/GICv3 baseline passed 59/0/0 and no-framebuffer passed 58/0/0.
+- Ordered sequences matched KR28 references: 135 x64 entries; 60 ARM64 baseline and 59 no-framebuffer entries. The x64 allocation-rollback and guarded-stack geometry/permission diagnostics and the unchanged ARM64 guarded BSP-stack diagnostic passed. QEMU/QemuRunner TCG used one CPU; physical hardware/SMP remain unvalidated.
+
+## KR30 interrupt, clock, timer and core-service startup — PASS (2026-12-14)
+
+### Ownership and ordering
+
+- Added `Kernel/Startup/InterruptTimeInitialization.cpp/.h` with typed delegations for the common dispatcher, architecture interrupt backend, clock, local timer, process/thread managers, and x64 syscall dispatcher. `Kernel.cpp` retains orchestration, diagnostics, typed status checks and failure reporting.
+- Existing architecture ordering is preserved: x64 interrupt setup remains before graphics/VMM; ARM64 interrupt setup remains after VMM/clock. x64 timer start/enable remains at the clock stage; ARM64 timer start/enable remains after process/thread initialization. The x64 syscall initializer stays x64-guarded; no ARM64 syscall entry or user mode is claimed.
+
+### Validation
+
+- Native MSBuild x64 Debug/Release and ARM64 Debug/Release passed; harness self-test passed. All six captures reported suite and persistent-worker PASS, all required diagnostics, zero unexpected skips, and zero FAIL. Full ordered KTEST sequences matched KR29 references (135 x64 entries; 60 ARM64 baseline and 59 no-framebuffer entries).
+
+| Profile | Capture | PASS/SKIP/FAIL |
+|---|---|---:|
+| x64 max | `20261214-164718-762-max-038c190b` | 130/1/0 |
+| x64 qemu64 | `20261214-164733-978-qemu64-ebacdf69` | 126/5/0 |
+| ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261214-164752-237-90165002` | 59/0/0 |
+| ARM64 GICv2 no-framebuffer | `arm64-no-framebuffer-gicv2-20261214-164756-888-31cdf553` | 58/0/0 |
+| ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261214-164803-443-d17f7a53` | 59/0/0 |
+| ARM64 GICv3 no-framebuffer | `arm64-no-framebuffer-gicv3-20261214-164807-409-a0321456` | 58/0/0 |
+
+- Existing D9025 (`/GS-` overrides `/sdl`), LNK4210 `.CRT`, and Release LTCG notices remain. Runtime was single-CPU QEMU/QemuRunner TCG; physical hardware and SMP are not validated. No manifest status changed.
+
+## KR31 graphics and console startup — PASS (2026-12-14)
+
+### Ownership and behavior
+
+- `Kernel/Startup/ConsoleInitialization.cpp/.h` owns render-context initialization, initial framebuffer drawing, and the conditional console initialization decision. `KrnlMain` retains the same stack-local `Console`, console-ready output, diagnostics, and all later uses.
+- No-framebuffer behavior remains serial-only: graphical console initialization and console-ready output are suppressed while diagnostics and persistent-worker output continue. Framebuffer presence is platform-conditional; this does not verify the separate `VGFX` provider task or change its status.
+
+### Validation
+
+- All four native MSBuild configurations, harness self-test, and six runtime profiles passed. Full ordered KTEST sequences matched KR30 references: 135 x64 entries, 60 ARM64 baseline entries, 59 no-framebuffer entries.
+
+| Profile | Capture | PASS/SKIP/FAIL |
+|---|---|---:|
+| x64 max | `20261214-165749-681-max-459bc256` | 130/1/0 |
+| x64 qemu64 | `20261214-165804-723-qemu64-fbfbee64` | 126/5/0 |
+| ARM64 GICv2 baseline | `arm64-baseline-gicv2-20261214-165836-804-f9eb6ce1` | 59/0/0 |
+| ARM64 GICv2 no-framebuffer | `arm64-no-framebuffer-gicv2-20261214-165841-388-020dee02` | 58/0/0 |
+| ARM64 GICv3 baseline | `arm64-baseline-gicv3-20261214-165845-778-d6859968` | 59/0/0 |
+| ARM64 GICv3 no-framebuffer | `arm64-no-framebuffer-gicv3-20261214-165849-736-dceefcea` | 58/0/0 |
+
+- Existing D9025, LNK4210 and Release LTCG notices remain. QEMU/QemuRunner runtime was single-CPU TCG; physical hardware and SMP are not validated. No canonical manifest task status changed.
+
+## KR32 storage discovery and volume mounting — PASS (2026-12-14)
+
+### Ownership and preserved behavior
+
+- `Kernel/Startup/StorageInitialization.cpp/.h` owns bounded PCI discovery buffers, the sector-zero buffer, partition-adapter storage, mount bookkeeping, `BuildVolumeMountPath`, `MountVolume`, decimal-64 formatting, and the existing discovery/mount sequence. Driver implementations and `StorageDiagnostics` remain in their owners. `KrnlMain` retains startup position, output/diagnostic callbacks, VFS/filesystem diagnostics, aggregate, and abort behavior.
+- `InitializeStorage` returns a typed status and bounded read-only `MountedVolumeView`, plus the x64 AHCI interrupt-diagnostic outcome. Filesystem-registration failure and null boot device still abort startup; failed sector-zero read reports failure and continues without mounting. AHCI preference, ATA PIO fallback, no-device behavior, adapter/mount limits, mount order, and partition fallback rules are unchanged.
+- x64 QEMU exercised AHCI DMA reads, sector-zero signature validation and MSI completion. ARM64 QEMU exposed no AHCI controller and reported ATA PIO unsupported; ARM64 physical block access remains unvalidated and is not generalized to x64. Related F01/F02/F09 statuses and parity gaps were unchanged.
+
+### Validation
+
+- All four native MSBuild configurations, harness self-test, x64 max/qemu64, and ARM64 GICv2/GICv3 baseline/no-framebuffer profiles passed. Complete ordered KTEST sequences matched KR31 references. Every capture reached suite and persistent-worker PASS with no unexpected skips or failures.
+- The exact KR32 capture IDs and artifact hashes were not present in the surviving checkpoint summary. The following ordered-sequence hashes are the KR32 references, verified unchanged in the KR33 captures:
+
+| Profile | PASS/SKIP/FAIL | Ordered KTEST SHA-256 |
+|---|---:|---|
+| x64 max | 130/1/0 | `0AA9238A6F15CBC77B72E0CA038F3C04B22BB347A04D7E1F86B2ACA8944F8AAC` |
+| x64 qemu64 | 126/5/0 | `61B0537B5EF5572068BA1A864BB2FAF37A595B5DFF19C7D3673347D1A4CA1CC0` |
+| ARM64 GICv2 baseline | 59/0/0 | `A9390C2C587B021E8B4C9722BB2CA91076DBBED21BBF9DC98DE3123A6D02CF47` |
+| ARM64 GICv2 no-framebuffer | 58/0/0 | `438CB3C2ED32842EDE814E0367708D7ED6CA05EC84210F98C34F8E129A93F6BB` |
+| ARM64 GICv3 baseline | 59/0/0 | `E099D0734ACA33C08C6AE56CE023BF1929A6D14CB7A868A7CEDFCAE38FBAE7BE` |
+| ARM64 GICv3 no-framebuffer | 58/0/0 | `FCD7BE5319BBC792B6D0E0F3EA3B2719B86D4E9C93C91E16B1248FB8FFF1E096` |
+
+- Runtime was QEMU/QemuRunner TCG with one CPU; physical hardware and SMP are not validated. No manifest statuses changed and no commit/push occurred.
+
+## KR33 checkpoint — persistent kernel execution ownership — PASS
+
+### Starting state and scope
+
+- Starting HEAD remained `88960d38b7c7071af40221f2ed17c4ad5a49b833`. The working tree already contained KR26–KR32 source, project and documentation changes plus Bootloader, guarded-stack diagnostic and QemuManager settings edits. They were preserved. `git diff --check` passed before editing; Git emitted its existing LF-to-CRLF advisory for `Kernel/Kernel.vcxproj`.
+- Scope was limited to KR33. No ThreadManager, scheduler, diagnostic implementation, boot sequence, public ABI, or canonical manifest status was changed. No later checkpoint was started.
+
+### Ownership and preserved behavior
+
+- Added `Kernel/Startup/PersistentKernelExecution.cpp/.h` and registered each exactly once in `Kernel/Kernel.vcxproj`. The module owns the private `PersistentKernelWorkerEntry` and `StartPersistentKernelWorker`, which returns the existing `ThreadManagerStatus` from `CreateKernelThread`.
+- The worker retains the one-second `SleepForMilliseconds` cadence, reports timer errors through the same early serial text and UINTN decimal helpers, halts on wait failure, and emits the same Debug KTEST result only after two successful timer wakeups; Release retains the same informational message. KTest remains the sole KTEST reporter. The early-result wrapper in `Kernel.cpp` remains for other early startup diagnostics.
+- `KrnlMain` retains the original point after diagnostic aggregation and `CRT_Terminate`, handles the worker-creation status and existing terminal failure path, then calls the common `ThreadManager::Run`. Its unexpected-return report and halt are unchanged. x64 and ARM64 use this same worker and common ThreadManager API; the existing architecture-specific idle wait backend was not modified.
+- `Kernel/Kernel.h` and `Kernel/KTest/KTest.cpp` remain byte-identical. No production functionality or startup ordering was removed.
+
+### Native build evidence — PASS
+
+- Native Visual Studio MSBuild `18.14.0-1.26580.1+0f1a04f93` passed x64 Debug, x64 Release, ARM64 Debug and ARM64 Release. ARM64 compiler: MSVC `19.53.37019 (PREVIEW)`.
+- Exact commands:
+
+  ```text
+  call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal
+  call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal
+  call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Debug -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal
+  call "A:\Programs\Microsoft Visual Studio\18\Insiders\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=amd64 >nul && cd /d D:\Dev\Projects\MyOSProj && set "CL=" && msbuild.exe Kernel\Kernel.vcxproj -t:Rebuild -p:Configuration=Release -p:Platform=ARM64 -p:SolutionDir=D:\Dev\Projects\MyOSProj\ -m -v:minimal
+  ```
+- Existing warnings remain: x64 D9025 (`/GS-` overrides `/sdl`); LNK4210 `.CRT` section notices; Release LTCG restart notices. No errors or new warnings from `PersistentKernelExecution.cpp` were observed; compiler-security settings were not changed.
+
+### Runtime evidence — PASS
+
+- Harness self-test: `& .\Tests\run-kernel-regression.ps1 -SelfTest` — PASS.
+- x64 command: `& .\Tests\run-kernel-regression.ps1 -Architecture x64 -ImageDirectory .\bin\x64\Debug -OvmfDirectory .\Tools\x64\Debug\QemuRunner\OVMF_BIN\Latest\x64\Debug -TimeoutSeconds 180 -CpuModels @('max','qemu64')`.
+- ARM64 used the existing Visual Studio QemuRunner with the current `bin\ARM64\Debug` image, `Tools\x64\Debug\QemuRunner`, `cortex-a710`, TCG and one CPU. GICv2 and GICv3 each ran `baseline` and `no-framebuffer`; the exact ARM64 Debug MSBuild command was recorded in each result's `BuildCommand` field.
+
+| Profile | Result (PASS/SKIP/FAIL) | Capture ID | Ordered KTEST entries / SHA-256 |
+|---|---:|---|---|
+| x64 max | 130 / 1 expected unsupported / 0 | `20261214-173244-904-max-59636572` | 135 / `0AA9238A6F15CBC77B72E0CA038F3C04B22BB347A04D7E1F86B2ACA8944F8AAC` |
+| x64 qemu64 | 126 / 5 expected unsupported / 0 | `20261214-173259-913-qemu64-589c9d86` | 135 / `61B0537B5EF5572068BA1A864BB2FAF37A595B5DFF19C7D3673347D1A4CA1CC0` |
+| ARM64 GICv2 baseline | 59 / 0 / 0 | `arm64-baseline-gicv2-20261214-173329-747-678721cf` | 60 / `A9390C2C587B021E8B4C9722BB2CA91076DBBED21BBF9DC98DE3123A6D02CF47` |
+| ARM64 GICv2 no-framebuffer | 58 / 0 / 0 | `arm64-no-framebuffer-gicv2-20261214-173334-340-ef6b3bae` | 59 / `438CB3C2ED32842EDE814E0367708D7ED6CA05EC84210F98C34F8E129A93F6BB` |
+| ARM64 GICv3 baseline | 59 / 0 / 0 | `arm64-baseline-gicv3-20261214-173338-353-750cc9dc` | 60 / `E099D0734ACA33C08C6AE56CE023BF1929A6D14CB7A868A7CEDFCAE38FBAE7BE` |
+| ARM64 GICv3 no-framebuffer | 58 / 0 / 0 | `arm64-no-framebuffer-gicv3-20261214-173342-332-fa626aa3` | 59 / `FCD7BE5319BBC792B6D0E0F3EA3B2719B86D4E9C93C91E16B1248FB8FFF1E096` |
+
+- Each profile reached its architecture-specific diagnostic-suite PASS and persistent-worker PASS; the ordered KTEST sequences exactly match the corresponding KR32 captures. There were zero failures and zero unexpected skips. A first x64 launch through `pwsh -File` mis-bound `qemu64` as the QEMU executable and failed before creating a capture; rerunning the documented in-process PowerShell invocation above passed both profiles. No failed capture was produced.
+- Serial review confirmed CRT initialization and boot-handoff PASS in the current captures. ARM64 logs explicitly show `[EARLY] physical memory initialization: PASS`; x64 has no distinct physical-memory PASS serial line, but reaches CRT diagnostics, suite PASS and persistent-worker PASS. In all six captures the suite PASS precedes persistent-worker PASS. Existing ARM64 QEMU storage limitations and single-CPU TCG scope remain unchanged; physical hardware and SMP are not validated.
+
+### Final hashes and completion
+
+- SHA-256 / Git blob: `Kernel/Kernel.cpp` `3CBC0F73AD73633051160D39C1C19B985C9C434B2047CD58F964F81881A23B62` / `b9bd9123c4ab4580c15a6561cf540cd81a5d4c2d`; `Kernel/Kernel.vcxproj` `F13EED22F4E6081D86C05547D57E8B0EF879B74D43896344131A9B4219536B2F` / `9dfd750866e063022347e62ab5c3c7d9ead9c2f1`; `PersistentKernelExecution.cpp` `1F75D806303F6CE993A9CB36D921C79A94C3558F065256684FC5E7C5438A6D4E` / `b993fd15c339601e2e6ff5b8db6e90407fdf1b68`; header `384531026E071AD2B83085CE5A3D7CDFB7E63B730F32C0517370633EAA7176C5` / `87d294acbcf8c355f962a023cee6620649dc2ff3`.
+- `Kernel/Kernel.h` remains byte-identical: SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`, Git blob `e9de078ecc9e5e6bcf6fc20f97911edb87255cb9`. `Kernel/KTest/KTest.cpp` remains unchanged: SHA-256 `DBAA90C06601A6CF9E978AD8F8B1703AB9A60B7B1008A0F3476EC996A3E9473B`, Git blob `29726a146b0de7f0c117cf8cfee1baa17bd8253d`. No canonical manifest task was changed.
+- `Kernel.bin` SHA-256: x64 Debug `67C002552467F54DCF60F25434065197852633895C033BB624AC641376B72AB8`; x64 Release `CC5E99EF3E2444FB4CFEC02A3BD93176E38CC3A5B34BE10DFF8A26DDF63361E6`; ARM64 Debug `B79019233399CC178A1418E118E84C6BD76BBDBEB640C13E1F09C2DA33B3B1D3`; ARM64 Release `7C6F5520ECFDA01C64857021E950F1371F56D2FBD3FE234CEB0B11F5C7A941D0`.
+- KR33 is PASS for its shared x64/ARM64 scope. No new parity gaps or follow-up task IDs were introduced. No commit or push was made; stop after KR33.

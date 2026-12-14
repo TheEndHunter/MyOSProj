@@ -36,6 +36,20 @@
           "SerialFileTemplate": { "type": "string" },
           "SerialPipeName": { "type": "string" }
          ,
+          "Drives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "File": { "type": "string" },
+                "If": { "type": "string" },
+                "Format": { "type": "string" },
+                "Id": { "type": "string" },
+                "Media": { "type": "string" },
+                "ReadOnly": { "type": "boolean" }
+              }
+            }
+          },
           "Blockdevs": {
             "type": "array",
             "items": {

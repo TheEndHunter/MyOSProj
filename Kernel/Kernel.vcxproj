@@ -229,6 +229,16 @@
     <ClCompile Include="Diagnostics\ARM64ContextDiagnostics.cpp" />
     <ClCompile Include="Kernel.cpp" />
     <ClCompile Include="KTest\KTest.cpp" />
+    <ClCompile Include="Startup\ConsoleInitialization.cpp" />
+    <ClCompile Include="Startup\EarlyBootServices.cpp" />
+    <ClCompile Include="Startup\PersistentKernelExecution.cpp" />
+    <ClCompile Include="Startup\StorageInitialization.cpp" />
+
+
+    <ClCompile Include="Startup\GuardedEntryStacks.cpp" />
+    <ClCompile Include="Startup\InterruptTimeInitialization.cpp" />
+    <ClCompile Include="Startup\MemoryInitialization.cpp" />
+    <ClCompile Include="Startup\ProcessorInitialization.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\LibCPP\LibCPP.vcxproj">
@@ -266,6 +276,16 @@
     <ClInclude Include="Diagnostics\MemoryRangeDiagnostics.h" />
     <ClInclude Include="Kernel.h" />
     <ClInclude Include="KTest\KTest.h" />
+    <ClInclude Include="Startup\ConsoleInitialization.h" />
+    <ClInclude Include="Startup\StorageInitialization.h" />
+    <ClInclude Include="Startup\EarlyBootServices.h" />
+    <ClInclude Include="Startup\PersistentKernelExecution.h" />
+
+
+    <ClInclude Include="Startup\GuardedEntryStacks.h" />
+    <ClInclude Include="Startup\InterruptTimeInitialization.h" />
+    <ClInclude Include="Startup\MemoryInitialization.h" />
+    <ClInclude Include="Startup\ProcessorInitialization.h" />
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

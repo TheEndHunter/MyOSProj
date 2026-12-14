@@ -12,6 +12,52 @@ namespace Kernel::System::Diagnostics
 using Kernel::System::KTest::WriteResult;
 namespace
 {
+	BOOLEAN RunX64HpetFallbackDiagnostic(Console& console)
+	{
+#if defined(KERNEL_ARCH_X64)
+		using Kernel::System::Architecture::CpuArchitecture;
+		using Kernel::System::Architecture::CpuArchitectureStatus;
+		using Kernel::System::Time::KernelClock;
+		using Kernel::System::Time::MonotonicClockReading;
+		using Kernel::System::Time::MonotonicClockStatus;
+
+		UINT64 cpuTicks = 0;
+		UINT64 cpuFrequencyHz = 0;
+		const CpuArchitectureStatus cpuStatus = CpuArchitecture::ReadMonotonicCounter(
+			&cpuTicks, &cpuFrequencyHz);
+		if (cpuStatus == CpuArchitectureStatus::Success)
+			return TRUE;
+
+		MonotonicClockReading initialReading{};
+		BOOLEAN hpetPassed = cpuStatus == CpuArchitectureStatus::UnsupportedArchitecture &&
+			KernelClock::ReadMonotonicClock(&initialReading) == MonotonicClockStatus::Success &&
+			initialReading.FrequencyHz >= 1000000ULL && initialReading.FrequencyHz <= 1000000000ULL;
+		BOOLEAN counterAdvanced = FALSE;
+		for (UINTN attempt = 0; hpetPassed && attempt < 1000000; ++attempt)
+		{
+			MonotonicClockReading currentReading{};
+			if (KernelClock::ReadMonotonicClock(&currentReading) != MonotonicClockStatus::Success ||
+				currentReading.FrequencyHz != initialReading.FrequencyHz)
+			{
+				hpetPassed = FALSE;
+				break;
+			}
+			if (currentReading.Ticks > initialReading.Ticks)
+			{
+				counterAdvanced = TRUE;
+				break;
+			}
+		}
+		hpetPassed = hpetPassed && counterAdvanced;
+		WriteResult(console, u8"x64 HPET fallback counter advances with validated frequency",
+			hpetPassed ? u8"PASS" : u8"FAIL");
+		return hpetPassed;
+#else
+		(void)console;
+		return TRUE;
+#endif
+	}
+
 	struct TimedEventSignalDiagnosticState
 	{
 		Kernel::System::Processes::KernelEvent* Event = nullptr;
@@ -197,6 +243,7 @@ BOOLEAN RunTimedWaitDiagnostics(Console& console)
 	using Kernel::System::Time::KernelClock;
 	using Kernel::System::Time::MonotonicClockReading;
 	using Kernel::System::Time::MonotonicClockStatus;
+	const BOOLEAN hpetFallbackPassed = RunX64HpetFallbackDiagnostic(console);
 	constexpr UINT64 maximum = ~static_cast<UINT64>(0);
 	UINT64 deadlineTicks = 0;
 	const MonotonicClockReading fractionalReading{ 100, 3 };
@@ -441,7 +488,7 @@ BOOLEAN RunTimedWaitDiagnostics(Console& console)
 		clockLossArmerReleaseStatus == ThreadManagerStatus::Success;
 	WriteResult(console, u8"clock loss wakes blocked timed waits with an error",
 		clockLossPassed ? u8"PASS" : u8"FAIL");
-	return conversionPassed && zeroAndAvailabilityPassed && boundaryPassed && earlySignalPassed &&
+	return hpetFallbackPassed && conversionPassed && zeroAndAvailabilityPassed && boundaryPassed && earlySignalPassed &&
 		timeoutWinsPassed && wakeCancellationPassed && maskedExpiryPassed && clockLossPassed;
 }
 

@@ -147,6 +147,7 @@
     <ClInclude Include="System\Interrupts\TrapFrameARM64.h" />
     <ClInclude Include="System\Interrupts\TrapFrameX64.h" />
     <ClInclude Include="System\IO\BlockCacheDevice.h" />
+    <ClInclude Include="System\IO\Drivers\VirtioBlock.h" />
     <ClInclude Include="System\IO\FileSystems\Ext.h" />
     <ClInclude Include="System\IO\KernelSerial.h" />
     <ClInclude Include="System\IO\Partitions\Partitioning.h" />
@@ -235,6 +236,7 @@
     <ClCompile Include="System\Interrupts\InterruptDispatcherARM64.cpp" />
     <ClCompile Include="System\Interrupts\KernelPanic.cpp" />
     <ClCompile Include="System\IO\BlockCacheDevice.cpp" />
+    <ClCompile Include="System\IO\Drivers\VirtioBlock.cpp" />
     <ClCompile Include="System\IO\FileSystems\Ext.cpp" />
     <ClCompile Include="System\IO\KernelSerial.cpp" />
     <ClCompile Include="System\IO\Partitions\Partitioning.cpp" />

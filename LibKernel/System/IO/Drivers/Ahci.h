@@ -14,5 +14,9 @@ namespace Kernel::IO::Drivers
 		static BlockDevice* GetDevice(UINTN index);
 		static BOOLEAN UsesHardwareInterrupts();
 		static UINT64 GetInterruptHandlerInvocationCount();
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+		static BOOLEAN VerifyDma32AddressCeilingForTesting();
+		static BOOLEAN VerifyCommandTimeoutForTesting();
+#endif
 	};
 }

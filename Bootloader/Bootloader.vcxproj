@@ -63,7 +63,7 @@
   </PropertyGroup>
   <PropertyGroup Label="UserMacros">
     <QemuDebugEngineMode>GDB</QemuDebugEngineMode>
-    <QemuGdbElfPath>A:\Dev\Projects\MyOSProj\bin\x64\Debug\EFI\efi\boot\BOOTX64.efi</QemuGdbElfPath>
+    <QemuGdbElfPath>$(SolutionDir)bin\x64\Debug\EFI\efi\boot\BOOTX64.efi</QemuGdbElfPath>
     <QemuGdbTarget>127.0.0.1:4242</QemuGdbTarget>
     <QemuGdbPath>gdb-multiarch</QemuGdbPath>
   </PropertyGroup>

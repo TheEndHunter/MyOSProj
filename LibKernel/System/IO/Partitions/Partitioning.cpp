@@ -66,6 +66,15 @@ namespace
 		return TRUE;
 	}
 
+	BOOLEAN RangesOverlap(UINT64 firstStart, UINT64 firstCount, UINT64 secondStart, UINT64 secondCount)
+	{
+		if (firstCount == 0 || secondCount == 0)
+			return FALSE;
+		return firstStart <= secondStart
+			? firstCount > secondStart - firstStart
+			: secondCount > firstStart - secondStart;
+	}
+
 	Kernel::IO::BlockIoStatus ReadPrimaryMbr(
 		const Kernel::IO::BlockDevice& device,
 		MBRPartitionEntry* partitions,
@@ -228,10 +237,17 @@ namespace
 				return Kernel::IO::BlockIoStatus::IoError;
 
 			if (output != nullptr)
+			{
+				if (*count >= capacity)
+					return Kernel::IO::BlockIoStatus::BufferTooSmall;
+				const UINT64 sectorCount = entry.end_lba - entry.start_lba + 1;
+				for (UINTN existingIndex = 0; existingIndex < *count; ++existingIndex)
+					if (RangesOverlap(entry.start_lba, sectorCount, output[existingIndex].StartingLba,
+						output[existingIndex].SectorCount))
+						return Kernel::IO::BlockIoStatus::IoError;
 				SetGptPartitionInfo(entry, output[*count]);
+			}
 			++*count;
-			if (output != nullptr && *count > capacity)
-				return Kernel::IO::BlockIoStatus::BufferTooSmall;
 		}
 		return Kernel::IO::BlockIoStatus::Success;
 	}
@@ -251,12 +267,21 @@ namespace
 		UINT64 start,
 		UINT64 sectorCount,
 		Kernel::IO::Partitions::PartitionInfo* output,
+		UINTN capacity,
 		UINTN* count)
 	{
 		if (count == nullptr || sectorCount == 0 || start == 0)
 			return Kernel::IO::BlockIoStatus::IoError;
 		if (output != nullptr)
+		{
+			if (*count >= capacity)
+				return Kernel::IO::BlockIoStatus::BufferTooSmall;
+			for (UINTN existingIndex = 0; existingIndex < *count; ++existingIndex)
+				if (RangesOverlap(start, sectorCount, output[existingIndex].StartingLba,
+					output[existingIndex].SectorCount))
+					return Kernel::IO::BlockIoStatus::IoError;
 			SetMbrPartitionInfo(entry, start, sectorCount, output[*count]);
+		}
 		++*count;
 		return Kernel::IO::BlockIoStatus::Success;
 	}
@@ -265,6 +290,7 @@ namespace
 		const Kernel::IO::BlockDevice& device,
 		const MBRPartitionEntry& container,
 		Kernel::IO::Partitions::PartitionInfo* output,
+		UINTN capacity,
 		UINTN* count)
 	{
 		const UINT64 base = container.StartingLBA;
@@ -304,7 +330,8 @@ namespace
 				const UINT64 start = currentEbr + logical.StartingLBA;
 				if (start >= containerEnd || logical.SizeInLBA > containerEnd - start)
 					return Kernel::IO::BlockIoStatus::IoError;
-				const Kernel::IO::BlockIoStatus addStatus = AddMbrPartition(logical, start, logical.SizeInLBA, output, count);
+				const Kernel::IO::BlockIoStatus addStatus = AddMbrPartition(
+					logical, start, logical.SizeInLBA, output, capacity, count);
 				if (addStatus != Kernel::IO::BlockIoStatus::Success)
 					return addStatus;
 			}
@@ -329,6 +356,7 @@ namespace
 		const Kernel::IO::BlockDevice& device,
 		const MBRPartitionEntry* primary,
 		Kernel::IO::Partitions::PartitionInfo* output,
+		UINTN capacity,
 		UINTN* count)
 	{
 		if (primary == nullptr || count == nullptr)
@@ -351,12 +379,13 @@ namespace
 				continue;
 			if (IsExtendedMbrType(entry.PartitionType))
 			{
-				const Kernel::IO::BlockIoStatus status = ScanExtendedMbr(device, entry, output, count);
+				const Kernel::IO::BlockIoStatus status = ScanExtendedMbr(device, entry, output, capacity, count);
 				if (status != Kernel::IO::BlockIoStatus::Success)
 					return status;
 				continue;
 			}
-			const Kernel::IO::BlockIoStatus status = AddMbrPartition(entry, entry.StartingLBA, entry.SizeInLBA, output, count);
+			const Kernel::IO::BlockIoStatus status = AddMbrPartition(
+				entry, entry.StartingLBA, entry.SizeInLBA, output, capacity, count);
 			if (status != Kernel::IO::BlockIoStatus::Success)
 				return status;
 		}
@@ -401,17 +430,23 @@ namespace Kernel::IO::Partitions
 			*entriesFound = requiredEntries;
 			if (requiredEntries > maxEntries)
 				return BlockIoStatus::BufferTooSmall;
-			return ScanGptEntries(device, header, outBuffer, maxEntries, entriesFound);
+			status = ScanGptEntries(device, header, outBuffer, maxEntries, entriesFound);
+			if (status != BlockIoStatus::Success)
+				*entriesFound = 0;
+			return status;
 		}
 
 		UINTN requiredEntries = 0;
-		status = ScanMbrPartitions(device, primary, nullptr, &requiredEntries);
+		status = ScanMbrPartitions(device, primary, nullptr, 0, &requiredEntries);
 		if (status != BlockIoStatus::Success)
 			return status;
 		*entriesFound = requiredEntries;
 		if (requiredEntries > maxEntries)
 			return BlockIoStatus::BufferTooSmall;
-		return ScanMbrPartitions(device, primary, outBuffer, entriesFound);
+		status = ScanMbrPartitions(device, primary, outBuffer, maxEntries, entriesFound);
+		if (status != BlockIoStatus::Success)
+			*entriesFound = 0;
+		return status;
 	}
 
 	BlockIoStatus PartitionBlockDevice::Create(const BlockDevice& parent, const PartitionInfo& partition, PartitionBlockDevice* result)

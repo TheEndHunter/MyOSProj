@@ -17,6 +17,8 @@ param(
     [ValidateSet('max', 'qemu64')]
     [string[]]$CpuModels = @('max', 'qemu64'),
     [string]$ExpectedFatalPattern,
+    [switch]$IncludeAhciTestImage,
+    [switch]$IncludeVirtioTestImage,
     [switch]$SelfTest
 )
 
@@ -34,10 +36,12 @@ $x64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry: PASS'
 )
 $x64SerialReceiveDiagnostics = @(
-    '[KTEST] serial polling receive capability, empty state, and input validation:'
+    '[KTEST] serial polling receive capability, empty state, and input validation:',
+    '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
 )
 $arm64SerialReceiveDiagnostics = @(
-    '[KTEST] serial polling receive capability, empty state, and input validation:'
+    '[KTEST] serial polling receive capability, empty state, and input validation:',
+    '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
 )
 $arm64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS'
@@ -56,6 +60,7 @@ $timedWaitDiagnostics = @(
     '[KTEST] timed expiry is delivered after interrupts are masked: PASS',
     '[KTEST] clock loss wakes blocked timed waits with an error: PASS'
 )
+$x64HpetFallbackDiagnostic = '[KTEST] x64 HPET fallback counter advances with validated frequency: PASS'
 $x64ExtendedStateDiagnostics = @(
     '[KTEST] ordinary ABI call preserves nonvolatile registers and control state: PASS',
     '[KTEST] x87 state survives interrupt-handler clobber: PASS',
@@ -67,14 +72,126 @@ $x64ExtendedStateDiagnostics = @(
     '[KTEST] x87 state survives asynchronous preemption: PASS',
     '[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS'
 )
+$partitionStorageDiagnostics = @(
+    '[KTEST] partition parser validates MBR entries and capacity: PASS',
+    '[KTEST] partition block device translates and bounds reads: PASS',
+    '[KTEST] partition parser rejects out-of-device extents: PASS',
+    '[KTEST] GPT header CRC rejection: PASS',
+    '[KTEST] GPT entry-array CRC rejection: PASS',
+    '[KTEST] GPT oversized entry-array rejection: PASS',
+    '[KTEST] GPT overlapping partition rejection: PASS',
+    '[KTEST] GPT insufficient output capacity preserves buffer: PASS',
+    '[KTEST] GPT out-of-range partition rejection: PASS',
+    '[KTEST] MBR overlapping partition rejection: PASS',
+    '[KTEST] extended-MBR loop rejection: PASS',
+    '[KTEST] partition device rejects parent-bound extent: PASS',
+    '[KTEST] block cache hit avoids backing I/O: PASS',
+    '[KTEST] block cache eviction reloads evicted block: PASS',
+    '[KTEST] block cache bypass preserves I/O counts and bytes: PASS',
+    '[KTEST] block cache write invalidates stale data: PASS'
+)
 $x64RequiredDiagnostics = @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
     $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
-    $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
+    $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics + $partitionStorageDiagnostics
+$f01RequiredDiagnostics = @(
+    '[KTEST] deterministic AHCI raw-image payload and partial reads: PASS',
+    '[KTEST] deterministic AHCI raw-image GPT metadata: PASS',
+    '[KTEST] AHCI DMA allocation enforces the 32-bit address ceiling: PASS',
+    '[KTEST] AHCI command timeout returns failure: PASS'
+)
+$f01Arm64RequiredDiagnostics = @(
+    '[KTEST] deterministic VirtIO raw-image payload and partial reads: PASS',
+    '[KTEST] deterministic VirtIO raw-image GPT metadata: PASS',
+    '[KTEST] VirtIO block device rejects writes: PASS'
+)
 
 function Remove-KTestAnsi {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
 
     [regex]::Replace($Text, '\x1b\[[0-?]*[ -/]*[@-~]', '')
+}
+
+function Set-F01UInt32 {
+    param([byte[]]$Bytes, [int]$Offset, [uint32]$Value)
+
+    [Array]::Copy([BitConverter]::GetBytes($Value), 0, $Bytes, $Offset, 4)
+}
+
+function Set-F01UInt64 {
+    param([byte[]]$Bytes, [int]$Offset, [uint64]$Value)
+
+    [Array]::Copy([BitConverter]::GetBytes($Value), 0, $Bytes, $Offset, 8)
+}
+
+function Get-F01Crc32 {
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+
+    [long]$crc = 4294967295
+    foreach ($value in $Bytes) {
+        $crc = ($crc -bxor [long]$value) -band 4294967295
+        for ($bit = 0; $bit -lt 8; $bit++) {
+            if (($crc -band 1) -ne 0) {
+                $crc = (($crc -shr 1) -bxor 3988292384) -band 4294967295
+            }
+            else {
+                $crc = $crc -shr 1
+            }
+        }
+    }
+    return [uint32]($crc -bxor 4294967295)
+}
+
+function New-F01DeterministicDiskImage {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (Test-Path -LiteralPath $Path) {
+        throw "Refusing to overwrite an existing F01 test image: $Path"
+    }
+
+    $blockSize = 512
+    $blockCount = 128
+    $image = [byte[]]::new($blockSize * $blockCount)
+    for ($lba = 3; $lba -le 125; $lba++) {
+        $sectorOffset = $lba * $blockSize
+        for ($offset = 0; $offset -lt $blockSize; $offset++) {
+            $image[$sectorOffset + $offset] = [byte](($lba * 37 + $offset * 13 + 0x5D) -band 0xFF)
+        }
+    }
+    [Array]::Copy([Text.Encoding]::ASCII.GetBytes('MYOSF01!'), 0, $image, 34 * $blockSize, 8)
+
+    $image[446 + 4] = 0xEE
+    Set-F01UInt32 -Bytes $image -Offset (446 + 8) -Value 1
+    Set-F01UInt32 -Bytes $image -Offset (446 + 12) -Value ([uint32]($blockCount - 1))
+    $image[510] = 0x55
+    $image[511] = 0xAA
+
+    $emptyEntries = [byte[]]::new($blockSize)
+    $entryArrayCrc = Get-F01Crc32 -Bytes $emptyEntries
+    $diskGuid = [byte[]]@(
+        0x14, 0x6C, 0xA1, 0x39, 0x52, 0x07, 0x4B, 0xD8,
+        0x91, 0x2F, 0xE0, 0x5A, 0x73, 0xC4, 0x08, 0x66
+    )
+    foreach ($headerLba in @(1, 127)) {
+        $sector = [byte[]]::new($blockSize)
+        [Array]::Copy([Text.Encoding]::ASCII.GetBytes('EFI PART'), 0, $sector, 0, 8)
+        Set-F01UInt32 -Bytes $sector -Offset 8 -Value 0x00010000
+        Set-F01UInt32 -Bytes $sector -Offset 12 -Value 92
+        Set-F01UInt64 -Bytes $sector -Offset 24 -Value ([uint64]$headerLba)
+        Set-F01UInt64 -Bytes $sector -Offset 32 -Value ([uint64]$(if ($headerLba -eq 1) { 127 } else { 1 }))
+        Set-F01UInt64 -Bytes $sector -Offset 40 -Value 34
+        Set-F01UInt64 -Bytes $sector -Offset 48 -Value 125
+        [Array]::Copy($diskGuid, 0, $sector, 56, $diskGuid.Length)
+        Set-F01UInt64 -Bytes $sector -Offset 72 -Value ([uint64]$(if ($headerLba -eq 1) { 2 } else { 126 }))
+        Set-F01UInt32 -Bytes $sector -Offset 80 -Value 4
+        Set-F01UInt32 -Bytes $sector -Offset 84 -Value 128
+        Set-F01UInt32 -Bytes $sector -Offset 88 -Value $entryArrayCrc
+        $headerBytes = [byte[]]::new(92)
+        [Array]::Copy($sector, 0, $headerBytes, 0, $headerBytes.Length)
+        Set-F01UInt32 -Bytes $sector -Offset 16 -Value (Get-F01Crc32 -Bytes $headerBytes)
+        [Array]::Copy($sector, 0, $image, ($headerLba * $blockSize), $blockSize)
+    }
+
+    [System.IO.File]::WriteAllBytes($Path, $image)
 }
 
 function Read-SerialText {
@@ -310,9 +427,6 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] user memory commit and protection reject write+execute: PASS',
     '[KTEST] user memory decommit and recommit returns zeroed pages: PASS',
     '[KTEST] user memory range test cleanup: PASS',
-    '[KTEST] partition parser validates MBR entries and capacity: PASS',
-    '[KTEST] partition block device translates and bounds reads: PASS',
-    '[KTEST] partition parser rejects out-of-device extents: PASS',
     '[KTEST] FAT12 mount, root lookup, and offset reads: PASS',
     '[KTEST] FAT12 mount rejects invalid cluster geometry: PASS',
     '[KTEST] Ext2 mount, path lookup, range read, and EOF bounds: PASS',
@@ -333,7 +447,8 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 context and thread diagnostic coverage: PASS',
     $executionContextDiagnostic,
     $persistentExecutionDiagnostic
-) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics + $arm64SerialReceiveDiagnostics
+) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics + $arm64SerialReceiveDiagnostics +
+    $partitionStorageDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(
@@ -345,7 +460,8 @@ function Invoke-Arm64RegressionCapture {
         [Parameter(Mandatory)][string]$BuildCommand,
         [Parameter(Mandatory)][string]$SourceRevision,
         [Parameter(Mandatory)][int]$TimeoutSeconds,
-        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex
+        [System.Text.RegularExpressions.Regex]$ExpectedFatalRegex,
+        [switch]$IncludeVirtioTestImage
     )
 
     $runName = 'arm64-{0}-gicv{1}-{2}-{3}' -f $Profile, $GicVersion,
@@ -382,7 +498,7 @@ function Invoke-Arm64RegressionCapture {
         throw 'The Visual Studio QemuRunner settings have no ARM64 Debug configuration.'
     }
 
-    foreach ($propertyName in @('SmpCores', 'SerialFileTemplate', 'DebugConsoleFile')) {
+    foreach ($propertyName in @('SmpCores', 'SerialFileTemplate', 'DebugConsoleFile', 'Drives', 'VirtioBlkDevices')) {
         if ($qemuConfig.PSObject.Properties.Name -notcontains $propertyName) {
             $qemuConfig | Add-Member -MemberType NoteProperty -Name $propertyName -Value $null
         }
@@ -403,6 +519,24 @@ function Invoke-Arm64RegressionCapture {
     }
     else {
         $qemuConfig.Devices = [string[]]@('ramfb')
+    }
+    $testDiskImage = $null
+    $testDiskSha256 = $null
+    if ($IncludeVirtioTestImage) {
+        $testDiskImage = Join-Path $runDirectory 'f01-deterministic-raw.img'
+        New-F01DeterministicDiskImage -Path $testDiskImage
+        $testDiskSha256 = (Get-FileHash -LiteralPath $testDiskImage -Algorithm SHA256).Hash
+        $qemuConfig.Drives = @($qemuConfig.Drives | Where-Object { $null -ne $_ }) + @([pscustomobject]@{
+            File = $testDiskImage
+            If = 'none'
+            Format = 'raw'
+            Id = 'f01-arm64-disk'
+            ReadOnly = $true
+        })
+        $qemuConfig.VirtioBlkDevices = @($qemuConfig.VirtioBlkDevices | Where-Object { $null -ne $_ }) + @([pscustomobject]@{
+            Id = 'f01-arm64-blk'
+            DriveId = 'f01-arm64-disk'
+        })
     }
     [System.IO.File]::WriteAllText(
         (Join-Path $runDirectory 'Settings.json'),
@@ -469,6 +603,12 @@ function Invoke-Arm64RegressionCapture {
     $stdoutTask = $null
     $stderrTask = $null
     $waitResult = $null
+    $arm64WaitDiagnostics = @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
+        $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
+        $arm64SerialReceiveDiagnostics
+    if ($IncludeVirtioTestImage) {
+        $arm64WaitDiagnostics += $f01Arm64RequiredDiagnostics
+    }
     try {
         if (-not $process.Start()) {
             throw 'Failed to start the Visual Studio QemuRunner process.'
@@ -480,9 +620,7 @@ function Invoke-Arm64RegressionCapture {
             -Timeout $TimeoutSeconds -ExpectedFatalRegex $ExpectedFatalRegex `
             -SuiteName 'ARM64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $ExpectedFatalRegex) {
-                @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
-                    $arm64SerialReceiveDiagnostics
+                $arm64WaitDiagnostics
             } else { @() })
     }
     finally {
@@ -504,6 +642,9 @@ function Invoke-Arm64RegressionCapture {
     }
     else {
         @($arm64RequiredDiagnostics) + @("[KTEST] ARM64 GICv$GicVersion backend selected: PASS")
+    }
+    if ($IncludeVirtioTestImage -and $null -eq $ExpectedFatalRegex) {
+        $requiredDiagnostics += $f01Arm64RequiredDiagnostics
     }
     $report = Get-KTestReport -Text $serialText -SuiteName 'ARM64 kernel diagnostic suite' `
         -ExpectedFatalRegex $ExpectedFatalRegex -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') `
@@ -535,6 +676,14 @@ function Invoke-Arm64RegressionCapture {
     if ($Profile -eq 'baseline' -and $qemuCommand -notmatch '(?i)\-device\s+ramfb') {
         $profileErrors += 'Baseline profile did not retain the Visual Studio ramfb device.'
     }
+    if ($IncludeVirtioTestImage) {
+        if ($qemuCommand -notmatch '(?i)\-device\s+virtio-blk-pci[^\r\n]*drive=f01-arm64-disk') {
+            $profileErrors += 'Resolved QEMU command is missing the F01 VirtIO-PCI block device.'
+        }
+        if ($qemuCommand -notmatch '(?i)\-drive\s+[^\r\n]*f01-deterministic-raw\.img[^\r\n]*readonly=on') {
+            $profileErrors += 'Resolved QEMU command did not attach the F01 image read-only.'
+        }
+    }
     if ($serialText -notmatch "(?m)^\[ARM64 GIC\] selected GICv$GicVersion backend via (?:FDT|ACPI MADT)\s*$") {
         $profileErrors += "ARM64 serial output does not prove that the configured GICv$GicVersion backend was selected."
     }
@@ -543,6 +692,15 @@ function Invoke-Arm64RegressionCapture {
         $guardFatalCapturePassed = Test-Arm64GuardFatalCapture -Text $serialText
         if (-not $guardFatalCapturePassed) {
             $profileErrors += 'Expected ARM64 fatal capture did not report the guarded thread-stack lower-guard address as FAR for vector 4.'
+        }
+    }
+    $testDiskSha256After = $null
+    $testDiskImageUnmodified = $true
+    if ($IncludeVirtioTestImage) {
+        $testDiskSha256After = (Get-FileHash -LiteralPath $testDiskImage -Algorithm SHA256).Hash
+        $testDiskImageUnmodified = $testDiskSha256 -eq $testDiskSha256After
+        if (-not $testDiskImageUnmodified) {
+            $profileErrors += 'QemuRunner modified the per-run F01 VirtIO disk image.'
         }
     }
 
@@ -598,6 +756,10 @@ function Invoke-Arm64RegressionCapture {
         SourceTreeStatus = $script:Arm64SourceTreeStatus
         SourceDiffSHA256 = $script:Arm64SourceDiffSHA256
         ArtifactHashes = $artifactHashes
+        F01DiskImage = $testDiskImage
+        F01DiskSHA256Before = $testDiskSha256
+        F01DiskSHA256After = $testDiskSha256After
+        F01DiskImageUnmodified = $testDiskImageUnmodified
         WaitReason = $waitResult.Reason
         Message = $message
         PassCount = $report.PassCount
@@ -671,6 +833,46 @@ function Invoke-SelfTest {
         $missingX64ExtendedStateReport.Message.Contains('x87 state survives asynchronous preemption')) `
         'A completed suite and persistent-worker capture missing mandatory extended-state diagnostics must fail and name each missing marker.'
 
+    $serialReceiveBufferMarker = '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
+    $missingSerialReceiveBufferReport = Get-KTestReport -Text $x64ExtendedStatePassLog.Replace(
+        $serialReceiveBufferMarker, '') -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') `
+        -RequiredDiagnostics $x64RequiredDiagnostics
+    Assert-Condition (-not $missingSerialReceiveBufferReport.Success -and
+        ($missingSerialReceiveBufferReport.MissingRequiredDiagnostics -contains $serialReceiveBufferMarker)) `
+        'A completed x64 capture missing the common receive-ring diagnostic must fail harness validation.'
+
+    $partitionStoragePassLog = @(
+        $partitionStorageDiagnostics + $persistentExecutionDiagnostic + '[KTEST] x64 kernel diagnostic suite: PASS'
+    ) -join "`n"
+    $partitionStorageReport = Get-KTestReport -Text $partitionStoragePassLog `
+        -SuiteName 'x64 kernel diagnostic suite' -RequiredDiagnostics $partitionStorageDiagnostics
+    Assert-Condition $partitionStorageReport.Success `
+        'A complete F02 partition and block-cache diagnostic capture must pass harness validation.'
+    $missingPartitionStorageReport = Get-KTestReport -Text $partitionStoragePassLog.Replace(
+        $partitionStorageDiagnostics[0], '') -SuiteName 'x64 kernel diagnostic suite' `
+        -RequiredDiagnostics $partitionStorageDiagnostics
+    Assert-Condition (-not $missingPartitionStorageReport.Success -and
+        $missingPartitionStorageReport.MissingRequiredDiagnostics.Count -eq 1) `
+        'An F02 capture missing a required partition diagnostic must fail harness validation.'
+
+    $x64HpetFallbackLog = @(
+        $x64RequiredDiagnostics +
+        '[KTEST] invariant TSC frequency validated: SKIP (reliable HPET source)' +
+        $x64HpetFallbackDiagnostic +
+        '[KTEST] x64 kernel diagnostic suite: PASS'
+    ) -join "`n"
+    $x64HpetFallbackReport = Get-KTestReport -Text $x64HpetFallbackLog `
+        -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') `
+        -RequiredDiagnostics ($x64RequiredDiagnostics + $x64HpetFallbackDiagnostic)
+    Assert-Condition $x64HpetFallbackReport.Success `
+        'An x64 capture using HPET instead of an unvalidated invariant TSC must include a passing HPET counter diagnostic.'
+    $missingX64HpetFallbackReport = Get-KTestReport -Text $x64HpetFallbackLog.Replace(
+        $x64HpetFallbackDiagnostic, '') -ExpectedSkipPatterns @('(?i)\b(AVX|YMM|XSAVE|TSC)\b') `
+        -RequiredDiagnostics ($x64RequiredDiagnostics + $x64HpetFallbackDiagnostic)
+    Assert-Condition (-not $missingX64HpetFallbackReport.Success -and
+        $missingX64HpetFallbackReport.MissingRequiredDiagnostics.Count -eq 1) `
+        'An x64 HPET fallback capture missing its counter validation must fail the harness.'
+
     $escape = [char]27
     $coloredLog = "${escape}[32m[KTEST] colored diagnostic: PASS${escape}[0m`n${escape}[33m[KTEST] colored skip: SKIP (optional)${escape}[0m`n${escape}[32m[KTEST] x64 kernel diagnostic suite: PASS${escape}[0m`n"
     $coloredReport = Get-KTestReport -Text $coloredLog -ExpectedSkipPatterns @('optional')
@@ -692,6 +894,7 @@ function Invoke-SelfTest {
     $arm64PassLog = $arm64PassLog.Replace(
         '[KTEST] ARM64 kernel diagnostic suite: PASS',
         '[KTEST] serial polling receive capability, empty state, and input validation: PASS' + "`n" +
+        '[KTEST] serial receive ring ordering, wraparound, overflow and statistics: PASS' + "`n" +
         '[KTEST] ARM64 kernel diagnostic suite: PASS')
     $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
         -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') -RequiredDiagnostics (@(
@@ -700,6 +903,25 @@ function Invoke-SelfTest {
     Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
+
+    $arm64VirtioF01Log = $arm64PassLog.Replace(
+        '[KTEST] ARM64 kernel diagnostic suite: PASS',
+        ($f01Arm64RequiredDiagnostics -join "`n") + "`n[KTEST] ARM64 kernel diagnostic suite: PASS")
+    $arm64VirtioF01Report = Get-KTestReport -Text $arm64VirtioF01Log `
+        -SuiteName 'ARM64 kernel diagnostic suite' `
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') `
+        -RequiredDiagnostics (@('[KTEST] boot handoff validation: PASS', $executionContextDiagnostic,
+            $persistentExecutionDiagnostic) + $arm64ExceptionDispatchDiagnostics +
+            $arm64SerialReceiveDiagnostics + $f01Arm64RequiredDiagnostics)
+    Assert-Condition $arm64VirtioF01Report.Success `
+        'An ARM64 VirtIO F01 capture must pass payload, GPT and read-only markers.'
+    $missingArm64VirtioF01Report = Get-KTestReport -Text $arm64VirtioF01Log.Replace(
+        $f01Arm64RequiredDiagnostics[0], '') -SuiteName 'ARM64 kernel diagnostic suite' `
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') `
+        -RequiredDiagnostics $f01Arm64RequiredDiagnostics
+    Assert-Condition (-not $missingArm64VirtioF01Report.Success -and
+        $missingArm64VirtioF01Report.MissingRequiredDiagnostics.Count -eq 1) `
+        'Missing ARM64 F01 payload evidence must fail and name the absent diagnostic.'
 
     $arm64FailReport = Get-KTestReport -Text "[KTEST] synthetic ARM64 diagnostic: ${escape}[31mFAIL${escape}[0m`n[KTEST] ARM64 kernel diagnostic suite: ${escape}[32mPASS${escape}[0m`n" `
         -SuiteName 'ARM64 kernel diagnostic suite'
@@ -800,12 +1022,56 @@ MYOS ARM64 EXCEPTION vector=0x0000000000000004 ESR=0x0000000092000045 ELR=0xFFFF
         $probe.Dispose()
     }
 
-    Write-Output 'B02/B09 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, completed-suite missing extended-state evidence, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
+    $fixturePath = Join-Path ([System.IO.Path]::GetTempPath()) ("MyOS-F01-image-{0}.img" -f [guid]::NewGuid().ToString('N'))
+    try {
+        New-F01DeterministicDiskImage -Path $fixturePath
+        $fixtureBytes = [System.IO.File]::ReadAllBytes($fixturePath)
+        $primaryHeader = [byte[]]::new(92)
+        [Array]::Copy($fixtureBytes, 512, $primaryHeader, 0, $primaryHeader.Length)
+        $storedHeaderCrc = [BitConverter]::ToUInt32($primaryHeader, 16)
+        [Array]::Clear($primaryHeader, 16, 4)
+        $primaryHeaderCrcValid = (Get-F01Crc32 -Bytes $primaryHeader) -eq $storedHeaderCrc
+        $backupSignature = [Text.Encoding]::ASCII.GetString($fixtureBytes, (127 * 512), 8)
+        $entryArrayCrc = Get-F01Crc32 -Bytes ([byte[]]::new(512))
+        $storedEntryCrc = [BitConverter]::ToUInt32($fixtureBytes, (512 + 88))
+        Assert-Condition ($fixtureBytes.Length -eq (128 * 512) -and
+            $fixtureBytes[510] -eq 0x55 -and $fixtureBytes[511] -eq 0xAA -and
+            [Text.Encoding]::ASCII.GetString($fixtureBytes, 512, 8) -eq 'EFI PART' -and
+            $backupSignature -eq 'EFI PART' -and $primaryHeaderCrcValid -and
+            $storedEntryCrc -eq $entryArrayCrc -and
+            [Text.Encoding]::ASCII.GetString($fixtureBytes, (34 * 512), 8) -eq 'MYOSF01!') `
+            'The F01 raw fixture must contain its deterministic MBR, valid primary/backup GPT headers, CRCs, and payload marker.'
+
+        $f01SyntheticLog = @($f01RequiredDiagnostics + '[KTEST] x64 kernel diagnostic suite: PASS') -join "`n"
+        $f01Report = Get-KTestReport -Text $f01SyntheticLog `
+            -RequiredDiagnostics $f01RequiredDiagnostics
+        Assert-Condition $f01Report.Success 'An F01 capture must include the complete raw-image, DMA-ceiling, and timeout diagnostic set.'
+        $missingF01Report = Get-KTestReport `
+            -Text ($f01SyntheticLog.Replace($f01RequiredDiagnostics[0], '')) `
+            -RequiredDiagnostics $f01RequiredDiagnostics
+        Assert-Condition (-not $missingF01Report.Success -and
+            $missingF01Report.MissingRequiredDiagnostics.Count -eq 1) `
+            'An F01 capture missing its raw-image payload marker must fail harness validation.'
+    }
+    finally {
+        Remove-Item -LiteralPath $fixturePath -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Output 'B02/B09/F01/F02 harness self-tests passed: x64 and ARM64 PASS, FAIL, missing marker, timeout, fixture/GPT and required-marker checks, adversarial partition/cache marker checks, completed-suite missing extended-state evidence, supported-feature/conditional SKIP classification, unexpected SKIP rejection, and expected-fatal mode.'
 }
 
 if ($SelfTest) {
     Invoke-SelfTest
     exit 0
+}
+if ($IncludeVirtioTestImage -and $Architecture -ne 'ARM64') {
+    throw '-IncludeVirtioTestImage is supported only by the ARM64 VirtIO-PCI regression profile.'
+}
+if ($IncludeAhciTestImage -and $IncludeVirtioTestImage) {
+    throw 'Select only one architecture-specific F01 storage fixture per capture.'
+}
+if ($IncludeAhciTestImage -and $Architecture -ne 'x64') {
+    throw '-IncludeAhciTestImage is supported only by the x64 AHCI regression profile.'
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -867,7 +1133,7 @@ if ($Architecture -eq 'ARM64') {
         $arm64Results += Invoke-Arm64RegressionCapture -Profile $profile -GicVersion $GicVersion `
             -RunnerDirectory $RunnerDirectory -ImageDirectory $ImageDirectory -ResultsDirectory $ResultsDirectory `
             -BuildCommand $BuildCommand -SourceRevision $sourceRevision -TimeoutSeconds $TimeoutSeconds `
-            -ExpectedFatalRegex $arm64ExpectedFatalRegex
+            -ExpectedFatalRegex $arm64ExpectedFatalRegex -IncludeVirtioTestImage:$IncludeVirtioTestImage
     }
     if (@($arm64Results | Where-Object { -not $_.Success }).Count -gt 0) {
         exit 1
@@ -913,6 +1179,13 @@ foreach ($cpuModel in $CpuModels) {
     $runDirectory = Join-Path $ResultsDirectory $runName
     $diskDirectory = Join-Path $runDirectory 'disks'
     New-Item -ItemType Directory -Path $diskDirectory -Force | Out-Null
+    $testDiskImage = $null
+    $testDiskSha256 = $null
+    if ($IncludeAhciTestImage) {
+        $testDiskImage = Join-Path $runDirectory 'f01-deterministic-raw.img'
+        New-F01DeterministicDiskImage -Path $testDiskImage
+        $testDiskSha256 = (Get-FileHash -LiteralPath $testDiskImage -Algorithm SHA256).Hash
+    }
 
     foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
         Copy-Item -LiteralPath (Join-Path $ImageDirectory $volume) -Destination $diskDirectory -Recurse
@@ -928,6 +1201,13 @@ foreach ($cpuModel in $CpuModels) {
     foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
         $volumePath = Join-Path $diskDirectory $volume
         $arguments += ' -drive file=fat:rw:fat-type=32:"{0}",label="{1}",format=vvfat' -f $volumePath, $volume
+    }
+    if ($IncludeAhciTestImage) {
+        $arguments += ' -drive file="{0}",if=ide,format=raw' -f $testDiskImage
+    }
+    $requiredX64Diagnostics = @($x64RequiredDiagnostics)
+    if ($IncludeAhciTestImage) {
+        $requiredX64Diagnostics += $f01RequiredDiagnostics
     }
 
     $runMode = if ($null -eq $expectedFatalRegex) { 'Baseline' } else { 'ExpectedFatal' }
@@ -958,9 +1238,7 @@ foreach ($cpuModel in $CpuModels) {
         $waitResult = Wait-QemuOutput -Process $process -SerialPath $serialPath -Timeout $TimeoutSeconds `
             -ExpectedFatalRegex $expectedFatalRegex -SuiteName 'x64 kernel diagnostic suite' `
             -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
-                @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
-                    $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
-                     $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics
+                $requiredX64Diagnostics
             } else { @() })
     }
     finally {
@@ -975,10 +1253,13 @@ foreach ($cpuModel in $CpuModels) {
     [System.IO.File]::WriteAllText($stderrPath, $stderr, [System.Text.UTF8Encoding]::new($false))
 
     $serialText = Read-SerialText -Path $serialPath
+    if ($serialText -match '(?m)^\[KTEST\] invariant TSC frequency validated: SKIP \(reliable HPET source\)\s*$') {
+        $requiredX64Diagnostics += $x64HpetFallbackDiagnostic
+    }
     $report = Get-KTestReport -Text $serialText -ExpectedFatalRegex $expectedFatalRegex `
         -SuiteName 'x64 kernel diagnostic suite' -ExpectedSkipPatterns $allowedX64Skips `
         -RequiredDiagnostics $(if ($null -eq $expectedFatalRegex) {
-            $x64RequiredDiagnostics
+            $requiredX64Diagnostics
         } else { @() })
     if ($waitResult.Reason -eq 'RequiredDiagnosticsMissing') {
         $report.Success = $false
@@ -991,6 +1272,16 @@ foreach ($cpuModel in $CpuModels) {
     }
     elseif ($waitResult.Reason -eq 'ProcessExited' -and -not $report.Success) {
         $report.Message = "QEMU exited before the required diagnostic result: $($report.Message)"
+    }
+    $testDiskImageUnmodified = $true
+    $testDiskImageAfterSha256 = $null
+    if ($IncludeAhciTestImage) {
+        $testDiskImageAfterSha256 = (Get-FileHash -LiteralPath $testDiskImage -Algorithm SHA256).Hash
+        $testDiskImageUnmodified = $testDiskSha256 -eq $testDiskImageAfterSha256
+        if (-not $testDiskImageUnmodified) {
+            $report.Success = $false
+            $report.Message = '{0} QEMU modified the per-run F01 disposable disk image.' -f $report.Message
+        }
     }
 
     $result = [pscustomobject]@{
@@ -1016,6 +1307,10 @@ foreach ($cpuModel in $CpuModels) {
         TimeoutSeconds = $TimeoutSeconds
         RunDirectory = $runDirectory
         SerialLog = $serialPath
+        TestDiskImage = $testDiskImage
+        TestDiskImageSHA256 = $testDiskSha256
+        TestDiskImageAfterSHA256 = $testDiskImageAfterSha256
+        TestDiskImageUnmodified = $testDiskImageUnmodified
         CommandLine = "$qemuExecutable $arguments"
         SkipLines = $report.SkipLines
         FailureLines = $report.FailureLines

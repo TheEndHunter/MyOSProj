@@ -994,6 +994,7 @@
             public string? Format { get; set; }
             public string? Id { get; set; }
             public string? Media { get; set; }
+            public bool? ReadOnly { get; set; }
 
             public string ToArg()
             {
@@ -1020,6 +1021,7 @@
                 if (!string.IsNullOrWhiteSpace(If)) sb.Append($",if={If}");
                 if (!string.IsNullOrWhiteSpace(Format)) sb.Append($",format={Format}");
                 if (!string.IsNullOrWhiteSpace(Media)) sb.Append($",media={Media}");
+                if (ReadOnly.HasValue) sb.Append($",readonly={(ReadOnly.Value ? "on" : "off")}");
                 if (!string.IsNullOrWhiteSpace(Id)) sb.Append($",id={Id}");
                 return sb.ToString();
             }

@@ -12,6 +12,7 @@ namespace Kernel
 		namespace Diagnostics
 		{
 			BOOLEAN RunPartitionDiagnostics(Console& console);
+			BOOLEAN RunF01StorageDiagnostics(Console& console);
 		}
 	}
 }

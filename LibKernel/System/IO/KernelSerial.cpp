@@ -2,6 +2,7 @@
 #include <System/Boot/DeviceTree.h>
 #include <System/Memory/PageAllocator.h>
 #include <System/Memory/VirtualMemoryManager.h>
+#include <System/Synchronization/IrqSpinLock.h>
 
 #if defined(KERNEL_ARCH_X64)
 extern "C" UINT32 CDECL KernelSerialX64Initialize();
@@ -15,9 +16,67 @@ namespace
 {
 	BOOLEAN IsSerialInitialized = FALSE;
 	BOOLEAN IsReceiveInitialized = FALSE;
+	UINT8 ReceiveBuffer[Kernel::System::KernelSerialReceiveBufferCapacity]{};
+	UINTN ReceiveBufferReadIndex = 0;
+	UINTN ReceiveBufferWriteIndex = 0;
+	UINTN ReceiveBufferCount = 0;
+	Kernel::System::KernelSerialStatistics ReceiveStatistics{};
+	Kernel::System::Synchronization::SpinLock ReceiveBufferLock;
+	Kernel::System::Synchronization::SpinLock HardwareReceiveLock;
 #if defined(KERNEL_ARCH_X64)
 	BOOLEAN X64UartAvailable = FALSE;
 #endif
+
+	void AddSaturated(UINT64& value, UINT64 amount)
+	{
+		const UINT64 maximum = ~static_cast<UINT64>(0);
+		value = amount > maximum - value ? maximum : value + amount;
+	}
+
+	void AddHardwareErrors(Kernel::System::KernelSerialStatistics& statistics, UINT8 errors)
+	{
+		using Kernel::System::KernelSerialReceiveError;
+		if ((errors & static_cast<UINT8>(KernelSerialReceiveError::Overrun)) != 0)
+			AddSaturated(statistics.HardwareOverruns, 1);
+		if ((errors & static_cast<UINT8>(KernelSerialReceiveError::Parity)) != 0)
+			AddSaturated(statistics.ParityErrors, 1);
+		if ((errors & static_cast<UINT8>(KernelSerialReceiveError::Framing)) != 0)
+			AddSaturated(statistics.FramingErrors, 1);
+		if ((errors & static_cast<UINT8>(KernelSerialReceiveError::Break)) != 0)
+			AddSaturated(statistics.BreakEvents, 1);
+	}
+
+	void RecordHardwareErrors(UINT8 errors)
+	{
+		if (errors == 0)
+			return;
+
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (lock.Acquired())
+			AddHardwareErrors(ReceiveStatistics, errors);
+	}
+
+	void RecordTransmittedByte()
+	{
+		if (!Kernel::System::Synchronization::Preemption::CanSchedule())
+			return;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (lock.Acquired())
+			AddSaturated(ReceiveStatistics.BytesTransmitted, 1);
+	}
+
+	void RecordQueuedBytes(UINT64 count)
+	{
+		AddSaturated(ReceiveStatistics.BytesReceived, count);
+	}
+
+	void RecordSoftwareDrop(UINT64 count)
+	{
+		if (count == 0)
+			return;
+		AddSaturated(ReceiveStatistics.DroppedBytes, count);
+		AddSaturated(ReceiveStatistics.SoftwareBufferOverruns, 1);
+	}
 	constexpr Kernel::System::KernelSerialStatus ExistingStatusValues[] = {
 		Kernel::System::KernelSerialStatus::Success,
 		Kernel::System::KernelSerialStatus::AlreadyInitialized,
@@ -324,6 +383,9 @@ namespace Kernel::System
 			*errorFlags = 0;
 		if (!IsSerialInitialized || !IsReceiveInitialized)
 			return KernelSerialStatus::NotInitialized;
+		Kernel::System::Synchronization::ScopedIrqSpinLock hardwareLock(HardwareReceiveLock);
+		if (!hardwareLock.Acquired())
+			return KernelSerialStatus::DeviceError;
 #if defined(KERNEL_ARCH_X64)
 		UINT8 hardwareErrors = 0;
 		const UINT32 result = KernelSerialX64TryReadByte(value, &hardwareErrors);
@@ -332,7 +394,10 @@ namespace Kernel::System
 		if (result == 0)
 			return KernelSerialStatus::ReceiveBufferEmpty;
 		if (result == 2)
+		{
+			RecordHardwareErrors(hardwareErrors);
 			return KernelSerialStatus::ReceiveError;
+		}
 		if (result != 1)
 			return KernelSerialStatus::DeviceError;
 		return KernelSerialStatus::Success;
@@ -360,6 +425,7 @@ namespace Kernel::System
 				*errorFlags = errors;
 			if (errors != 0)
 			{
+				RecordHardwareErrors(errors);
 				Arm64UartRegisters[UartReceiveStatusRegister / sizeof(UINT32)] = 0;
 			}
 			if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
@@ -396,6 +462,64 @@ namespace Kernel::System
 #endif
 	}
 
+	KernelSerialStatus KernelSerial::EnqueueReceivedByte(UINT8 value, UINT8 errorFlags)
+	{
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+
+		RecordQueuedBytes(1);
+		AddHardwareErrors(ReceiveStatistics, errorFlags);
+		if (ReceiveBufferCount == KernelSerialReceiveBufferCapacity)
+		{
+			RecordSoftwareDrop(1);
+			return KernelSerialStatus::ReceiveOverrun;
+		}
+
+		ReceiveBuffer[ReceiveBufferWriteIndex] = value;
+		ReceiveBufferWriteIndex = (ReceiveBufferWriteIndex + 1) % KernelSerialReceiveBufferCapacity;
+		++ReceiveBufferCount;
+		if (ReceiveBufferCount > ReceiveStatistics.ReceiveBufferHighWaterMark)
+			ReceiveStatistics.ReceiveBufferHighWaterMark = static_cast<UINT32>(ReceiveBufferCount);
+		return KernelSerialStatus::Success;
+	}
+
+	KernelSerialStatus KernelSerial::EnqueueReceivedBytes(const UINT8* buffer, UINTN length,
+		UINTN* bytesQueued)
+	{
+		if (bytesQueued == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*bytesQueued = 0;
+		if (length == 0)
+			return KernelSerialStatus::Success;
+		if (buffer == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+
+		const UINTN availableCapacity = KernelSerialReceiveBufferCapacity - ReceiveBufferCount;
+		const UINTN countToQueue = length < availableCapacity ? length : availableCapacity;
+		for (UINTN index = 0; index < countToQueue; ++index)
+		{
+			ReceiveBuffer[ReceiveBufferWriteIndex] = buffer[index];
+			ReceiveBufferWriteIndex = (ReceiveBufferWriteIndex + 1) % KernelSerialReceiveBufferCapacity;
+		}
+		ReceiveBufferCount += countToQueue;
+		*bytesQueued = countToQueue;
+		RecordQueuedBytes(static_cast<UINT64>(length));
+		RecordSoftwareDrop(static_cast<UINT64>(length - countToQueue));
+		if (ReceiveBufferCount > ReceiveStatistics.ReceiveBufferHighWaterMark)
+			ReceiveStatistics.ReceiveBufferHighWaterMark = static_cast<UINT32>(ReceiveBufferCount);
+		return countToQueue == length ? KernelSerialStatus::Success : KernelSerialStatus::ReceiveOverrun;
+	}
+
 	KernelSerialStatus KernelSerial::Read(UINT8* buffer, UINTN capacity, UINTN* bytesRead)
 	{
 		if (bytesRead == nullptr)
@@ -405,17 +529,19 @@ namespace Kernel::System
 			return KernelSerialStatus::Success;
 		if (buffer == nullptr)
 			return KernelSerialStatus::InvalidParameters;
-		for (UINTN index = 0; index < capacity; ++index)
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+
+		while (*bytesRead < capacity && ReceiveBufferCount != 0)
 		{
-			const KernelSerialStatus status = TryReadByte(&buffer[index]);
-			if (status == KernelSerialStatus::Success)
-			{
-				++*bytesRead;
-				continue;
-			}
-			if (status == KernelSerialStatus::ReceiveBufferEmpty)
-				break;
-			return *bytesRead == 0 ? status : KernelSerialStatus::Success;
+			buffer[*bytesRead] = ReceiveBuffer[ReceiveBufferReadIndex];
+			ReceiveBufferReadIndex = (ReceiveBufferReadIndex + 1) % KernelSerialReceiveBufferCapacity;
+			--ReceiveBufferCount;
+			++*bytesRead;
 		}
 		return *bytesRead == 0 ? KernelSerialStatus::ReceiveBufferEmpty : KernelSerialStatus::Success;
 	}
@@ -437,13 +563,26 @@ namespace Kernel::System
 		return KernelSerialStatus::ReceiveUnavailable;
 	}
 
+	KernelSerialStatus KernelSerial::GetReceiveBufferCapacity(UINTN* capacity)
+	{
+		if (capacity == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*capacity = KernelSerialReceiveBufferCapacity;
+		return KernelSerialStatus::Success;
+	}
+
 	KernelSerialStatus KernelSerial::GetAvailableBytes(UINTN* availableBytes)
 	{
 		if (availableBytes == nullptr)
 			return KernelSerialStatus::InvalidParameters;
 		*availableBytes = 0;
-		return IsSerialInitialized && IsReceiveInitialized ? KernelSerialStatus::ReceiveUnavailable :
-			KernelSerialStatus::NotInitialized;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+		*availableBytes = ReceiveBufferCount;
+		return KernelSerialStatus::Success;
 	}
 
 	KernelSerialStatus KernelSerial::EnableReceiveInterrupts()
@@ -476,8 +615,14 @@ namespace Kernel::System
 
 	KernelSerialStatus KernelSerial::FlushReceiveBuffer()
 	{
-		return IsSerialInitialized && IsReceiveInitialized ? KernelSerialStatus::ReceiveUnavailable :
-			KernelSerialStatus::NotInitialized;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+		ReceiveBufferReadIndex = ReceiveBufferWriteIndex;
+		ReceiveBufferCount = 0;
+		return KernelSerialStatus::Success;
 	}
 
 	KernelSerialStatus KernelSerial::GetCapabilities(KernelSerialCapabilities* capabilities)
@@ -527,10 +672,20 @@ namespace Kernel::System
 #if defined(KERNEL_ARCH_X64)
 		if (!X64UartAvailable)
 			return KernelSerialStatus::UnsupportedDevice;
-		return KernelSerialStatus::ReceiveUnavailable;
+#elif defined(KERNEL_ARCH_ARM64)
+		const KernelSerialStatus mappingStatus = VerifyArm64UartMapping();
+		if (mappingStatus != KernelSerialStatus::Success)
+			return mappingStatus;
 #else
 		return KernelSerialStatus::ReceiveUnavailable;
 #endif
+		if (!IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ReceiveBufferLock);
+		if (!lock.Acquired())
+			return KernelSerialStatus::DeviceError;
+		*statistics = ReceiveStatistics;
+		return KernelSerialStatus::Success;
 	}
 
 	KernelSerialStatus KernelSerial::InitializeEarly(const Kernel::System::Boot::BootInformation* bootInformation)
@@ -590,6 +745,7 @@ namespace Kernel::System
 		{
 			if (KernelSerialX64WriteByte(static_cast<UINT8>(text[index])) == 0)
 				return KernelSerialStatus::TransmitTimeout;
+			RecordTransmittedByte();
 		}
 		return KernelSerialStatus::Success;
 #elif defined(KERNEL_ARCH_ARM64)
@@ -604,6 +760,7 @@ namespace Kernel::System
 					return KernelSerialStatus::TransmitTimeout;
 			Arm64UartRegisters[UartDataRegister / sizeof(UINT32)] =
 				static_cast<UINT8>(text[index]);
+			RecordTransmittedByte();
 			if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
 				Kernel::Memory::CacheMaintenanceStatus::Success)
 				return KernelSerialStatus::DeviceError;

@@ -186,9 +186,10 @@ namespace
 		}
 	}
 
-	BOOLEAN WaitForMask(volatile UINT32* base, UINT32 offset, UINT32 mask, BOOLEAN set)
+	BOOLEAN WaitForMask(volatile UINT32* base, UINT32 offset, UINT32 mask, BOOLEAN set,
+		UINT64 attemptLimit = WaitLimit)
 	{
-		for (UINT64 attempt = 0; attempt < WaitLimit; ++attempt)
+		for (UINT64 attempt = 0; attempt < attemptLimit; ++attempt)
 		{
 			const BOOLEAN isSet = (ReadRegister(base, offset) & mask) != 0;
 			if (isSet == set) return TRUE;
@@ -270,11 +271,13 @@ namespace
 		WriteRegister(port.Registers, PortCommand, command | PortCommandFisReceiveEnable | PortCommandStart);
 	}
 
-	BOOLEAN RunCommand(Port& port, UINT8 command, UINT64 lba, UINT16 sectorCount, BOOLEAN write, VOID_PTR buffer, UINTN byteCount)
+	BOOLEAN RunCommand(Port& port, UINT8 command, UINT64 lba, UINT16 sectorCount, BOOLEAN write,
+		VOID_PTR buffer, UINTN byteCount, UINT64 attemptLimit = WaitLimit)
 	{
 		if (port.Owner->TransferBuffer == nullptr || byteCount > MaximumDmaPages * 4096 || (byteCount != 0 && buffer == nullptr))
 			return FALSE;
-		if (!WaitForMask(port.Registers, PortTaskFileData, PortTaskFileBusy | PortTaskFileDataRequest, FALSE))
+		if (!WaitForMask(port.Registers, PortTaskFileData,
+			PortTaskFileBusy | PortTaskFileDataRequest, FALSE, attemptLimit))
 			return FALSE;
 
 		port.LastInterruptStatus = 0;
@@ -664,4 +667,36 @@ namespace Kernel::IO::Drivers
 	{
 		return InterruptHandlerInvocationCount;
 	}
+
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+	BOOLEAN AhciController::VerifyDma32AddressCeilingForTesting()
+	{
+		Controller controller{};
+		controller.Supports64BitDma = FALSE;
+		Kernel::Memory::DmaBuffer allocation;
+		VOID_PTR address = nullptr;
+		if (!AllocateDmaBuffer(controller, 1, allocation, &address))
+			return FALSE;
+
+		const UINT64 physicalAddress = allocation.GetPhysicalAddress();
+		const BOOLEAN addressWithinLimit = address == allocation.GetVirtualAddress() &&
+			physicalAddress < Dma32AddressLimitExclusive &&
+			allocation.GetSize() <= Dma32AddressLimitExclusive - physicalAddress;
+		const BOOLEAN releaseSucceeded = allocation.Release() == Kernel::Memory::Status::Success;
+		return addressWithinLimit && releaseSucceeded;
+	}
+
+	BOOLEAN AhciController::VerifyCommandTimeoutForTesting()
+	{
+		Controller controller{};
+		UINT8 transferBuffer = 0;
+		controller.TransferBuffer = &transferBuffer;
+		Port port{};
+		port.Owner = &controller;
+		volatile UINT32 registers[16]{};
+		registers[PortTaskFileData / sizeof(UINT32)] = PortTaskFileBusy;
+		port.Registers = registers;
+		return !RunCommand(port, AtaFlushCacheExt, 0, 0, FALSE, nullptr, 0, 8);
+	}
+#endif
 }

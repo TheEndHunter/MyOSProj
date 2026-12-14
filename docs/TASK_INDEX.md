@@ -18,7 +18,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task fi
 | 2 | [O01 — Common kernel status and compact ABI definitions](Tasks/O01-common-kernel-status-and-compact-abi-definitions.md) | B01 | Verification required |
 | 3 | [B06 — Abstract virtual machine runner backend](Tasks/B06-abstract-virtual-machine-runner-backend.md) | B02 | Verification required |
 | 3 | [B09 — Automate ARM64 kernel regression captures](Tasks/B09-automate-arm64-kernel-regression-captures.md) | B02, B03, B04 | Verified (ARM64 GICv3 baseline/no-framebuffer: 38/37 PASS; x64 max/qemu64 regressions PASS) |
-| 3 | [F01 — Deterministic disk image and AHCI read validation](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md) | B02 | Verify |
+| 3 | [F01 — Deterministic disk image and AHCI read validation](Tasks/F01-deterministic-disk-image-and-ahci-read-validation.md) | B02 | VERIFIED (x64 AHCI and ARM64 VirtIO read-only fixture; current-source runtime evidence) |
 | 3 | [I01 — Exception and interrupt source catalogue](Tasks/I01-exception-and-interrupt-source-catalogue.md) | B02 | Verified (x64 suite pass; fail-stop path source-reviewed) |
 | 3 | [L02 — PE32 and PE32+ image validation](Tasks/L02-pe32-and-pe32-image-validation.md) | L01 | Verify |
 | 3 | [L03 — ELF32 and ELF64 image validation](Tasks/L03-elf32-and-elf64-image-validation.md) | L01 | Verify |
@@ -29,7 +29,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task fi
 | 4 | [B07 — Add VirtualBox x64 runner backend](Tasks/B07-add-virtualbox-x64-runner-backend.md) | B06 | Verify |
 | 4 | [B08 — Produce reusable deterministic VM disk images](Tasks/B08-produce-reusable-deterministic-vm-disk-images.md) | B04, F01 | Verify |
 | 4 | [D01 — Driver ABI and privilege domain specification](Tasks/D01-driver-abi-and-privilege-domain-specification.md) | L08 | Verify |
-| 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | Verify |
+| 4 | [F02 — Partition parser and block-cache adversarial tests](Tasks/F02-partition-parser-and-block-cache-adversarial-tests.md) | F01 | VERIFIED (shared parser/cache diagnostics; x64/ARM64 builds and runtime PASS) |
 | 4 | [I03 — NMI and fatal exception diagnostics](Tasks/I03-nmi-and-fatal-exception-diagnostics.md) | I01, B02 | Verify |
 | 4 | [I05 — ARM64 exception entry and GIC](Tasks/I05-arm64-exception-entry-and-gic.md) | B03, I01, M03 | VERIFIED (GICv2/v3 selection, exception-frame preservation/resume, timer IRQ/preemption, guarded BSP stack and isolated guard-fault acceptance PASS) |
 | 4 | [I06 — Execution-context tracking and dispatch rules](Tasks/I06-execution-context-tracking-and-dispatch-rules.md) | I01 | VERIFIED (x64/ARM64 builds and runtime; shared context and dispatch diagnostics pass) |
@@ -65,7 +65,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task fi
 | 6 | [S08 — Scheduler scale and waitable thread joins](Tasks/S08-scheduler-scale-and-waitable-thread-joins.md) | S05 | Verify |
 | 6 | [SER02 — x64 polling serial reception](Tasks/SER02-x64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (x64/ARM64 Debug/Release builds and x64 empty-read captures pass; byte/error coverage pending SER05/SER06) |
 | 6 | [SER03 — ARM64 polling serial reception](Tasks/SER03-arm64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (PL011 implemented; x64 max/qemu64 shared diagnostic passes; ARM64 builds and runtime pending) |
-| 6 | [SER04 — Common serial receive ring buffer](Tasks/SER04-common-serial-receive-buffer.md) | SER01 | Not started |
+| 6 | [SER04 — Common serial receive ring buffer](Tasks/SER04-common-serial-receive-buffer.md) | SER01 | VERIFIED (x64/ARM64 Debug+Release; x64 max/qemu64 and ARM64 GICv2/v3 profiles pass) |
 | 6 | [SER05 — QemuRunner interactive serial input](Tasks/SER05-qemurunner-interactive-serial-input.md) | B02, B09 | Not started |
 | 7 | [F07 — Ext4 indexed directories and metadata checksums](Tasks/F07-ext4-indexed-directories-and-metadata-checksums.md) | F06 | Verify |
 | 7 | [F13 — Writable filesystem and storage policy](Tasks/F13-writable-filesystem-and-storage-policy.md) | F09, F11 | Verify |

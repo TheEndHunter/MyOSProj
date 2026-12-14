@@ -10,7 +10,7 @@
 namespace Kernel::System::Diagnostics
 {
 BOOLEAN VerifyGuardedEntryStackConfigurationDiagnostics(
-	Kernel::Memory::KernelStack* const* stacks, UINTN stackCount,
+	const Kernel::Memory::KernelStack* const* stacks, UINTN stackCount,
 	UINT64 expectedStackSize, BOOLEAN configured)
 {
 	constexpr UINTN ExpectedStackCount = 5;

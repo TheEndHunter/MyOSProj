@@ -2,6 +2,14 @@
 
 #include "TypeDefs.h"
 #include "Kernel.h"
+#include "Startup\ConsoleInitialization.h"
+#include "Startup\EarlyBootServices.h"
+#include "Startup\GuardedEntryStacks.h"
+#include "Startup\InterruptTimeInitialization.h"
+#include "Startup\MemoryInitialization.h"
+#include "Startup\PersistentKernelExecution.h"
+#include "Startup\ProcessorInitialization.h"
+#include "Startup\StorageInitialization.h"
 #include "KTest/KTest.h"
 #include<CRT/CRT_Stubs.h>
 #include <LibCommon/CheckedArithmetic.h>
@@ -9,7 +17,6 @@
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/ExceptionDispatcher.h>
-#include <Graphics/RenderContext.h>
 #include <System/KernelConsole.h>
 #include <System/IO/KernelSerial.h>
 #include <System/MemoryManagement/Allocator.h>
@@ -25,13 +32,6 @@
 #include <System/Architecture/CpuManager.h>
 #include <System/Synchronization/Preemption.h>
 #include <System/Time/KernelClock.h>
-#include <System/IO/PciEcam.h>
-#include <System/IO/Drivers/Ahci.h>
-#include <System/IO/Drivers/AtaPio.h>
-#include <System/IO/Partitions/Partitioning.h>	
-#include <System/IO/FileSystems/FAT.h>
-#include <System/IO/FileSystems/Ext.h>
-#include <FileSystem/VirtualFileSystem.h>
 #include "Diagnostics/FreestandingRuntimeDiagnostics.h"
 #include "Diagnostics/StorageDiagnostics.h"
 #include "Diagnostics/FilesystemDiagnostics.h"
@@ -71,159 +71,19 @@ namespace
 	BOOLEAN g_arm64TimerInterruptDiagnosticPassed = FALSE;
 #endif
 #endif
-#if defined(KERNEL_ARCH_X64)
-	alignas(16) UINT8 g_ringTransitionStack[16 * 1024]{};
-	alignas(16) UINT8 g_doubleFaultStack[16 * 1024]{};
-	alignas(16) UINT8 g_nmiStack[16 * 1024]{};
-	alignas(16) UINT8 g_machineCheckStack[16 * 1024]{};
-	alignas(16) UINT8 g_pageFaultStack[16 * 1024]{};
-	Kernel::Memory::KernelStack g_guardedRingTransitionStack;
-	Kernel::Memory::KernelStack g_guardedDoubleFaultStack;
-	Kernel::Memory::KernelStack g_guardedNmiStack;
-	Kernel::Memory::KernelStack g_guardedMachineCheckStack;
-	Kernel::Memory::KernelStack g_guardedPageFaultStack;
-	BOOLEAN g_guardedEntryStacksConfigured = FALSE;
-	constexpr UINTN GuardedEntryStackSize = 16 * 1024;
-	constexpr UINTN GuardedEntryStackCount = 5;
-
-	enum class GuardedEntryStackStatus : UINT8
-	{
-		Success,
-		StackAllocationFailure,
-		ContextReferenceFailure,
-		CleanupFailure,
-		InterruptStateFailure,
-		DescriptorConfigurationFailure
-	};
-
-	Kernel::Memory::KernelStack** GetGuardedEntryStacks()
-	{
-		static Kernel::Memory::KernelStack* stacks[GuardedEntryStackCount] =
-		{
-			&g_guardedRingTransitionStack,
-			&g_guardedDoubleFaultStack,
-			&g_guardedNmiStack,
-			&g_guardedMachineCheckStack,
-			&g_guardedPageFaultStack
-		};
-		return stacks;
-	}
-
-	BOOLEAN ReleaseGuardedEntryStacks(UINTN stackCount)
-	{
-		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
-		BOOLEAN cleanupSucceeded = TRUE;
-		while (stackCount != 0)
-		{
-			Kernel::Memory::KernelStack& stack = *stacks[--stackCount];
-			if (stack.GetExecutionContextReferenceCount() != 0 &&
-				stack.ReleaseExecutionContextReference() != Kernel::Memory::KernelStackStatus::Success)
-			{
-				cleanupSucceeded = FALSE;
-				continue;
-			}
-			if (stack.Release() != Kernel::Memory::KernelStackStatus::Success)
-				cleanupSucceeded = FALSE;
-		}
-		return cleanupSucceeded;
-	}
-
-	BOOLEAN RestoreBootstrapEntryStacks()
-	{
-		using Kernel::System::MemoryManagement::GDT::GDTStatus;
-		BOOLEAN restored = Kernel::System::MemoryManagement::GDT::SetKernelStack(
-			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack))) == GDTStatus::Success;
-		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(1,
-			reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack))) == GDTStatus::Success && restored;
-		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(2,
-			reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack))) == GDTStatus::Success && restored;
-		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(3,
-			reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack))) == GDTStatus::Success && restored;
-		restored = Kernel::System::MemoryManagement::GDT::SetInterruptStack(4,
-			reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))) == GDTStatus::Success && restored;
-		return restored;
-	}
-
-	GuardedEntryStackStatus InitializeGuardedEntryStacks()
-	{
-		if (g_guardedEntryStacksConfigured)
-			return GuardedEntryStackStatus::Success;
-
-		Kernel::Memory::KernelStack** stacks = GetGuardedEntryStacks();
-		UINTN allocatedCount = 0;
-		for (; allocatedCount < GuardedEntryStackCount; ++allocatedCount)
-		{
-			if (stacks[allocatedCount]->Allocate(GuardedEntryStackSize, 16) !=
-				Kernel::Memory::KernelStackStatus::Success)
-				return ReleaseGuardedEntryStacks(allocatedCount +
-					(stacks[allocatedCount]->HasResources() ? 1 : 0))
-				? GuardedEntryStackStatus::StackAllocationFailure
-				: GuardedEntryStackStatus::CleanupFailure;
-		}
-
-		for (UINTN stackIndex = 0; stackIndex < GuardedEntryStackCount; ++stackIndex)
-		{
-			if (stacks[stackIndex]->RetainForExecutionContext() != Kernel::Memory::KernelStackStatus::Success)
-				return ReleaseGuardedEntryStacks(allocatedCount)
-				? GuardedEntryStackStatus::ContextReferenceFailure
-				: GuardedEntryStackStatus::CleanupFailure;
-		}
-
-		Kernel::System::Architecture::CpuInterruptState savedInterruptState{};
-		if (Kernel::System::Architecture::CpuArchitecture::SaveAndDisableInterrupts(&savedInterruptState) !=
-			Kernel::System::Architecture::CpuArchitectureStatus::Success)
-			return ReleaseGuardedEntryStacks(allocatedCount)
-			? GuardedEntryStackStatus::InterruptStateFailure
-			: GuardedEntryStackStatus::CleanupFailure;
-
-		using Kernel::System::MemoryManagement::GDT::GDTStatus;
-		BOOLEAN descriptorsConfigured = Kernel::System::MemoryManagement::GDT::SetKernelStack(
-			static_cast<UINTN>(stacks[0]->GetTopAddress())) == GDTStatus::Success;
-		for (UINTN stackIndex = 1; stackIndex < GuardedEntryStackCount; ++stackIndex)
-			descriptorsConfigured = Kernel::System::MemoryManagement::GDT::SetInterruptStack(
-				static_cast<UINT8>(stackIndex), static_cast<UINTN>(stacks[stackIndex]->GetTopAddress())) ==
-			GDTStatus::Success && descriptorsConfigured;
-
-		const BOOLEAN descriptorsRestored = descriptorsConfigured || RestoreBootstrapEntryStacks();
-		const BOOLEAN interruptsRestored = Kernel::System::Architecture::CpuArchitecture::RestoreInterrupts(
-			savedInterruptState) == Kernel::System::Architecture::CpuArchitectureStatus::Success;
-		if (!descriptorsConfigured || !interruptsRestored)
-		{
-			if (!descriptorsRestored || !interruptsRestored)
-				return GuardedEntryStackStatus::DescriptorConfigurationFailure;
-			return ReleaseGuardedEntryStacks(allocatedCount)
-				? GuardedEntryStackStatus::DescriptorConfigurationFailure
-				: GuardedEntryStackStatus::CleanupFailure;
-		}
-
-		g_guardedEntryStacksConfigured = TRUE;
-		return GuardedEntryStackStatus::Success;
-	}
-
-#if defined(_DEBUG)
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 	BOOLEAN TryInitializeGuardedEntryStacksWithAllocationFailure()
 	{
-		const GuardedEntryStackStatus initializationStatus = InitializeGuardedEntryStacks();
-		return initializationStatus == GuardedEntryStackStatus::StackAllocationFailure;
+		const Kernel::Startup::X64GuardedEntryStackStatus initializationStatus =
+			Kernel::Startup::InitializeX64GuardedEntryStacks();
+		return initializationStatus == Kernel::Startup::X64GuardedEntryStackStatus::StackAllocationFailure;
 	}
-#endif
-
 #endif
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 	void WriteDiagnosticResult(Kernel::System::Console& console, const CHAR8* name, const CHAR8* result);
 #endif
 
-	Kernel::IO::Pci::PciEcamRegion g_ecamRegions[32]{};
-	Kernel::IO::Pci::PciDeviceIdentity g_pciDevices[128]{};
-	constexpr UINTN MaximumPartitionAdapters = 32;
-	constexpr UINTN MaximumMountedVolumes = 32;
-	Kernel::IO::Partitions::PartitionBlockDevice g_partitionAdapters[MaximumPartitionAdapters]{};
-	UINTN g_partitionAdapterCount = 0;
-	UINT8 g_sectorZero[4096]{};
-	UINTN g_nextMountIndex = 0;
-	UINTN g_mountedVolumeIndices[MaximumMountedVolumes]{};
-	UINTN g_mountedVolumeCount = 0;
 	void WriteDecimal(Kernel::System::Console& console, UINTN value);
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
@@ -233,8 +93,6 @@ namespace
 	BOOLEAN g_kernelClockDiagnosticsPassed = FALSE;
 	BOOLEAN g_threadManagerDiagnosticsPassed = FALSE;
 	BOOLEAN g_asyncPreemptionDiagnosticsPassed = FALSE;
-	BOOLEAN g_ahciInterruptDiagnosticPassed = FALSE;
-	BOOLEAN g_ahciInterruptDiagnosticExecuted = FALSE;
 	BOOLEAN g_timerDiagnosticsPassed = FALSE;
 	BOOLEAN g_interruptWaitDiagnosticsPassed = FALSE;
 	BOOLEAN g_vfsDiagnosticsPassed = FALSE;
@@ -253,79 +111,7 @@ namespace
 	BOOLEAN g_exFatDiagnosticsPassed = FALSE;
 #endif
 
-	void BuildVolumeMountPath(UINTN mountIndex, CHAR16 mountPath[16])
-	{
-		mountPath[0] = u'\\';
-		mountPath[1] = u'v';
-		mountPath[2] = u'o';
-		mountPath[3] = u'l';
-		CHAR16 digits[10]{};
-		UINTN digitCount = 0;
-		do
-		{
-			digits[digitCount++] = static_cast<CHAR16>(u'0' + mountIndex % 10);
-			mountIndex /= 10;
-		} while (mountIndex != 0);
-		for (UINTN index = 0; index < digitCount; ++index)
-			mountPath[4 + index] = digits[digitCount - index - 1];
-		mountPath[4 + digitCount] = 0;
-	}
-
-	BOOLEAN MountVolume(Kernel::System::Console& console, const Kernel::FileSystem::VolumeHandle& volume)
-	{
-		if (g_nextMountIndex >= MaximumMountedVolumes)
-		{
-			constexpr CHAR8 capacityMessage[] = u8"\r\nVFS mount table capacity reached.\r\n";
-			console.Write(capacityMessage, sizeof(capacityMessage) - 1);
-			return FALSE;
-		}
-		const UINTN mountIndex = g_nextMountIndex++;
-		CHAR16 mountPath[16]{};
-		BuildVolumeMountPath(mountIndex, mountPath);
-
-		const CHAR8* driverName = nullptr;
-		const Kernel::FileSystem::FileStatus status = Kernel::FileSystem::VirtualFileSystem::MountVolume(
-			volume, mountPath, &driverName);
-		if (status != Kernel::FileSystem::FileStatus::Success)
-		{
-			constexpr CHAR8 mountFailure[] = u8"\r\nFilesystem mount failed for volume ";
-			console.Write(mountFailure, sizeof(mountFailure) - 1);
-			WriteDecimal(console, g_nextMountIndex - 1);
-			constexpr CHAR8 statusLabel[] = u8" (status ";
-			console.Write(statusLabel, sizeof(statusLabel) - 1);
-			WriteDecimal(console, static_cast<UINTN>(status));
-			console.Write(")\r\n", 3);
-			return FALSE;
-		}
-
-		constexpr CHAR8 mountMessage[] = u8"\r\nMounted ";
-		console.Write(mountMessage, sizeof(mountMessage) - 1);
-		UINTN driverNameLength = 0;
-		while (driverName != nullptr && driverName[driverNameLength] != 0)
-			++driverNameLength;
-		console.Write(driverName, driverNameLength);
-		constexpr CHAR8 atMessage[] = u8" at volume ";
-		console.Write(atMessage, sizeof(atMessage) - 1);
-		WriteDecimal(console, mountIndex);
-		console.Write("\r\n", 2);
-		g_mountedVolumeIndices[g_mountedVolumeCount++] = mountIndex;
-		return TRUE;
-	}
-
 	void WriteDecimal(Kernel::System::Console& console, UINTN value)
-	{
-		CHAR8 digits[20]{};
-		UINTN length = 0;
-		do
-		{
-			digits[length++] = static_cast<CHAR8>('0' + value % 10);
-			value /= 10;
-		} while (value != 0);
-		while (length != 0)
-			console.Write(&digits[--length], 1);
-	}
-
-	void WriteDecimal64(Kernel::System::Console& console, UINT64 value)
 	{
 		CHAR8 digits[20]{};
 		UINTN length = 0;
@@ -352,61 +138,9 @@ namespace
 }
 namespace kernel
 {
-	static void WriteEarlyText(const CHAR8* text)
-	{
-		if (text == nullptr || !Kernel::System::KernelSerial::IsInitialized())
-			return;
-		UINTN length = 0;
-		while (text[length] != u8'\0')
-			++length;
-		Kernel::System::KernelSerial::Write(text, length);
-	}
-
 	static void WriteEarlyDiagnosticResult(const CHAR8* name, const CHAR8* result)
 	{
 		Kernel::System::KTest::WriteEarlyResult(name, result);
-	}
-
-	static void WriteEarlyDecimal(UINTN value)
-	{
-		CHAR8 digits[sizeof(UINTN) * 3]{};
-		UINTN length = 0;
-		do
-		{
-			digits[length++] = static_cast<CHAR8>(u8'0' + value % 10);
-			value /= 10;
-		} while (value != 0);
-		while (length != 0)
-			Kernel::System::KernelSerial::Write(&digits[--length], 1);
-	}
-
-	static void PersistentKernelWorkerEntry(VOID_PTR)
-	{
-		UINTN timerWakeups = 0;
-		for (;;)
-		{
-			const auto waitStatus = Kernel::System::Processes::ThreadManager::SleepForMilliseconds(1000);
-			if (waitStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
-			{
-				WriteEarlyText(u8"[KERNEL] persistent worker timer wait failed (status ");
-				WriteEarlyDecimal(static_cast<UINTN>(waitStatus));
-				WriteEarlyText(u8").\r\n");
-#if defined(_DEBUG)
-				WriteEarlyDiagnosticResult(u8"persistent kernel idle and worker execution", u8"FAIL");
-#endif
-				for (;;)
-					Kernel::System::Architecture::CpuArchitecture::Halt();
-			}
-
-			if (timerWakeups < 2 && ++timerWakeups == 2)
-			{
-#if defined(_DEBUG)
-				WriteEarlyDiagnosticResult(u8"persistent kernel idle and worker execution", u8"PASS");
-#else
-				WriteEarlyText(u8"[KINFO] persistent kernel worker started and timer-woken.\r\n");
-#endif
-			}
-		}
 	}
 
 	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
@@ -438,7 +172,7 @@ namespace kernel
 		testInformation.ReservedRangesAddress = reinterpret_cast<UINT64>(testRanges);
 		testInformation.ReservedRangeCount = 2;
 		constexpr CHAR8 testPrefix[] = u8"KERNEL ARM64 VMM DIAGNOSTICS\r\n";
-		WriteEarlyText(testPrefix);
+		Kernel::Startup::WriteEarlyText(testPrefix);
 		const BOOLEAN overlappingReservationsAccepted = MyOS::BootProtocol::IsValidBootInformation(&testInformation);
 		const MyOS::BootProtocol::MemoryRegion firstRegion = testRegions[0];
 		testRegions[0] = testRegions[1];
@@ -465,74 +199,58 @@ namespace kernel
 		const Kernel::System::KernelSerialStatus earlySerialStatus =
 			Kernel::System::KernelSerial::InitializeEarly(bootInformation);
 		if (earlySerialStatus == Kernel::System::KernelSerialStatus::Success)
-			WriteEarlyText(u8"[EARLY] Kernel entry after ExitBootServices.\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[EARLY] Kernel entry after ExitBootServices.\r\n");
 #endif
 #if defined(_DEBUG)
-		WriteEarlyText(bootInformationValidationTestsPassed
+		Kernel::Startup::WriteEarlyText(bootInformationValidationTestsPassed
 			? u8"[KTEST] boot handoff validation: PASS\r\n"
 			: u8"[KTEST] boot handoff validation: FAIL\r\n");
 #else
-		WriteEarlyText(u8"[KINFO] boot handoff validation: PASS\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[KINFO] boot handoff validation: PASS\r\n");
 #endif
 #if defined(KERNEL_ARCH_X64)
-		if (Kernel::System::Architecture::CpuArchitecture::InitializeBootstrapCpuLocal() !=
+		if (Kernel::Startup::InitializeX64BootstrapCpuLocal() !=
 			Kernel::System::Architecture::CpuArchitectureStatus::Success)
 			return;
 #endif
 
 		const Kernel::System::MemoryManagement::AllocatorStatus allocatorStatus =
-			Kernel::System::MemoryManagement::Allocator::SetKernelAllocator(bootInformation);
+			Kernel::Startup::InitializePhysicalAllocator(bootInformation);
 		if (allocatorStatus != Kernel::System::MemoryManagement::AllocatorStatus::Success)
 		{
-			WriteEarlyText(u8"[EARLY] physical memory initialization failed (status ");
-			WriteEarlyDecimal(static_cast<UINTN>(allocatorStatus));
-			WriteEarlyText(u8").\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[EARLY] physical memory initialization failed (status ");
+			Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(allocatorStatus));
+			Kernel::Startup::WriteEarlyText(u8").\r\n");
 			return;
 		}
-		WriteEarlyText(u8"[EARLY] physical memory initialization: PASS\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[EARLY] physical memory initialization: PASS\r\n");
 
-		WriteEarlyText(u8"[EARLY] C runtime initialization starting.\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[EARLY] C runtime initialization starting.\r\n");
 		const int crtInitializationStatus = CRT_Initialize();
 		if (crtInitializationStatus != 0)
 		{
 #if defined(KERNEL_ARCH_X64)
 			Kernel::System::KernelSerial::Initialize(bootInformation);
 #endif
-			WriteEarlyText(u8"[EARLY] C runtime initialization failed (status ");
-			WriteEarlyDecimal(static_cast<UINTN>(crtInitializationStatus));
-			WriteEarlyText(u8").\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[EARLY] C runtime initialization failed (status ");
+			Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(crtInitializationStatus));
+			Kernel::Startup::WriteEarlyText(u8").\r\n");
 			return;
 		}
 
 #if defined(KERNEL_ARCH_X64)
-		if (Kernel::System::MemoryManagement::GDT::Initialize() !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success)
-			return;
-		if (Kernel::System::MemoryManagement::GDT::SetKernelStack(
-			reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack))) !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
-			Kernel::System::MemoryManagement::GDT::SetInterruptStack(1,
-				reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack))) !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
-			Kernel::System::MemoryManagement::GDT::SetInterruptStack(2,
-				reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack))) !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
-			Kernel::System::MemoryManagement::GDT::SetInterruptStack(3,
-				reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack))) !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
-			Kernel::System::MemoryManagement::GDT::SetInterruptStack(4,
-				reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))) !=
-			Kernel::System::MemoryManagement::GDT::GDTStatus::Success ||
-			Kernel::System::MemoryManagement::GDT::Load() !=
+		const Kernel::Startup::X64BootstrapDescriptorStackTops bootstrapDescriptorStackTops =
+			Kernel::Startup::GetX64BootstrapDescriptorStackTops();
+		if (Kernel::Startup::InitializeX64BootstrapDescriptors(bootstrapDescriptorStackTops) !=
 			Kernel::System::MemoryManagement::GDT::GDTStatus::Success)
 			return;
 #endif
 
 		const Kernel::System::Interrupts::InterruptStatus interruptDispatcherStatus =
-			Kernel::System::Interrupts::InterruptDispatcher::Initialize();
+			Kernel::Startup::InitializeCommonInterruptDispatcher();
 		if (interruptDispatcherStatus != Kernel::System::Interrupts::InterruptStatus::Success)
 		{
-			WriteEarlyText(u8"[EARLY] interrupt dispatcher initialization failed.\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[EARLY] interrupt dispatcher initialization failed.\r\n");
 			return;
 		}
 
@@ -545,10 +263,10 @@ namespace kernel
 #endif
 #if defined(KERNEL_ARCH_X64)
 		const Kernel::System::Interrupts::InterruptArchitectureStatus interruptArchitectureStatus =
-			Kernel::System::Interrupts::InterruptArchitecture::Initialize(bootInformation);
+			Kernel::Startup::InitializeInterruptArchitecture(bootInformation);
 		if (interruptArchitectureStatus != Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 		{
-			WriteEarlyText(u8"[EARLY] x64 interrupt architecture initialization failed.\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[EARLY] x64 interrupt architecture initialization failed.\r\n");
 			return;
 		}
 #endif
@@ -563,21 +281,10 @@ namespace kernel
 		TriggerKernelNmiVector();
 #endif
 
-		Kernel::Graphics::RenderContext* renderContext =
-			Kernel::Graphics::RenderContext::Initialize(bootInformation);
-		const BOOLEAN graphicsAvailable = renderContext != nullptr && renderContext->IsInitialized();
-		if (graphicsAvailable)
-		{
-			renderContext->ClearScreen(Kernel::Graphics::Colour(16, 32, 48));
-			renderContext->DrawFilledRectangle(200, 200, 200, 200, 10,
-				Kernel::Graphics::Colours::White, Kernel::Graphics::Colours::Red);
-			renderContext->DrawFilledCircle(renderContext->GetWidth() / 2, renderContext->GetHeight() / 2, 100, Kernel::Graphics::Colours::Magenta);
-		}
-
 		Kernel::System::Console console;
-		const BOOLEAN consoleAvailable = graphicsAvailable &&
-			console.Initialize(renderContext, Kernel::System::ConsoleColour::Blue, Kernel::System::ConsoleColour::White) ==
-			Kernel::System::Console::Status::Success;
+		const Kernel::Startup::GraphicsConsoleInitializationResult graphicsConsoleInitialization =
+			Kernel::Startup::InitializeGraphicsAndConsole(bootInformation, console);
+		const BOOLEAN consoleAvailable = graphicsConsoleInitialization.ConsoleAvailable;
 
 		constexpr CHAR startupMessage[] = "RenderContext, Kernel:: PSF1 font, and UTF-8 console ready.\r\n";
 		if (consoleAvailable)
@@ -621,10 +328,10 @@ namespace kernel
 		BOOLEAN arm64VmmDiagnosticsPassed = FALSE;
 #endif
 #if defined(KERNEL_ARCH_ARM64)
-		WriteEarlyText(u8"[EARLY] ARM64 virtual-memory initialization starting.\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[EARLY] ARM64 virtual-memory initialization starting.\r\n");
 #endif
 		const Kernel::Memory::VirtualMemoryStatus virtualMemoryStatus =
-			Kernel::Memory::VirtualMemoryManager::Initialize(bootInformation);
+			Kernel::Startup::InitializeVirtualMemory(bootInformation);
 		if (virtualMemoryStatus != Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 			constexpr CHAR8 virtualMemoryFailure[] = u8"\r\nVirtual memory initialization failed (status ";
@@ -688,20 +395,14 @@ namespace kernel
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 #if defined(_DEBUG)
-			const UINTN bootstrapStackTops[GuardedEntryStackCount] =
-			{
-				reinterpret_cast<UINTN>(g_ringTransitionStack + sizeof(g_ringTransitionStack)),
-				reinterpret_cast<UINTN>(g_doubleFaultStack + sizeof(g_doubleFaultStack)),
-				reinterpret_cast<UINTN>(g_nmiStack + sizeof(g_nmiStack)),
-				reinterpret_cast<UINTN>(g_machineCheckStack + sizeof(g_machineCheckStack)),
-				reinterpret_cast<UINTN>(g_pageFaultStack + sizeof(g_pageFaultStack))
-			};
+			const Kernel::Startup::X64GuardedEntryStackDiagnosticsView stackDiagnostics =
+				Kernel::Startup::GetX64GuardedEntryStackDiagnosticsView();
 			const Kernel::System::Diagnostics::GuardedEntryStackRollbackDiagnosticInputs rollbackInputs
 			{
-				bootstrapStackTops,
-				GetGuardedEntryStacks(),
-				GuardedEntryStackCount,
-				&g_guardedEntryStacksConfigured,
+				stackDiagnostics.BootstrapStackTops,
+				stackDiagnostics.Stacks,
+				stackDiagnostics.StackCount,
+				stackDiagnostics.Configured,
 				&TryInitializeGuardedEntryStacksWithAllocationFailure
 			};
 			const BOOLEAN guardedEntryStackRollbackPassed =
@@ -709,17 +410,19 @@ namespace kernel
 			WriteDiagnosticResult(console, u8"guarded RSP0/IST allocation rollback preserves bootstrap TSS",
 				guardedEntryStackRollbackPassed ? u8"PASS" : u8"FAIL");
 #endif
-			const GuardedEntryStackStatus guardedEntryStackStatus = InitializeGuardedEntryStacks();
+			const Kernel::Startup::X64GuardedEntryStackStatus guardedEntryStackStatus =
+				Kernel::Startup::InitializeX64GuardedEntryStacks();
 #if defined(_DEBUG)
-			g_guardedEntryStackDiagnosticsPassed = guardedEntryStackStatus == GuardedEntryStackStatus::Success &&
+			g_guardedEntryStackDiagnosticsPassed = guardedEntryStackStatus ==
+				Kernel::Startup::X64GuardedEntryStackStatus::Success &&
 				guardedEntryStackRollbackPassed &&
 				Kernel::System::Diagnostics::VerifyGuardedEntryStackConfigurationDiagnostics(
-					GetGuardedEntryStacks(), GuardedEntryStackCount, GuardedEntryStackSize,
-					g_guardedEntryStacksConfigured);
+					stackDiagnostics.Stacks, stackDiagnostics.StackCount, stackDiagnostics.StackSize,
+					*stackDiagnostics.Configured);
 			WriteDiagnosticResult(console, u8"guarded RSP0 and IST exception stacks",
 				g_guardedEntryStackDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 #endif
-			if (guardedEntryStackStatus != GuardedEntryStackStatus::Success)
+			if (guardedEntryStackStatus != Kernel::Startup::X64GuardedEntryStackStatus::Success)
 			{
 				constexpr CHAR8 guardedStackFailure[] = u8"Guarded RSP0/IST stack initialization failed (status ";
 				console.Write(guardedStackFailure, sizeof(guardedStackFailure) - 1);
@@ -728,31 +431,10 @@ namespace kernel
 				return;
 			}
 
-			const auto cpuManagerStatus = Kernel::System::Architecture::CpuManager::Initialize(bootInformation);
-			BOOLEAN perCpuGdtStatesReady = cpuManagerStatus ==
-				Kernel::System::Architecture::CpuManagerStatus::Success &&
-				Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(0) &&
-				Kernel::System::MemoryManagement::GDT::IsLoadedForCpu(0);
-			Kernel::System::Architecture::CpuTopologySummary descriptorTopology{};
-			if (perCpuGdtStatesReady &&
-				Kernel::System::Architecture::CpuManager::GetTopologySummary(&descriptorTopology) !=
-				Kernel::System::Architecture::CpuManagerStatus::Success)
-				perCpuGdtStatesReady = FALSE;
-			for (UINT32 cpuId = 1; perCpuGdtStatesReady && cpuId < descriptorTopology.ProcessorCount; ++cpuId)
-			{
-				Kernel::System::Architecture::CpuInformation cpuInformation{};
-				if (Kernel::System::Architecture::CpuManager::GetCpuInformation(cpuId, &cpuInformation) !=
-					Kernel::System::Architecture::CpuManagerStatus::Success)
-				{
-					perCpuGdtStatesReady = FALSE;
-					break;
-				}
-				if ((cpuInformation.FirmwareFlags & 1U) != 0)
-					perCpuGdtStatesReady = Kernel::System::MemoryManagement::GDT::InitializeForCpu(cpuId) ==
-					Kernel::System::MemoryManagement::GDT::GDTStatus::Success;
-				else if (Kernel::System::MemoryManagement::GDT::IsInitializedForCpu(cpuId))
-					perCpuGdtStatesReady = FALSE;
-			}
+			const auto processorInitialization =
+				Kernel::Startup::InitializeX64ProcessorInventoryAndDescriptors(bootInformation);
+			const auto cpuManagerStatus = processorInitialization.Status;
+			const BOOLEAN perCpuGdtStatesReady = processorInitialization.PerCpuGdtStatesReady;
 			if (!perCpuGdtStatesReady)
 			{
 				constexpr CHAR8 descriptorInitializationFailure[] =
@@ -781,9 +463,9 @@ namespace kernel
 #endif
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
-			const auto kernelClockStatus = Kernel::System::Time::KernelClock::Initialize(bootInformation);
+			const auto kernelClockStatus = Kernel::Startup::InitializeKernelClock(bootInformation);
 #if defined(KERNEL_ARCH_X64)
-			const auto timerStatus = Kernel::System::Interrupts::InterruptArchitecture::StartPeriodicLocalTimer(100);
+			const auto timerStatus = Kernel::Startup::StartPeriodicLocalTimer(100);
 			const BOOLEAN timerReady = timerStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success || timerStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::TimerAlreadyRunning;
@@ -792,7 +474,7 @@ namespace kernel
 #endif
 #if defined(KERNEL_ARCH_ARM64)
 			g_arm64InterruptBackendStatus =
-				Kernel::System::Interrupts::InterruptArchitecture::Initialize(bootInformation);
+				Kernel::Startup::InitializeInterruptArchitecture(bootInformation);
 			if (g_arm64InterruptBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			{
@@ -828,7 +510,7 @@ namespace kernel
 		}
 #endif
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
-			Kernel::System::Processes::ProcessManager::Initialize() !=
+			Kernel::Startup::InitializeProcessManager() !=
 			Kernel::System::Processes::ProcessStatus::Success)
 		{
 			constexpr CHAR8 processManagerFailure[] = u8"\r\nProcess manager initialization failed.\r\n";
@@ -836,7 +518,7 @@ namespace kernel
 			return;
 		}
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
-			Kernel::System::Processes::ThreadManager::Initialize() !=
+			Kernel::Startup::InitializeThreadManager() !=
 			Kernel::System::Processes::ThreadManagerStatus::Success)
 		{
 			constexpr CHAR8 threadManagerFailure[] = u8"\r\nKernel thread manager initialization failed.\r\n";
@@ -849,7 +531,7 @@ namespace kernel
 			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 		{
 			g_arm64TimerBackendStatus =
-				Kernel::System::Interrupts::InterruptArchitecture::StartPeriodicLocalTimer(100);
+				Kernel::Startup::StartPeriodicLocalTimer(100);
 			if (g_arm64TimerBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
 			{
@@ -881,7 +563,7 @@ namespace kernel
 #endif
 #if defined(KERNEL_ARCH_X64)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
-			Kernel::System::Processes::SyscallDispatcher::Initialize() !=
+			Kernel::Startup::InitializeX64SyscallDispatcher() !=
 			Kernel::System::Processes::SyscallStatus::Success)
 		{
 			constexpr CHAR8 syscallDispatcherFailure[] = u8"\r\nSyscall dispatcher initialization failed.\r\n";
@@ -991,226 +673,30 @@ namespace kernel
 		constexpr CHAR32 utf32Message[] = { U'U', U'T', U'F', U'-', U'3', U'2', U':', U' ', 0x03C0, U' ', 0x1F642 };
 		console.Write(utf32Message, sizeof(utf32Message) / sizeof(CHAR32));
 
-		UINTN ecamRegionCount = 0;
-		const Kernel::IO::Pci::PciEcamStatus pciStatus = Kernel::IO::Pci::PciEcam::DiscoverRegions(
-			bootInformation, g_ecamRegions, sizeof(g_ecamRegions) / sizeof(g_ecamRegions[0]), &ecamRegionCount);
-		if (pciStatus == Kernel::IO::Pci::PciEcamStatus::Success)
-		{
-			constexpr CHAR8 pciReadyMessage[] = u8"\r\nPCIe ECAM host bridges discovered: ";
-			console.Write(pciReadyMessage, sizeof(pciReadyMessage) - 1);
-			WriteDecimal(console, ecamRegionCount);
-			UINTN pciDeviceCount = 0;
-			const Kernel::IO::Pci::PciEcamStatus enumerationStatus = Kernel::IO::Pci::PciEcam::EnumerateDevices(
-				g_ecamRegions, ecamRegionCount, g_pciDevices, sizeof(g_pciDevices) / sizeof(g_pciDevices[0]), &pciDeviceCount);
-			constexpr CHAR8 pciCountMessage[] = u8"; PCI functions: ";
-			console.Write(pciCountMessage, sizeof(pciCountMessage) - 1);
-			WriteDecimal(console, pciDeviceCount);
-			UINTN ahciFunctionCount = 0;
-			if (enumerationStatus == Kernel::IO::Pci::PciEcamStatus::Success)
-				for (UINTN index = 0; index < pciDeviceCount; ++index)
-				{
-					const auto& device = g_pciDevices[index];
-					if (device.ClassCode == 0x01 && device.Subclass == 0x06 && device.ProgrammingInterface == 0x01)
-						++ahciFunctionCount;
-				}
-			constexpr CHAR8 ahciCountMessage[] = u8"; AHCI functions: ";
-			console.Write(ahciCountMessage, sizeof(ahciCountMessage) - 1);
-			WriteDecimal(console, ahciFunctionCount);
-			console.Write("\r\n", 2);
-		}
-		else if (pciStatus == Kernel::IO::Pci::PciEcamStatus::NoHostBridge)
-		{
-			constexpr CHAR8 noPciHostMessage[] = u8"\r\nNo PCIe ECAM host bridge described by ACPI or device tree.\r\n";
-			console.Write(noPciHostMessage, sizeof(noPciHostMessage) - 1);
-		}
-		else
-		{
-			constexpr CHAR8 pciDiscoveryFailedMessage[] = u8"\r\nPCIe ECAM host bridge discovery failed.\r\n";
-			console.Write(pciDiscoveryFailedMessage, sizeof(pciDiscoveryFailedMessage) - 1);
-		}
-
-		const Kernel::IO::BlockIoStatus ahciStatus = Kernel::IO::Drivers::AhciController::Initialize(bootInformation);
-		const BOOLEAN useAhci = ahciStatus == Kernel::IO::BlockIoStatus::Success &&
-			Kernel::IO::Drivers::AhciController::GetDeviceCount() != 0;
-		if (useAhci)
-		{
-			Kernel::System::Interrupts::InterruptArchitecture::EnableInterrupts();
-			if (Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
-			{
-				constexpr CHAR8 ahciIrqMessage[] = u8"\r\nAHCI PCI MSI hardware interrupts enabled.\r\n";
-				console.Write(ahciIrqMessage, sizeof(ahciIrqMessage) - 1);
-			}
-			else
-			{
-				constexpr CHAR8 ahciPollingMessage[] = u8"\r\nAHCI MSI unavailable; using polled completion.\r\n";
-				console.Write(ahciPollingMessage, sizeof(ahciPollingMessage) - 1);
-			}
-		}
-		else
-		{
-			const Kernel::IO::BlockIoStatus ataStatus = Kernel::IO::Drivers::AtaPioController::Initialize();
-			if (ataStatus == Kernel::IO::BlockIoStatus::Unsupported)
-			{
-				constexpr CHAR8 unsupportedAtaMessage[] = u8"\r\nATA PIO is not supported on this architecture.\r\n";
-				console.Write(unsupportedAtaMessage, sizeof(unsupportedAtaMessage) - 1);
-			}
-		}
-		const UINTN storageDeviceCount = useAhci
-			? Kernel::IO::Drivers::AhciController::GetDeviceCount()
-			: Kernel::IO::Drivers::AtaPioController::GetDeviceCount();
-		if (storageDeviceCount == 0)
-		{
-			constexpr CHAR8 noDiskMessage[] = u8"\r\nNo AHCI or ATA PIO block devices found; continuing without storage.\r\n";
-			console.Write(noDiskMessage, sizeof(noDiskMessage) - 1);
-		}
-		else
-		{
-			const Kernel::FileSystem::FileStatus registrationStatus = Kernel::FileSystem::RegisterBuiltInFileSystems();
-			if (registrationStatus != Kernel::FileSystem::FileStatus::Success)
-			{
-				constexpr CHAR8 vfsRegistrationFailed[] = u8"\r\nBuilt-in filesystem registration failed.\r\n";
-				console.Write(vfsRegistrationFailed, sizeof(vfsRegistrationFailed) - 1);
-				return;
-			}
-
-			const Kernel::IO::BlockDevice* bootDisk = useAhci
-				? Kernel::IO::Drivers::AhciController::GetDevice(0)
-				: Kernel::IO::Drivers::AtaPioController::GetDevice(0);
-			if (bootDisk == nullptr) return;
+		const Kernel::Startup::StorageInitializationOutput storageOutput{
+			&WriteDecimal
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-			const UINT64 ahciInterruptCountBefore = useAhci
-				? Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount()
-				: 0;
+			, &WriteDiagnosticResult
 #endif
-			const Kernel::IO::BlockIoStatus readStatus = bootDisk->ReadBlocks(0, 1, g_sectorZero);
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-			if (!useAhci)
-				WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (AHCI not active)");
-			else if (!Kernel::IO::Drivers::AhciController::UsesHardwareInterrupts())
-				WriteDiagnosticResult(console, u8"AHCI completion interrupt", u8"SKIP (MSI unavailable)");
-			else
-			{
-				g_ahciInterruptDiagnosticExecuted = TRUE;
-				const BOOLEAN interruptDelivered = readStatus == Kernel::IO::BlockIoStatus::Success &&
-					Kernel::IO::Drivers::AhciController::GetInterruptHandlerInvocationCount() > ahciInterruptCountBefore;
-				g_ahciInterruptDiagnosticPassed = interruptDelivered;
-				WriteDiagnosticResult(console, u8"AHCI completion interrupt delivered",
-					interruptDelivered ? u8"PASS" : u8"FAIL");
-			}
+		};
+		const auto storageInitializationResult = Kernel::Startup::InitializeStorage(
+			bootInformation, console, storageOutput);
+		if (storageInitializationResult.Status != Kernel::Startup::StorageInitializationStatus::ContinueStartup)
+			return;
+#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+			Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
 #endif
-			if (readStatus == Kernel::IO::BlockIoStatus::Success)
-			{
-				if (useAhci)
-				{
-					constexpr CHAR8 diskReadyMessage[] = u8"\r\nAHCI DMA block read succeeded; sector 0 signature: ";
-					console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
-				}
-				else
-				{
-					constexpr CHAR8 diskReadyMessage[] = u8"\r\nATA PIO block read succeeded; sector 0 signature: ";
-					console.Write(diskReadyMessage, sizeof(diskReadyMessage) - 1);
-				}
-				if (g_sectorZero[510] == 0x55 && g_sectorZero[511] == 0xAA)
-				{
-					constexpr CHAR8 validSignatureMessage[] = u8"0xAA55\r\n";
-					console.Write(validSignatureMessage, sizeof(validSignatureMessage) - 1);
-				}
-				else
-				{
-					constexpr CHAR8 invalidSignatureMessage[] = u8"not an MBR/VBR signature\r\n";
-					console.Write(invalidSignatureMessage, sizeof(invalidSignatureMessage) - 1);
-				}
-
-				for (UINTN deviceIndex = 0; deviceIndex < storageDeviceCount; ++deviceIndex)
-				{
-					const Kernel::IO::BlockDevice* device = useAhci
-						? Kernel::IO::Drivers::AhciController::GetDevice(deviceIndex)
-						: Kernel::IO::Drivers::AtaPioController::GetDevice(deviceIndex);
-					if (device == nullptr)
-						continue;
-
-					Kernel::IO::Partitions::PartitionInfo partitions[32];
-					UINTN partitionCount = 0;
-					const auto queryStatus = Kernel::IO::Partitions::PartitionParser::QueryMap(*device, partitions, 32, &partitionCount);
-
-					if (queryStatus == Kernel::IO::BlockIoStatus::Unsupported ||
-						(queryStatus == Kernel::IO::BlockIoStatus::Success && partitionCount == 0))
-					{
-						MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
-							const_cast<Kernel::IO::BlockDevice*>(device), 0, device->BlockCount));
-						continue;
-					}
-					if (queryStatus != Kernel::IO::BlockIoStatus::Success)
-					{
-						constexpr CHAR8 partitionQueryFailed[] = u8"\r\nPartition map validation failed; raw-volume fallback skipped.\r\n";
-						console.Write(partitionQueryFailed, sizeof(partitionQueryFailed) - 1);
-						continue;
-					}
-
-					for (UINTN p = 0; p < partitionCount; ++p)
-					{
-						const auto& partition = partitions[p];
-						if (g_partitionAdapterCount >= MaximumPartitionAdapters)
-						{
-							constexpr CHAR8 adapterCapacity[] = u8"\r\nPartition adapter capacity reached; remaining partitions skipped.\r\n";
-							console.Write(adapterCapacity, sizeof(adapterCapacity) - 1);
-							break;
-						}
-						auto& partitionAdapter = g_partitionAdapters[g_partitionAdapterCount];
-						const auto adapterStatus = Kernel::IO::Partitions::PartitionBlockDevice::Create(
-							*device, partition, &partitionAdapter);
-						if (adapterStatus != Kernel::IO::BlockIoStatus::Success)
-						{
-							constexpr CHAR8 adapterFailure[] = u8"\r\nPartition block-device creation failed (status ";
-							constexpr CHAR8 suffix[] = u8")";
-							console.Write(adapterFailure, sizeof(adapterFailure) - 1);
-							WriteDecimal(console, static_cast<UINTN>(adapterStatus));
-							console.Write(suffix, sizeof(suffix) - 1);
-							constexpr CHAR8 partitionDetails[] = u8" device=";
-							constexpr CHAR8 schemeLabel[] = u8", scheme=";
-							constexpr CHAR8 startLabel[] = u8", start=";
-							constexpr CHAR8 countLabel[] = u8", sectors=";
-							constexpr CHAR8 deviceCountLabel[] = u8", device-blocks=";
-							console.Write(partitionDetails, sizeof(partitionDetails) - 1);
-							WriteDecimal(console, deviceIndex);
-							console.Write(schemeLabel, sizeof(schemeLabel) - 1);
-							WriteDecimal(console, static_cast<UINTN>(partition.Scheme));
-							console.Write(startLabel, sizeof(startLabel) - 1);
-							WriteDecimal64(console, partition.StartingLba);
-							console.Write(countLabel, sizeof(countLabel) - 1);
-							WriteDecimal64(console, partition.SectorCount);
-							console.Write(deviceCountLabel, sizeof(deviceCountLabel) - 1);
-							WriteDecimal64(console, device->BlockCount);
-							console.Write("\r\n", 2);
-							continue;
-						}
-						++g_partitionAdapterCount;
-						MountVolume(console, Kernel::FileSystem::VolumeHandle::Create(
-							&partitionAdapter.Device, 0, partitionAdapter.BlockCount));
-					}
-				}
-			}
-			else
-			{
-				if (useAhci)
-				{
-					constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nAHCI DMA block read failed.\r\n";
-					console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
-				}
-				else
-				{
-					constexpr CHAR8 diskReadFailedMessage[] = u8"\r\nATA PIO block read failed.\r\n";
-					console.Write(diskReadFailedMessage, sizeof(diskReadFailedMessage) - 1);
-				}
-			}
-		}
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
+		const BOOLEAN f01StorageDiagnosticsPassed =
+			Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
 		g_fat12DiagnosticsPassed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
 		g_extDiagnosticsPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
 		g_exFatDiagnosticsPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
 		g_vfsDiagnosticsPassed = Kernel::System::Diagnostics::RunVfsDiagnostics(
-			console, g_mountedVolumeIndices, g_mountedVolumeCount);
+			console, storageInitializationResult.MountedVolumes.Indices,
+			storageInitializationResult.MountedVolumes.Count);
 		WriteDiagnosticResult(console, u8"VFS diagnostics",
 			g_vfsDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		g_timerDiagnosticsPassed = Kernel::System::Diagnostics::RunX64LocalTimerDiagnostics(
@@ -1245,37 +731,36 @@ namespace kernel
 			g_contextSwitchDiagnosticsPassed && g_irqSpinLockDiagnosticsPassed && g_syscallDiagnosticsPassed &&
 			g_exceptionDispatchDiagnosticsPassed &&
 			g_freestandingRuntimeDiagnosticsPassed &&
-			g_ahciInterruptDiagnosticPassed && g_partitionDiagnosticsPassed && g_fat12DiagnosticsPassed &&
+			storageInitializationResult.AhciInterruptDiagnosticPassed &&
+			g_partitionDiagnosticsPassed && f01StorageDiagnosticsPassed && g_fat12DiagnosticsPassed &&
 			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&
 			g_threadManagerDiagnosticsPassed && g_timedWaitDiagnosticsPassed && g_asyncPreemptionDiagnosticsPassed;
 		const BOOLEAN serialAndKernelDiagnosticsPassed = allDiagnosticsPassed && serialReceiveDiagnosticsPassed;
 		const CHAR8* suiteResult = serialAndKernelDiagnosticsPassed
 			? u8"PASS"
-			: g_ahciInterruptDiagnosticExecuted ? u8"FAIL (see individual results)"
+			: storageInitializationResult.AhciInterruptDiagnosticExecuted ? u8"FAIL (see individual results)"
 			: u8"INCOMPLETE (AHCI MSI unavailable)";
 		WriteDiagnosticResult(console, u8"x64 kernel diagnostic suite", suiteResult);
 #endif
 		CRT_Terminate();
-		Kernel::System::Processes::KernelThreadId persistentWorkerId = 0;
-		const auto workerStatus = Kernel::System::Processes::ThreadManager::CreateKernelThread(
-			&PersistentKernelWorkerEntry, nullptr, &persistentWorkerId);
+		const auto workerStatus = Kernel::Startup::StartPersistentKernelWorker();
 		if (workerStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
 		{
-			WriteEarlyText(u8"[KERNEL] persistent worker initialization failed (status ");
-			WriteEarlyDecimal(static_cast<UINTN>(workerStatus));
-			WriteEarlyText(u8").\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[KERNEL] persistent worker initialization failed (status ");
+			Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(workerStatus));
+			Kernel::Startup::WriteEarlyText(u8").\r\n");
 #if defined(_DEBUG)
-			WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
+			Kernel::Startup::WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
 #endif
 			for (;;)
 				Kernel::System::Architecture::CpuArchitecture::Halt();
 		}
 		const auto schedulerStatus = Kernel::System::Processes::ThreadManager::Run();
-		WriteEarlyText(u8"[KERNEL] persistent scheduler returned unexpectedly (status ");
-		WriteEarlyDecimal(static_cast<UINTN>(schedulerStatus));
-		WriteEarlyText(u8").\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[KERNEL] persistent scheduler returned unexpectedly (status ");
+		Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(schedulerStatus));
+		Kernel::Startup::WriteEarlyText(u8").\r\n");
 #if defined(_DEBUG)
-		WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
+		Kernel::Startup::WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
 #endif
 		for (;;)
 			Kernel::System::Architecture::CpuArchitecture::Halt();

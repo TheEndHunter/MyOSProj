@@ -39,6 +39,7 @@ namespace Kernel::System
 	};
 
 	inline constexpr UINT32 KernelSerialUnknownFifoCapacity = 0xFFFFFFFFu;
+	inline constexpr UINTN KernelSerialReceiveBufferCapacity = 4096;
 
 	struct KernelSerialCapabilities
 	{
@@ -83,10 +84,14 @@ namespace Kernel::System
 		static KernelSerialStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static KernelSerialStatus InitializeReceive();
 		static KernelSerialStatus IsReceiveSupported(BOOLEAN* supported);
+		// TryReadByte polls the hardware FIFO; Read consumes bytes queued in the common receive buffer.
 		static KernelSerialStatus TryReadByte(UINT8* value, UINT8* errorFlags = nullptr);
+		static KernelSerialStatus EnqueueReceivedByte(UINT8 value, UINT8 errorFlags = 0);
+		static KernelSerialStatus EnqueueReceivedBytes(const UINT8* buffer, UINTN length, UINTN* bytesQueued);
 		static KernelSerialStatus Read(UINT8* buffer, UINTN capacity, UINTN* bytesRead);
 		static KernelSerialStatus ReadWithTimeout(UINT8* buffer, UINTN capacity, UINTN* bytesRead,
 			UINT64 timeoutMilliseconds);
+		static KernelSerialStatus GetReceiveBufferCapacity(UINTN* capacity);
 		static KernelSerialStatus GetAvailableBytes(UINTN* availableBytes);
 		static KernelSerialStatus EnableReceiveInterrupts();
 		static KernelSerialStatus DisableReceiveInterrupts();
