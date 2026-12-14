@@ -441,7 +441,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFIED",
+      "status": "VERIFICATION_REQUIRED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
@@ -533,14 +533,14 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PARTIAL",
+          "runtime": "PASS"
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
+          "implementation": "IMPLEMENTED",
           "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "runtime": "PARTIAL"
         }
       },
       "parityGaps": []
@@ -1523,14 +1523,14 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PARTIAL",
+          "runtime": "PASS"
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
+          "implementation": "IMPLEMENTED",
           "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "runtime": "PARTIAL"
         }
       },
       "parityGaps": []
@@ -1949,11 +1949,11 @@
           "implementation": "PARTIAL",
           "build": "PASS",
           "runtime": "PARTIAL",
-          "evidenceNote": "Reported cooperative and CPU-bound preemptive threads pass; equivalent full scheduler/context acceptance remains.",
+          "evidenceNote": "Current-source ARM64 Debug/Release builds pass. Eight independent QEMU TCG boots (two each for GICv2/v3 baseline/no-framebuffer) pass cooperative switching, stack quiescence/release, timer preemption and exception FP/SIMD/PSTATE diagnostics with identical source and image hashes per run. Historical GICv3 no-framebuffer capture 20261214-191512-264-4592ac87 failed two thread diagnostics and logged ELR=0; its passing retry used identical harness, source, Kernel.bin and EFI hashes, so no changed-script fix explains the retry. Eight current repeats pass, but the original failure cause/resolution remain unknown. ARM64 deferred-reschedule and scheduler-context state-preservation coverage remains incomplete.",
           "evidenceRef": {
-            "commit": "ee34755be56a2b364c2748ba5c59b6f18eef4022",
-            "document": "ARCHITECTURE_ROADMAP.md",
-            "type": "REPORTED_EXISTING_EVIDENCE"
+            "commit": "3b3eaafb361f5fc4666dc44cd9298fb3d8c470a6",
+            "document": "Tasks/S07-arm64-scheduler-runtime-validation.md",
+            "type": "CURRENT_SOURCE_RUN"
           }
         }
       },
@@ -1970,8 +1970,8 @@
           "feature": "Equivalent scheduler runtime coverage",
           "status": "UNVALIDATED",
           "followUpTask": "S07",
-          "acceptanceCriteria": "Run applicable cooperative/preemptive, timed-wait, join, capacity and state-preservation tests.",
-          "reason": "Initial ARM64 runtime pass does not cover full parity."
+          "acceptanceCriteria": "Resolve the retained thread-stack/cooperative failure; run ARM64 deferred-reschedule and scheduler-context DAIF/FPCR/FPSR/Q-register preservation checks; complete S07 acceptance.",
+          "reason": "The original GICv3 no-framebuffer capture failed two scheduler diagnostics and faulted at ELR=0; later retry and eight current-source repeats pass, but cause/resolution are unknown and ARM64 deferred/context-switch state coverage is incomplete."
         }
       ]
     },

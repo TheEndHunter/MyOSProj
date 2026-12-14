@@ -280,7 +280,11 @@ namespace Kernel
 					}
 #endif
 					if (fixture == nullptr)
+					{
+						Kernel::System::KTest::WriteResult(console, u8"optional F01 storage fixture",
+							u8"SKIP (not attached; fixture-backed checks not run)");
 						return TRUE;
+					}
 
 					const BlockIoStatus firstReadStatus = fixture->ReadBlocks(0, F01FirstReadBlockCount, g_f01ReadBuffer);
 					const BOOLEAN firstReadMatches = firstReadStatus == BlockIoStatus::Success &&

@@ -4,7 +4,7 @@
 
 **Prerequisites:** S01
 
-**Wave:** 4 | **Status:** Verification required / not assigned
+**Wave:** 4 | **Status:** Verification required / implementation in progress
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
 
@@ -19,13 +19,28 @@ Implement only the behavior specified below. Inspect these source areas first: p
 3. define cancellation, owner lifetime and shutdown
 4. reserve critical recovery capacity
 
+## Current implementation candidate
+
+- The common queue uses 32 preallocated records, two persistent workers and four recovery-reserved records. Normal and recovery work are bounded; recovery work is selected before normal pending work while preserving FIFO order within each priority.
+- Normal submission is limited to allocation-capable passive/syscall contexts. Interrupt submission is allocation-free, requires validated maskable-interrupt context, and only signals deferred worker execution.
+- Owner-scoped handles support query, completion wait, pending cancellation, owner cancellation and release. Owners must retain callback/context state until work is terminal and its handle is released.
+- Shutdown rejects new work, cancels pending work, allows running callbacks to finish, signals idle workers, waits for quiescence, and joins/releases workers during finalization.
+- Common diagnostics are invoked through the thread-manager diagnostic suite and are required by the x64/ARM64 regression harness. The interrupt-context diagnostic is synthetic; it does not establish hardware interrupt delivery.
+- The regression harness self-test passed after adding the S04 required markers. The Kernel project build passed for the x64 Debug image. Current x64 QEMU captures passed with all required common queue markers: `max` 162 PASS / 2 expected SKIP / 0 FAIL (`20261214-230913-273-max-4a3d9bee`) and `qemu64` 158 PASS / 6 expected SKIP / 0 FAIL (`20261214-230927-194-qemu64-eb8cd084`). Both included one optional F01 fixture SKIP; `max` also skipped invariant TSC, while `qemu64` had five supported-feature SKIPs. Image SHA-256: `6B4D77E28EA845A717C8FEF04F41EB71D637001F87A6A2217ED64ED1DF1C45F0`; `KernelWorkQueue.cpp`: `1727F6D5065E49AE62676255FAF3BE6DD9F16EB0DD3CAE69C2C70393E0924EDD`; `KernelWorkQueue.h`: `C3080EA1FEB4E57473CBAEDF28B459C4F2DBAE003B7C54E1F50FE117B684879D`.
+- The user supplied an ARM64 exception report (vector `0x4`, ESR `0x8600000F`) from an earlier run and later reported that all was working. No post-fix ARM64 build or matching capture/provenance is present in the workspace, so ARM64 runtime remains `PARTIAL` and is not promoted from that report. x64 Release and ARM64 Debug/Release builds and current-source ARM64 GICv2/GICv3 runtime remain outstanding. Keep all acceptance checkboxes open and S04 `VERIFICATION_REQUIRED`.
+
 
 ## Acceptance tests and evidence
 
-- [ ] Queue-full and cancellation tested, no lost wake or duplicate execution, callback runs outside locks/IRQ, no thread per job.
-- [ ] worker starvation test.
+- [ ] Fixed-capacity admission, recovery reserve and queue-full behavior are tested; the worker count remains bounded independently of job count.
+- [ ] Normal and interrupt submission context rules are tested; interrupt-originated callbacks run later in passive worker context.
+- [ ] Owner isolation, cancellation, terminal results, handle release, exactly-once execution, priority and FIFO behavior are tested.
+- [ ] Callback execution is outside the queue lock; idle enqueue/reset races do not lose wakeups.
+- [ ] Worker starvation remains bounded while both workers are occupied.
+- [ ] Shutdown cancels pending work, completes running callbacks, reaches quiescence and releases worker threads.
 
 - [ ] Existing applicable regression tests still pass; report exact commands and unavailable configurations.
+- [ ] x64 Debug/Release and ARM64 Debug/Release builds pass; both architecture runtime suites pass with identical common queue diagnostics.
 - [ ] Update relevant roadmap with implemented scope, actual evidence and remaining limitations; use completion report in agent contract.
 
 ## Execution and stop rules

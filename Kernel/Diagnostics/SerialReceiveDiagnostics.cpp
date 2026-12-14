@@ -18,9 +18,7 @@ namespace
 		UINTN activationBytesPolled = 0;
 		const KernelSerialStatus activationPollStatus = KernelSerial::ServiceReceive(
 			&activationBytesPolled);
-		if (activationPollStatus != KernelSerialStatus::Success &&
-			activationPollStatus != KernelSerialStatus::ReceiveBufferEmpty &&
-			activationPollStatus != KernelSerialStatus::ReceiveError)
+		if (!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(activationPollStatus))
 			return FALSE;
 		const auto activationStatus = KernelSerial::Read(&activationByte, 1, &activationBytesRead);
 		if (activationStatus == KernelSerialStatus::ReceiveBufferEmpty)
@@ -55,9 +53,7 @@ namespace
 			{
 				UINTN serviceBytes = 0;
 				const KernelSerialStatus serviceStatus = KernelSerial::ServiceReceive(&serviceBytes);
-				if (serviceStatus != KernelSerialStatus::Success &&
-					serviceStatus != KernelSerialStatus::ReceiveBufferEmpty &&
-					serviceStatus != KernelSerialStatus::ReceiveError)
+				if (!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(serviceStatus))
 				{
 					status = serviceStatus;
 					break;
@@ -196,6 +192,15 @@ namespace
 			input, capacity, &bytesQueued);
 		const BOOLEAN wrappedEnqueueCorrect = wrappedEnqueueStatus == KernelSerialStatus::ReceiveOverrun &&
 			bytesQueued == capacity - 6;
+		constexpr UINTN repeatedOverflowAttempts = 3;
+		BOOLEAN repeatedOverflowsCorrect = TRUE;
+		for (UINTN attempt = 0; attempt < repeatedOverflowAttempts; ++attempt)
+		{
+			const KernelSerialStatus overflowStatus = KernelSerial::EnqueueReceivedByte(
+				static_cast<UINT8>(0xD0u + attempt));
+			repeatedOverflowsCorrect = repeatedOverflowsCorrect &&
+				overflowStatus == KernelSerialStatus::ReceiveOverrun;
+		}
 		const auto wrappedReadStatus = KernelSerial::Read(output, capacity, &bytesRead);
 		const UINTN wrappedBytesRead = bytesRead;
 		BOOLEAN wrappedReadCorrect = wrappedReadStatus == KernelSerialStatus::Success && wrappedBytesRead == capacity;
@@ -218,12 +223,21 @@ namespace
 		Kernel::System::KernelSerialCapabilities capabilities{};
 		const auto capabilitiesStatus = KernelSerial::GetCapabilities(&capabilities);
 		const auto interruptEnableStatus = KernelSerial::EnableReceiveInterrupts();
+		const BOOLEAN serviceStatusClassificationCorrect =
+			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::Success) &&
+			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveBufferEmpty) &&
+			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveError) &&
+			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveOverrun) &&
+			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::DeviceError) &&
+			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveUnavailable) &&
+			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::UnsupportedDevice);
 
 		const BOOLEAN statisticsCorrect = statisticsAfterStatus == KernelSerialStatus::Success &&
 			statisticsAfter.BytesReceived - statisticsBefore.BytesReceived ==
-			static_cast<UINT64>(3 + capacity + capacity + 2) &&
-			statisticsAfter.DroppedBytes - statisticsBefore.DroppedBytes == 6 &&
-			statisticsAfter.SoftwareBufferOverruns - statisticsBefore.SoftwareBufferOverruns == 1 &&
+			static_cast<UINT64>(3 + capacity + capacity + repeatedOverflowAttempts + 2) &&
+			statisticsAfter.DroppedBytes - statisticsBefore.DroppedBytes == 6 + repeatedOverflowAttempts &&
+			statisticsAfter.SoftwareBufferOverruns - statisticsBefore.SoftwareBufferOverruns ==
+			1 + repeatedOverflowAttempts &&
 			statisticsAfter.HardwareOverruns - statisticsBefore.HardwareOverruns == 1 &&
 			statisticsAfter.ParityErrors - statisticsBefore.ParityErrors == 1 &&
 			statisticsAfter.ReceiveBufferHighWaterMark == capacity;
@@ -238,9 +252,10 @@ namespace
 			filled && availableAfterFillStatus == KernelSerialStatus::Success &&
 			availableAfterFill == capacity && prefixMatches &&
 			availableAfterPrefixStatus == KernelSerialStatus::Success && availableAfterPrefix == 6 &&
-			wrappedEnqueueCorrect && wrappedReadCorrect && errorByteCorrect &&
+			wrappedEnqueueCorrect && repeatedOverflowsCorrect && wrappedReadCorrect && errorByteCorrect &&
 			flushEnqueueStatus == KernelSerialStatus::Success && flushStatus == KernelSerialStatus::Success &&
 			finalAvailableStatus == KernelSerialStatus::Success && availableBytes == 0 && statisticsCorrect &&
+			serviceStatusClassificationCorrect &&
 			capabilitiesStatus == KernelSerialStatus::Success && !capabilities.ReceiveInterruptEnabled &&
 			interruptEnableStatus == KernelSerialStatus::InterruptUnavailable;
 		if (!passed)
@@ -258,7 +273,7 @@ namespace
 				availableAfterFill == capacity && prefixMatches &&
 				availableAfterPrefixStatus == KernelSerialStatus::Success &&
 				availableAfterPrefix == 6 ? 0 : 1ull << 5;
-			failureMask |= wrappedEnqueueCorrect && wrappedReadCorrect ? 0 : 1ull << 6;
+			failureMask |= wrappedEnqueueCorrect && repeatedOverflowsCorrect && wrappedReadCorrect ? 0 : 1ull << 6;
 			failureMask |= errorByteCorrect ? 0 : 1ull << 7;
 			failureMask |= flushEnqueueStatus == KernelSerialStatus::Success &&
 				flushStatus == KernelSerialStatus::Success && finalAvailableStatus == KernelSerialStatus::Success &&
@@ -267,6 +282,7 @@ namespace
 			failureMask |= capabilitiesStatus == KernelSerialStatus::Success &&
 				!capabilities.ReceiveInterruptEnabled &&
 				interruptEnableStatus == KernelSerialStatus::InterruptUnavailable ? 0 : 1ull << 10;
+			failureMask |= serviceStatusClassificationCorrect ? 0 : 1ull << 11;
 			KTest::WriteDiagnosticText(console, u8"serial receive ring failure mask:");
 			KTest::WriteDiagnosticHex64(console, failureMask);
 			KTest::WriteDiagnosticText(console, u8"serial receive ring wrap status/queued/read/count:");
@@ -274,6 +290,15 @@ namespace
 			KTest::WriteDiagnosticHex64(console, bytesQueued);
 			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(wrappedReadStatus));
 			KTest::WriteDiagnosticHex64(console, wrappedBytesRead);
+			KTest::WriteDiagnosticText(console, u8"serial receive ring capacity/fill/prefix/remaining:");
+			KTest::WriteDiagnosticHex64(console, capacity);
+			KTest::WriteDiagnosticHex64(console, availableAfterFill);
+			KTest::WriteDiagnosticHex64(console, prefixBytesRead);
+			KTest::WriteDiagnosticHex64(console, availableAfterPrefix);
+		}
+		if (statisticsBeforeStatus == KernelSerialStatus::Success &&
+			statisticsAfterStatus == KernelSerialStatus::Success)
+		{
 			KTest::WriteDiagnosticText(console, u8"serial receive ring byte-count/dropped/overruns/high-water deltas:");
 			KTest::WriteDiagnosticHex64(console,
 				statisticsAfter.BytesReceived - statisticsBefore.BytesReceived);
@@ -281,11 +306,7 @@ namespace
 			KTest::WriteDiagnosticHex64(console,
 				statisticsAfter.SoftwareBufferOverruns - statisticsBefore.SoftwareBufferOverruns);
 			KTest::WriteDiagnosticHex64(console, statisticsAfter.ReceiveBufferHighWaterMark);
-			KTest::WriteDiagnosticText(console, u8"serial receive ring capacity/fill/prefix/remaining:");
-			KTest::WriteDiagnosticHex64(console, capacity);
-			KTest::WriteDiagnosticHex64(console, availableAfterFill);
-			KTest::WriteDiagnosticHex64(console, prefixBytesRead);
-			KTest::WriteDiagnosticHex64(console, availableAfterPrefix);
+			KTest::WriteDiagnosticText(console, u8"\r\n");
 		}
 		KTest::WriteResult(console,
 			u8"serial receive ring ordering, wraparound, overflow and statistics",
@@ -356,6 +377,23 @@ namespace
 			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
 	};
 
+	struct ConcurrentBlockingReadDiagnosticState
+	{
+		UINT8 FirstByte = 0;
+		UINT8 SecondByte = 0;
+		UINTN FirstBytesRead = 0;
+		UINTN SecondBytesRead = 0;
+		Kernel::System::KernelSerialStatus FirstReadStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::KernelSerialStatus SecondReadStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::KernelSerialStatus EnqueueStatus = Kernel::System::KernelSerialStatus::DeviceError;
+	};
+
+	struct ConcurrentBlockingReadArgument
+	{
+		ConcurrentBlockingReadDiagnosticState* State = nullptr;
+		BOOLEAN FirstReader = FALSE;
+	};
+
 	void RepeatedBlockingReadEntry(VOID_PTR argument)
 	{
 		auto* state = static_cast<RepeatedBlockingReadDiagnosticState*>(argument);
@@ -378,6 +416,26 @@ namespace
 		state->ProducerWaitStatus = Kernel::System::Processes::ThreadManager::WaitForEventFor(
 			state->FirstReadCompleted, 500);
 		state->SecondEnqueueStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(0x32);
+	}
+
+	void ConcurrentBlockingReadEntry(VOID_PTR argument)
+	{
+		auto* reader = static_cast<ConcurrentBlockingReadArgument*>(argument);
+		if (reader == nullptr || reader->State == nullptr)
+			return;
+		auto& state = *reader->State;
+		UINT8* byte = reader->FirstReader ? &state.FirstByte : &state.SecondByte;
+		UINTN* bytesRead = reader->FirstReader ? &state.FirstBytesRead : &state.SecondBytesRead;
+		Kernel::System::KernelSerialStatus* readStatus = reader->FirstReader
+			? &state.FirstReadStatus : &state.SecondReadStatus;
+		*readStatus = Kernel::System::KernelSerial::ReadWithTimeout(byte, 1, bytesRead, 500);
+	}
+
+	void ConcurrentBlockingReadProducerEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<ConcurrentBlockingReadDiagnosticState*>(argument);
+		if (state != nullptr)
+			state->EnqueueStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(0x41);
 	}
 
 	struct BlockingReadBoundaryState
@@ -524,13 +582,76 @@ namespace
 			repeatedState.SecondReadStatus == KernelSerialStatus::Success && repeatedState.SecondBytesRead == 1 &&
 			repeatedState.SecondByte == 0x32 && readerReleaseStatus == ThreadManagerStatus::Success &&
 			producerReleaseStatus == ThreadManagerStatus::Success;
-		KTest::WriteResult(console, u8"serial blocking read handles repeated wake and retry",
-			repeatedPassed ? u8"PASS" : u8"FAIL");
 		const KernelSerialStatus cleanupFlushStatus = KernelSerial::FlushReceiveBuffer();
 
+		const KernelSerialStatus concurrentFlushStatus = KernelSerial::FlushReceiveBuffer();
+		ConcurrentBlockingReadDiagnosticState concurrentState{};
+		ConcurrentBlockingReadArgument firstReader{ &concurrentState, TRUE };
+		ConcurrentBlockingReadArgument secondReader{ &concurrentState, FALSE };
+		KernelThreadId firstReaderThreadId = 0;
+		KernelThreadId secondReaderThreadId = 0;
+		KernelThreadId concurrentProducerThreadId = 0;
+		const ThreadManagerStatus firstReaderCreateStatus = ThreadManager::CreateKernelThread(
+			&ConcurrentBlockingReadEntry, &firstReader, &firstReaderThreadId);
+		const ThreadManagerStatus secondReaderCreateStatus = firstReaderCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ConcurrentBlockingReadEntry, &secondReader, &secondReaderThreadId)
+			: firstReaderCreateStatus;
+		const ThreadManagerStatus concurrentProducerCreateStatus = secondReaderCreateStatus ==
+			ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&ConcurrentBlockingReadProducerEntry, &concurrentState,
+				&concurrentProducerThreadId)
+			: secondReaderCreateStatus;
+		const BOOLEAN concurrentThreadsCreated = firstReaderThreadId != 0 || secondReaderThreadId != 0 ||
+			concurrentProducerThreadId != 0;
+		const ThreadManagerStatus concurrentRunStatus = concurrentThreadsCreated
+			? ThreadManager::Run() : concurrentProducerCreateStatus;
+		KernelThreadInformation firstReaderInformation{}, secondReaderInformation{}, concurrentProducerInformation{};
+		const ThreadManagerStatus firstReaderInformationStatus = firstReaderThreadId != 0
+			? ThreadManager::GetInformation(firstReaderThreadId, &firstReaderInformation) : firstReaderCreateStatus;
+		const ThreadManagerStatus secondReaderInformationStatus = secondReaderThreadId != 0
+			? ThreadManager::GetInformation(secondReaderThreadId, &secondReaderInformation) : secondReaderCreateStatus;
+		const ThreadManagerStatus concurrentProducerInformationStatus = concurrentProducerThreadId != 0
+			? ThreadManager::GetInformation(concurrentProducerThreadId, &concurrentProducerInformation)
+			: concurrentProducerCreateStatus;
+		const ThreadManagerStatus firstReaderReleaseStatus = firstReaderInformationStatus ==
+			ThreadManagerStatus::Success && firstReaderInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(firstReaderThreadId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus secondReaderReleaseStatus = secondReaderInformationStatus ==
+			ThreadManagerStatus::Success && secondReaderInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(secondReaderThreadId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus concurrentProducerReleaseStatus = concurrentProducerInformationStatus ==
+			ThreadManagerStatus::Success && concurrentProducerInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(concurrentProducerThreadId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN firstReaderReceivedByte = concurrentState.FirstReadStatus == KernelSerialStatus::Success &&
+			concurrentState.FirstBytesRead == 1 && concurrentState.FirstByte == 0x41;
+		const BOOLEAN secondReaderReceivedByte = concurrentState.SecondReadStatus == KernelSerialStatus::Success &&
+			concurrentState.SecondBytesRead == 1 && concurrentState.SecondByte == 0x41;
+		const BOOLEAN firstReaderTimedOut = concurrentState.FirstReadStatus == KernelSerialStatus::ReceiveTimeout &&
+			concurrentState.FirstBytesRead == 0;
+		const BOOLEAN secondReaderTimedOut = concurrentState.SecondReadStatus == KernelSerialStatus::ReceiveTimeout &&
+			concurrentState.SecondBytesRead == 0;
+		const BOOLEAN exactlyOneReaderReceivedByte =
+			(firstReaderReceivedByte && secondReaderTimedOut) ||
+			(secondReaderReceivedByte && firstReaderTimedOut);
+		const BOOLEAN concurrentReadersPassed = concurrentFlushStatus == KernelSerialStatus::Success &&
+			concurrentProducerCreateStatus == ThreadManagerStatus::Success &&
+			concurrentRunStatus == ThreadManagerStatus::Success &&
+			concurrentState.EnqueueStatus == KernelSerialStatus::Success && exactlyOneReaderReceivedByte &&
+			firstReaderInformationStatus == ThreadManagerStatus::Success &&
+			secondReaderInformationStatus == ThreadManagerStatus::Success &&
+			concurrentProducerInformationStatus == ThreadManagerStatus::Success &&
+			firstReaderReleaseStatus == ThreadManagerStatus::Success &&
+			secondReaderReleaseStatus == ThreadManagerStatus::Success &&
+			concurrentProducerReleaseStatus == ThreadManagerStatus::Success;
+		const KernelSerialStatus concurrentCleanupFlushStatus = KernelSerial::FlushReceiveBuffer();
+		const BOOLEAN blockingReadWakeAndConcurrencyPassed = repeatedPassed && concurrentReadersPassed;
+		KTest::WriteResult(console, u8"serial blocking read handles repeated wake and retry",
+			blockingReadWakeAndConcurrencyPassed ? u8"PASS" : u8"FAIL");
+
 		return zeroTimeoutPassed && timeoutPassed && clockFailurePassed && timerFailurePassed &&
-			invalidContextStatus == KernelSerialStatus::InvalidExecutionContext && boundaryPassed && repeatedPassed &&
-			cleanupFlushStatus == KernelSerialStatus::Success;
+			invalidContextStatus == KernelSerialStatus::InvalidExecutionContext && boundaryPassed &&
+			blockingReadWakeAndConcurrencyPassed && cleanupFlushStatus == KernelSerialStatus::Success &&
+			concurrentCleanupFlushStatus == KernelSerialStatus::Success;
 	}
 }
 

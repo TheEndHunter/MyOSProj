@@ -195,6 +195,7 @@
     <ClInclude Include="System\Architecture\CpuArchitecture.h" />
     <ClInclude Include="System\Processes\SecurityManager.h" />
     <ClInclude Include="System\Synchronization\IrqSpinLock.h" />
+    <ClInclude Include="System\Synchronization\KernelWorkQueue.h" />
     <ClInclude Include="System\Synchronization\Preemption.h" />
     <ClInclude Include="System\Synchronization\SpinLock.h" />
     <ClInclude Include="System\Time\KernelClock.h" />
@@ -272,6 +273,7 @@
     <ClCompile Include="System\Processes\ThreadManager.cpp" />
     <ClCompile Include="System\Architecture\CpuArchitecture.cpp" />
     <ClCompile Include="System\Processes\SecurityManager.cpp" />
+    <ClCompile Include="System\Synchronization\KernelWorkQueue.cpp" />
     <ClCompile Include="System\Time\KernelClock.cpp" />
   </ItemGroup>
   <ItemGroup>

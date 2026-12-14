@@ -982,3 +982,35 @@ The KR24/KR26/KR27 records were recovered from a saved diff. KR28–KR32 summari
 - `Kernel/Kernel.h` remains byte-identical: SHA-256 `B46DFBAAA4710CA74880FC1DB4B1EE28DFFDC51358F56A5F927C1F0B781F03CF`, Git blob `e9de078ecc9e5e6bcf6fc20f97911edb87255cb9`. `Kernel/KTest/KTest.cpp` remains unchanged: SHA-256 `DBAA90C06601A6CF9E978AD8F8B1703AB9A60B7B1008A0F3476EC996A3E9473B`, Git blob `29726a146b0de7f0c117cf8cfee1baa17bd8253d`. No canonical manifest task was changed.
 - `Kernel.bin` SHA-256: x64 Debug `67C002552467F54DCF60F25434065197852633895C033BB624AC641376B72AB8`; x64 Release `CC5E99EF3E2444FB4CFEC02A3BD93176E38CC3A5B34BE10DFF8A26DDF63361E6`; ARM64 Debug `B79019233399CC178A1418E118E84C6BD76BBDBEB640C13E1F09C2DA33B3B1D3`; ARM64 Release `7C6F5520ECFDA01C64857021E950F1371F56D2FBD3FE234CEB0B11F5C7A941D0`.
 - KR33 is PASS for its shared x64/ARM64 scope. No new parity gaps or follow-up task IDs were introduced. No commit or push was made; stop after KR33.
+
+## KR34 checkpoint — final diagnostic and source-ownership closure — PASS
+
+### Scope and ownership
+
+- Removed the unused, empty root-level `Startup/StorageInitialization.cpp/.h`; the populated `Kernel/Startup/StorageInitialization.cpp/.h` remains. `Kernel.cpp` remains the startup and diagnostic coordinator; its unused checked-arithmetic include and empty trailing namespace were removed. No broad structural refactor was undertaken, and `Kernel/Kernel.h` remains byte-for-byte identical to HEAD.
+- Renamed the shared interrupt registry diagnostic from `X64IrqSpinLockDiagnostics.cpp/.h` to `InterruptRegistryDiagnostics.cpp/.h`. Its function signature, implementation, test names and output are unchanged; each new file is registered exactly once in `Kernel/Kernel.vcxproj`.
+- The common diagnostic aggregate includes F01 and contributes to both x64 and ARM64 suite results. An absent optional fixture emits an explicit non-fatal SKIP; a fixture-backed failure propagates to the aggregate. Dedicated F01 runs still require actual fixture evidence. Common diagnostics were not duplicated.
+
+### Native build and harness evidence — PASS
+
+- Native Visual Studio MSBuild 18.14.0 passed x64 Debug/Release and ARM64 Debug/Release. The deliberate-fault Debug builds also passed; normal x64 and ARM64 Debug images were rebuilt without the opt-in fault macros afterward. The regression harness self-test passed. Existing D9025 and LNK4210 warnings remain.
+- Debug runtime used QEMU/QemuRunner TCG with one virtual CPU. Physical hardware and SMP are not validated.
+
+### Ordinary runtime and complete ordered-sequence comparison — PASS
+
+Each KR34 sequence below is byte-for-byte identical to its prior reference after removing only the newly intentional `[KTEST] optional F01 storage fixture: SKIP (not attached; fixture-backed checks not run)` marker. The previous/current result counts are shown as PASS/SKIP/FAIL; the sequence hash is SHA-256 over the normalized ordered KTEST lines.
+
+| Profile | Previous → KR34 PASS/SKIP/FAIL | KR34 capture | Normalized ordered KTEST entries / SHA-256 |
+|---|---:|---|---|
+| x64 max | 154/1/0 → 154/2/0 | `20261214-220803-275-max-1c56fb46` | 159 / `2073093960057207976C56D36FADA15A75D0B5C720938B4552CF62DAB07A828D` |
+| x64 qemu64 | 150/5/0 → 150/6/0 | `20261214-220820-083-qemu64-7985f024` | 159 / `B7CD43394209819C8D287F643E774BA400C9AD26E7BF0FFDD3409E724A9D9315` |
+| ARM64 GICv2 baseline | 114/0/0 → 114/1/0 | `arm64-baseline-gicv2-20261214-220840-455-4f15f58c` | 115 / `A85ED94E4C5540CDBE043D7BF11C7A4D82D83D56BEF743ADA27162DB6453806A` |
+| ARM64 GICv2 no-framebuffer | 113/0/0 → 113/1/0 | `arm64-no-framebuffer-gicv2-20261214-220843-444-a2437f99` | 114 / `3D72E0838F2B3FDAE1976DCAAC09FBDE62D7B8BC977C4687FA49EF89580452B3` |
+| ARM64 GICv3 baseline | 114/0/0 → 114/1/0 | `arm64-baseline-gicv3-20261214-220850-865-dba42d23` | 115 / `326B48D91B0C87911030794E960132D94A136DA72757124219B0EF9414BB07BF` |
+| ARM64 GICv3 no-framebuffer | 113/0/0 → 113/1/0 | `arm64-no-framebuffer-gicv3-20261214-220853-436-b4fe9b44` | 114 / `2F569294986B7CC306B2D951027AA0FEE06B12BCC0213D5ACDE84EB771ABA004` |
+
+- Dedicated F01 fixture profiles passed with real fixtures: x64 max/qemu64 `158/1/0` and `154/5/0`; ARM64 GICv3 baseline/no-framebuffer `117/0/0` and `116/0/0`. All captures retained the fixture-backed PASS markers.
+- Scripted serial input passed on x64 (`155/2/0`, capture `serial-input-x64-20261214-220900-954-0953ba9c`) and on the unchanged ARM64 retry (`115/1/0`, capture `serial-input-ARM64-20261214-220952-604-ea705950`); both observed exact guest echo, concurrent serial logging, clean stream forwarding, and owned-process stop. Both required forced runner cleanup; graceful runner exit was not established.
+- The first ARM64 serial-input attempt is retained as a reliability finding: `66/1/1`, capture `serial-input-ARM64-20261214-220924-980-f6eab681`, failed `[KTEST] thread join waits for target completion`. Its source and image hashes match the passing retry; the cause is unknown. The retry does not erase the failure.
+- Existing deliberate-fault profiles passed: x64 max observed the expected page fault (`99/2/0`, capture `20261214-221118-699-max-604a5dc2`); ARM64 GICv3 baseline observed the expected vector-4 lower-guard fault (`103/1/0`, capture `arm64-baseline-gicv3-20261214-221154-769-da9e3861`).
+- KR34 is closed for its shared x64/ARM64 scope. No new parity gap or follow-up task was introduced. The ARM64 thread-join reliability observation remains open; QEMU/QemuRunner transport success is not evidence of graceful runner shutdown. No commit or push was made.

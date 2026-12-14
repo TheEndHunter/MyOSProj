@@ -28,6 +28,20 @@ namespace Kernel::System
 		Cancelled
 	};
 
+	constexpr BOOLEAN IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus status)
+	{
+		switch (status)
+		{
+		case KernelSerialStatus::Success:
+		case KernelSerialStatus::ReceiveBufferEmpty:
+		case KernelSerialStatus::ReceiveError:
+		case KernelSerialStatus::ReceiveOverrun:
+			return TRUE;
+		default:
+			return FALSE;
+		}
+	}
+
 	enum class KernelSerialReceiveError : UINT8
 	{
 		None = 0,

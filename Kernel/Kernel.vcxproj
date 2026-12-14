@@ -219,7 +219,7 @@
     <ClCompile Include="Diagnostics\X64CapabilityDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64SyscallDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64CpuContextDiagnostics.cpp" />
-    <ClCompile Include="Diagnostics\X64IrqSpinLockDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\InterruptRegistryDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\SerialReceiveDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\SchedulerStackDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\TimedWaitDiagnostics.cpp" />
@@ -268,7 +268,7 @@
     <ClInclude Include="Diagnostics\X64CapabilityDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64SyscallDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64CpuContextDiagnostics.h" />
-    <ClInclude Include="Diagnostics\X64IrqSpinLockDiagnostics.h" />
+    <ClInclude Include="Diagnostics\InterruptRegistryDiagnostics.h" />
     <ClInclude Include="Diagnostics\SerialReceiveDiagnostics.h" />
     <ClInclude Include="Diagnostics\SchedulerStackDiagnostics.h" />
     <ClInclude Include="Diagnostics\TimedWaitDiagnostics.h" />

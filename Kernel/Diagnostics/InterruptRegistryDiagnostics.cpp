@@ -1,4 +1,4 @@
-#include "X64IrqSpinLockDiagnostics.h"
+#include "InterruptRegistryDiagnostics.h"
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>

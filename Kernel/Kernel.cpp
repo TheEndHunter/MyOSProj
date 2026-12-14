@@ -2,6 +2,7 @@
 
 #include "TypeDefs.h"
 #include "Kernel.h"
+
 #include "Startup\ConsoleInitialization.h"
 #include "Startup\EarlyBootServices.h"
 #include "Startup\GuardedEntryStacks.h"
@@ -10,9 +11,10 @@
 #include "Startup\PersistentKernelExecution.h"
 #include "Startup\ProcessorInitialization.h"
 #include "Startup\StorageInitialization.h"
+
 #include "KTest/KTest.h"
 #include<CRT/CRT_Stubs.h>
-#include <LibCommon/CheckedArithmetic.h>
+
 #include <System/Boot/BootInformation.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
@@ -30,8 +32,10 @@
 #include <System/Processes/SecurityManager.h>
 #include <System/Architecture/CpuArchitecture.h>
 #include <System/Architecture/CpuManager.h>
+#include <System/Synchronization/KernelWorkQueue.h>
 #include <System/Synchronization/Preemption.h>
 #include <System/Time/KernelClock.h>
+
 #include "Diagnostics/FreestandingRuntimeDiagnostics.h"
 #include "Diagnostics/StorageDiagnostics.h"
 #include "Diagnostics/FilesystemDiagnostics.h"
@@ -41,7 +45,7 @@
 #include "Diagnostics/SerialReceiveDiagnostics.h"
 #include "Diagnostics/X64SyscallDiagnostics.h"
 #include "Diagnostics/X64CpuContextDiagnostics.h"
-#include "Diagnostics/X64IrqSpinLockDiagnostics.h"
+#include "Diagnostics/InterruptRegistryDiagnostics.h"
 #include "Diagnostics/X64LocalTimerDiagnostics.h"
 #include "Diagnostics/TimedWaitDiagnostics.h"
 #include "Diagnostics/ThreadManagerDiagnostics.h"
@@ -53,6 +57,7 @@
 #include "Diagnostics/X64AddressSpaceDiagnostics.h"
 #include "Diagnostics/X64GuardedEntryStackDiagnostics.h"
 #include "Diagnostics/X64CapabilityDiagnostics.h"
+
 #if defined(_DEBUG)
 static BOOLEAN g_freestandingRuntimeDiagnosticsPassed = FALSE;
 static BOOLEAN g_timedWaitDiagnosticsPassed = FALSE;
@@ -767,7 +772,18 @@ namespace kernel
 			: u8"INCOMPLETE (AHCI MSI unavailable)";
 		WriteDiagnosticResult(console, u8"x64 kernel diagnostic suite", suiteResult);
 #endif
-		CRT_Terminate();
+		const auto workQueueStatus = Kernel::System::Synchronization::KernelWorkQueue::Initialize();
+		if (workQueueStatus != Kernel::System::Synchronization::KernelWorkQueueStatus::Success)
+		{
+			Kernel::Startup::WriteEarlyText(u8"[KERNEL] bounded work-queue initialization failed (status ");
+			Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(workQueueStatus));
+			Kernel::Startup::WriteEarlyText(u8").\r\n");
+#if defined(_DEBUG)
+			WriteEarlyDiagnosticResult(u8"kernel work queue production initialization", u8"FAIL");
+#endif
+			for (;;)
+				Kernel::System::Architecture::CpuArchitecture::Halt();
+		}
 		const auto workerStatus = Kernel::Startup::StartPersistentKernelWorker();
 		if (workerStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
 		{
@@ -780,6 +796,11 @@ namespace kernel
 			for (;;)
 				Kernel::System::Architecture::CpuArchitecture::Halt();
 		}
+		const auto  threadManagerStatus = Kernel::System::Processes::ThreadManager::Initialize();
+		Kernel::Startup::WriteEarlyText(u8"[KERNEL] Thread Manager Init Status: (status ");
+		Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(threadManagerStatus));
+		Kernel::Startup::WriteEarlyText(u8").\r\n");
+
 		const auto schedulerStatus = Kernel::System::Processes::ThreadManager::Run();
 		Kernel::Startup::WriteEarlyText(u8"[KERNEL] persistent scheduler returned unexpectedly (status ");
 		Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(schedulerStatus));
@@ -787,12 +808,12 @@ namespace kernel
 #if defined(_DEBUG)
 		Kernel::Startup::WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
 #endif
+
+		
+
+		// The kernel CRT must outlive diagnostics and persistent services.
+		CRT_Terminate();
 		for (;;)
 			Kernel::System::Architecture::CpuArchitecture::Halt();
 	}
-}
-
-namespace
-{
-
 }

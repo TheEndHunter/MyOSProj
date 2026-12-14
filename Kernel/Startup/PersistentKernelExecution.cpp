@@ -20,9 +20,7 @@ namespace
 			{
 				const auto receiveStatus = Kernel::System::KernelSerial::ServiceReceive(&receivedBytes);
 				const BOOLEAN receiveServicePassed =
-					receiveStatus == Kernel::System::KernelSerialStatus::Success ||
-					receiveStatus == Kernel::System::KernelSerialStatus::ReceiveBufferEmpty ||
-					receiveStatus == Kernel::System::KernelSerialStatus::ReceiveError;
+					Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(receiveStatus);
 				if (!receiveServiceDiagnosticReported ||
 					(!receiveServicePassed && !receiveServiceFailureReported))
 				{
