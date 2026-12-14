@@ -11,9 +11,12 @@ namespace Kernel::System::Diagnostics
 {
 using Kernel::System::KTest::WriteResult;
 
-BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console)
+BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console, UINT64* userAddressBase)
 {
 	using namespace Kernel::Memory;
+	if (userAddressBase == nullptr)
+		return FALSE;
+	*userAddressBase = 0;
 	AddressSpace firstAddressSpace;
 	AddressSpace secondAddressSpace;
 	const BOOLEAN firstCreated = VirtualMemoryManager::CreateAddressSpace(firstAddressSpace) ==
@@ -30,6 +33,8 @@ BOOLEAN RunArm64VirtualMemoryDiagnostics(Console& console)
 	if (secondPageAllocated) *static_cast<volatile UINT8*>(secondPage.GetAddress()) = 0xA5;
 	const UINT64 firstBase = firstCreated ? firstAddressSpace.GetUserAddressBase() : 0;
 	const UINT64 secondBase = secondCreated ? secondAddressSpace.GetUserAddressBase() : 0;
+	if (firstCreated)
+		*userAddressBase = firstBase;
 	const VirtualMemoryStatus firstMapStatus = firstPageAllocated
 		? VirtualMemoryManager::MapUserPage(firstAddressSpace, firstBase,
 			static_cast<UserPage&&>(firstPage), PagePermissions::None) : VirtualMemoryStatus::OutOfMemory;

@@ -5,7 +5,7 @@
 
 namespace Kernel::System::Diagnostics
 {
-#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
-	BOOLEAN RunX64IrqSpinLockDiagnostics(Console& console);
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+	BOOLEAN RunInterruptRegistryDiagnostics(Console& console);
 #endif
 }

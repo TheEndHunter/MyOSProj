@@ -441,7 +441,7 @@
         "B01"
       ],
       "wave": 2,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#L01"
@@ -6511,21 +6511,19 @@
       "file": "Tasks/SER02-x64-polling-serial-reception.md",
       "prerequisites": ["SER01"],
       "wave": 6,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": ["Tasks/SER02-x64-polling-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/IO/KernelSerialX64.inc", "LibKernel/System/Interrupts/InterruptStubsX64.asm", "Kernel/Kernel.cpp", "Tests/run-kernel-regression.ps1"],
       "parityRequired": true,
       "architectureScope": "paired_backend",
       "requiredArchitectures": ["x64"],
       "architectureStatus": {
-        "x64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "IMPLEMENTED_UNVALIDATED", "evidenceNote": "Native x64 Debug/Release and shared ARM64 Debug/Release builds pass. Current-source QEMU max and qemu64 captures 20261211-193106-194-max-84a081c6 and 20261211-193121-421-qemu64-1c1f63ba pass (127/1/0 and 123/5/0); empty receive and API validation pass. GetAvailableBytes/Flush/GetStatistics remain unavailable until SER04; host-injected bytes, full duplex and hardware-error injection remain unvalidated pending SER05/SER06."},
+        "x64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native MSBuild 18.14.0-1.26580.1 x64 Debug/Release and ARM64 Debug/Release rebuilds pass. x64 QEMU TCG max/qemu64 pass (147/1/0 and 143/5/0; 20261214-210350-754-max-a3b31447, 20261214-210406-073-qemu64-1303e64f). Debug tests decode every 16550 LSR error bit and verify accounting. Scripted Stdio input/echo passes (148/1/0; serial-input-x64-20261214-210447-697-3e4498fd). Harness self-test passes; physical UART error injection, physical hardware and SMP are not validated."},
         "ARM64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"}
       },
       "parityRelatedTasks": ["SER01", "SER03", "SER06"],
       "parityScopeNote": "16550-compatible COM1 polling backend only; ARM64 backend is tracked by SER03 and the shared serial_phase1 gate.",
-      "parityGaps": [
-        {"architecture": "ARM64", "feature": "Polling serial receive backend", "status": "PENDING", "followUpTask": "SER03", "acceptanceCriteria": "Implement and validate equivalent PL011 receive behavior under the common SER01 API.", "reason": "Architecture-specific UART mechanisms are split into paired backend tasks."}
-      ]
+      "parityGaps": []
     },
     {
       "id": "SER03",
@@ -6533,7 +6531,7 @@
       "file": "Tasks/SER03-arm64-polling-serial-reception.md",
       "prerequisites": ["SER01"],
       "wave": 6,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": ["Tasks/SER03-arm64-polling-serial-reception.md", "LibKernel/System/IO/KernelSerial.cpp", "LibKernel/System/Boot/DeviceTree.cpp", "LibKernel/System/Memory/VirtualMemoryManagerARM64.cpp", "Kernel/Kernel.cpp", "Tests/run-kernel-regression.ps1"],
       "parityRequired": true,
@@ -6541,13 +6539,11 @@
       "requiredArchitectures": ["ARM64"],
       "architectureStatus": {
         "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
-        "ARM64": {"implementation": "IMPLEMENTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED", "evidenceNote": "PL011 polling receive and shared KTest/harness marker are implemented. Current-source x64 max/qemu64 captures pass the shared diagnostic. Visual Studio run_build succeeded without reporting its selected configuration; the ARM64 Debug image remains at the previously recorded hash, so no current-source ARM64 build is counted. Native MSBuild.exe is absent from the command environment and dotnet MSBuild lacks Microsoft.Cpp.Default.props. ARM64 Debug/Release builds and GICv2/v3 captures remain pending."}
+        "ARM64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native MSBuild 18.14.0-1.26580.1 ARM64 Debug/Release and x64 Debug/Release rebuilds pass. Current-source Visual Studio QemuRunner TCG GICv2 baseline/no-framebuffer pass (107/0/0, 106/0/0; arm64-baseline-gicv2-20261214-210424-391-c860f1ce, arm64-no-framebuffer-gicv2-20261214-210429-492-963e3f4c); GICv3 baseline/no-framebuffer pass (107/0/0, 106/0/0; arm64-baseline-gicv3-20261214-210435-758-8a50550c, arm64-no-framebuffer-gicv3-20261214-210440-193-de821333). Debug tests decode PL011 DR/RSR errors and reject missing/malformed descriptions without MMIO. Scripted Stdio input/echo passes (108/0/0; serial-input-ARM64-20261214-210508-928-41045789). Harness self-test passes; physical UART error injection, physical hardware and SMP are not validated."}
       },
       "parityRelatedTasks": ["SER01", "SER02", "SER06"],
       "parityScopeNote": "Firmware-discovered PL011 polling backend only; x64 backend is tracked by SER02 and the shared serial_phase1 gate.",
-      "parityGaps": [
-        {"architecture": "x64", "feature": "Polling serial receive backend", "status": "PENDING", "followUpTask": "SER02", "acceptanceCriteria": "Implement and validate equivalent COM1 receive behavior under the common SER01 API.", "reason": "Architecture-specific UART mechanisms are split into paired backend tasks."}
-      ]
+      "parityGaps": []
     },
     {
       "id": "SER04",
@@ -6575,15 +6571,15 @@
       "file": "Tasks/SER05-qemurunner-interactive-serial-input.md",
       "prerequisites": ["B02", "B09"],
       "wave": 6,
-      "status": "NOT_STARTED",
+      "status": "VERIFIED",
       "kind": "new",
       "source_documents": ["Tasks/SER05-qemurunner-interactive-serial-input.md", "QemuManager/Program.cs", "QemuManager/QEMU.cs", "Tests/run-kernel-regression.ps1"],
       "parityRequired": true,
       "architectureScope": "platform_scoped",
       "requiredArchitectures": ["x64", "ARM64"],
       "architectureStatus": {
-        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
-        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+        "x64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native Kernel Debug/Release and QemuRunner Debug/Release builds pass. QEMU TCG Stdio capture serial-input-x64-20261214-203528-427-3fd34d8e passes (146/1/0): exact guest echo, concurrent serial log, full suite, persistent worker and clean stream cancellation. Current-source non-interactive max 20261214-203558-157-max-e6d71af6 and qemu64 20261214-203614-016-qemu64-a8a43daf pass (145/1/0 and 141/5/0; all skips expected unsupported features). The receive diagnostic passes after draining and preserving pending UART bytes. Physical UART is unvalidated; harness stopped only its identified QEMU child after Ctrl+A-X was ineffective with redirected stdio."},
+        "ARM64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native Kernel Debug/Release and QemuRunner Debug/Release builds pass. QEMU TCG Stdio capture serial-input-ARM64-20261214-203528-427-51b124aa passes (74/0/0): exact guest echo, concurrent serial log, full suite, persistent worker and clean stream cancellation. Current-source GICv3 baseline arm64-baseline-gicv3-20261214-203558-335-f3117345 and no-framebuffer arm64-no-framebuffer-gicv3-20261214-203602-602-31680ccf pass (73/0/0 and 72/0/0). The shared receive diagnostic passes after draining and preserving pending UART bytes. Physical UART is unvalidated; harness stopped only its identified QEMU child after Ctrl+A-X was ineffective with redirected stdio."}
       },
       "parityRelatedTasks": ["B02", "B09", "SER06"],
       "parityScopeNote": "Windows Visual Studio QemuRunner host tooling; automated guest transport must be exercised for both x64 and ARM64 while retaining each existing capture workflow.",
@@ -6595,15 +6591,15 @@
       "file": "Tasks/SER06-persistent-serial-service-and-blocking-reads.md",
       "prerequisites": ["SER02", "SER03", "SER04", "S01", "S02"],
       "wave": 7,
-      "status": "NOT_STARTED",
+        "status": "VERIFIED",
       "kind": "new",
-      "source_documents": ["Tasks/SER06-persistent-serial-service-and-blocking-reads.md", "LibKernel/System/Processes/ThreadManager.h", "LibKernel/System/Time/KernelClock.h"],
+        "source_documents": ["Tasks/SER06-persistent-serial-service-and-blocking-reads.md", "LibKernel/System/Processes/ThreadManager.h", "LibKernel/System/Time/KernelClock.h", "LibKernel/System/IO/KernelSerial.cpp", "Kernel/Startup/PersistentKernelExecution.cpp", "Kernel/Diagnostics/SerialReceiveDiagnostics.cpp", "Tests/run-kernel-regression.ps1"],
       "parityRequired": true,
       "architectureScope": "shared",
       "requiredArchitectures": ["x64", "ARM64"],
       "architectureStatus": {
-        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
-        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+          "x64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native MSBuild 18.14.0 x64 Debug/Release and ARM64 Debug/Release pass. Current-source QEMU TCG max 20261214-212523-242-max-f6675a7e PASS 154/1/0 and qemu64 20261214-212536-529-qemu64-66d66ab2 PASS 150/5/0; all skips expected. Scripted Stdio input/echo 20261214-212552-331-af6f7d7a PASS 155/1/0 with exact guest echo, concurrent serial log and shared blocking-read/service diagnostics. Physical UART, error injection and SMP are unvalidated."},
+          "ARM64": {"implementation": "VERIFIED", "build": "PASS", "runtime": "PASS", "evidenceNote": "Native MSBuild 18.14.0 ARM64 Debug/Release and x64 Debug/Release pass. Visual Studio QemuRunner TCG GICv2 baseline/no-framebuffer 20261214-212612-456-a4169040 and 20261214-212614-893-5b34964b PASS 114/0/0 and 113/0/0; GICv3 baseline/no-framebuffer 20261214-212619-510-a04c6832 and 20261214-212621-892-8293a43c PASS 114/0/0 and 113/0/0. Scripted Stdio input/echo 20261214-212626-402-6f28e687 PASS 115/0/0 with exact guest echo, concurrent serial log and shared blocking-read/service diagnostics. Physical UART, error injection and SMP are unvalidated."}
       },
       "parityRelatedTasks": ["SER02", "SER03", "SER04", "SER05", "S01", "S02"],
       "parityScopeNote": "Shared worker, buffer/event protocol and timeout semantics; actual bidirectional transport is required on both primary architectures for serial_phase1.",

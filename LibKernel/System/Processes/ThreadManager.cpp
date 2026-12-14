@@ -1130,6 +1130,100 @@ namespace Kernel::System::Processes
 #endif
 	}
 
+	ThreadManagerStatus ThreadManager::WaitForEventUntil(KernelEvent& event, UINT64 deadlineTicks)
+	{
+#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)event;
+		(void)deadlineTicks;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+#else
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			if (event.Signaled)
+				return ThreadManagerStatus::Success;
+		}
+
+		const ThreadManagerStatus blockingStatus = GetBlockingStatus();
+		if (blockingStatus != ThreadManagerStatus::Success)
+			return blockingStatus;
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			if (event.Signaled)
+				return ThreadManagerStatus::Success;
+			if (!IsSchedulerRunning || CurrentThread == nullptr ||
+				CurrentThread->State != KernelThreadState::Running)
+				return ThreadManagerStatus::InvalidExecutionContext;
+		}
+
+		Kernel::System::Time::MonotonicClockReading reading{};
+#if defined(_DEBUG)
+		if (FailNextWakeDeadlineClockRead)
+		{
+			FailNextWakeDeadlineClockRead = FALSE;
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::ClockUnavailable;
+		}
+#endif
+		if (Kernel::System::Time::KernelClock::ReadMonotonicClock(&reading) !=
+			Kernel::System::Time::MonotonicClockStatus::Success || reading.FrequencyHz == 0)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::ClockUnavailable;
+		}
+		if (reading.Ticks >= deadlineTicks)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::TimedOut;
+		}
+
+		UINT64 timerTicks = 0;
+#if defined(_DEBUG)
+		if (FailNextWakeDeadlineTimerRead)
+		{
+			FailNextWakeDeadlineTimerRead = FALSE;
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::TimerUnavailable;
+		}
+#endif
+		if (Kernel::System::Interrupts::InterruptArchitecture::ReadLocalTimerTicks(&timerTicks) !=
+			Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+			return event.Signaled ? ThreadManagerStatus::Success : ThreadManagerStatus::TimerUnavailable;
+		}
+		(void)timerTicks;
+		return BlockCurrentUntil(&event, deadlineTicks, TRUE);
+#endif
+	}
+
 	ThreadManagerStatus ThreadManager::BlockCurrentUntil(KernelEvent* event,
 		UINT64 deadlineTicks, BOOLEAN hasDeadline)
 	{

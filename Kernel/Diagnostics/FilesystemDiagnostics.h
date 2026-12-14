@@ -14,10 +14,8 @@ namespace Kernel
 			BOOLEAN RunFat12Diagnostics(Console& console);
 			BOOLEAN RunExtDiagnostics(Console& console);
 			BOOLEAN RunExFatDiagnostics(Console& console);
-#if defined(KERNEL_ARCH_X64)
 			BOOLEAN RunVfsDiagnostics(Console& console, const UINTN* mountedVolumeIndices,
 				UINTN mountedVolumeCount);
-#endif
 		}
 	}
 }

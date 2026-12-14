@@ -83,6 +83,9 @@ namespace Kernel::System
 		static KernelSerialStatus InitializeEarly(const Kernel::System::Boot::BootInformation* bootInformation);
 		static KernelSerialStatus Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 		static KernelSerialStatus InitializeReceive();
+		static KernelSerialStatus EnableReceiveService();
+		static KernelSerialStatus ServiceReceive(UINTN* bytesReceived);
+		static BOOLEAN IsReceiveServiceEnabled();
 		static KernelSerialStatus IsReceiveSupported(BOOLEAN* supported);
 		// TryReadByte polls the hardware FIFO; Read consumes bytes queued in the common receive buffer.
 		static KernelSerialStatus TryReadByte(UINT8* value, UINT8* errorFlags = nullptr);
@@ -100,5 +103,11 @@ namespace Kernel::System
 		static KernelSerialStatus GetStatistics(KernelSerialStatistics* statistics);
 		static KernelSerialStatus Write(const CHAR8* text, UINTN length);
 		static BOOLEAN IsInitialized();
+#if defined(_DEBUG)
+		static BOOLEAN VerifyHardwareErrorDecodingForTesting();
+#if defined(KERNEL_ARCH_ARM64)
+		static BOOLEAN VerifyArm64UartDiscoveryForTesting();
+#endif
+#endif
 	};
 }

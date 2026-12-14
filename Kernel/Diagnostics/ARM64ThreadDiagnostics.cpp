@@ -55,9 +55,6 @@ BOOLEAN RunArm64CooperativeThreadDiagnostics(Console& console)
 	using Kernel::System::Processes::KernelThreadStackBoundsForTesting;
 	using Kernel::System::Processes::ThreadManager;
 	using Kernel::System::Processes::ThreadManagerStatus;
-	const BOOLEAN schedulerStackAllocationRollbackPassed =
-		RunSchedulerStackAllocationRollbackDiagnostic(console);
-
 	const ThreadManagerStatus stackFailureArmed = ThreadManager::FailNextStackAllocationForTesting();
 	KernelThreadId failedStackThreadId = 1;
 	const ThreadManagerStatus stackFailureStatus = stackFailureArmed == ThreadManagerStatus::Success
@@ -136,7 +133,6 @@ BOOLEAN RunArm64CooperativeThreadDiagnostics(Console& console)
 
 	const ThreadManagerStatus runStatus = firstCreateStatus == ThreadManagerStatus::Success
 		? ThreadManager::Run() : firstCreateStatus;
-	const BOOLEAN schedulerStackOwnershipPassed = RunSchedulerStackOwnershipDiagnostic(console);
 	const BOOLEAN stacksReleasedAfterQuiescence = threadIds[0] != 0 && threadIds[1] != 0 &&
 		ThreadManager::GetStackBoundsForTesting(threadIds[0], &stackBounds[0]) == ThreadManagerStatus::InvalidState &&
 		ThreadManager::GetStackBoundsForTesting(threadIds[1], &stackBounds[1]) == ThreadManagerStatus::InvalidState;
@@ -155,8 +151,8 @@ BOOLEAN RunArm64CooperativeThreadDiagnostics(Console& console)
 		releasePassed = releasePassed && releaseStatus == ThreadManagerStatus::Success;
 	}
 
-	const BOOLEAN passed = schedulerStackAllocationRollbackPassed && schedulerStackOwnershipPassed &&
-		stackFailurePassed && contextFailurePassed && guardedThreadStacksPassed && stacksReleasedAfterQuiescence &&
+	const BOOLEAN passed = stackFailurePassed && contextFailurePassed && guardedThreadStacksPassed &&
+		stacksReleasedAfterQuiescence &&
 		firstCreateStatus == ThreadManagerStatus::Success && secondCreateStatus == ThreadManagerStatus::Success &&
 		runStatus == ThreadManagerStatus::Success && state.EntryCount[0] == 1 && state.EntryCount[1] == 1 &&
 		state.ResumeCount[0] == 1 && state.ResumeCount[1] == 1 && state.PeerEnteredBeforeResume[0] &&

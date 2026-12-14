@@ -19,6 +19,7 @@ param(
     [string]$ExpectedFatalPattern,
     [switch]$IncludeAhciTestImage,
     [switch]$IncludeVirtioTestImage,
+    [switch]$SerialInputTest,
     [switch]$SelfTest
 )
 
@@ -36,10 +37,13 @@ $x64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry: PASS'
 )
 $x64SerialReceiveDiagnostics = @(
+    '[KTEST] x64 COM1 hardware error decoding: PASS',
     '[KTEST] serial polling receive capability, empty state, and input validation:',
     '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
 )
 $arm64SerialReceiveDiagnostics = @(
+    '[KTEST] ARM64 PL011 hardware error decoding: PASS',
+    '[KTEST] ARM64 missing and malformed PL011 descriptions rejected: PASS',
     '[KTEST] serial polling receive capability, empty state, and input validation:',
     '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
 )
@@ -59,6 +63,15 @@ $timedWaitDiagnostics = @(
     '[KTEST] timed sleep cancellation prevents a second wake: PASS',
     '[KTEST] timed expiry is delivered after interrupts are masked: PASS',
     '[KTEST] clock loss wakes blocked timed waits with an error: PASS'
+)
+$serialBlockingReadDiagnostics = @(
+    '[KTEST] persistent serial receive service: PASS',
+    '[KTEST] serial blocking read preserves zero-timeout polling: PASS',
+    '[KTEST] serial blocking read returns timeout without data: PASS',
+    '[KTEST] serial blocking read reports clock and timer failures: PASS',
+    '[KTEST] serial blocking read rejects unscheduled execution context: PASS',
+    '[KTEST] serial blocking read returns partial data without a lost wake: PASS',
+    '[KTEST] serial blocking read handles repeated wake and retry: PASS'
 )
 $x64HpetFallbackDiagnostic = '[KTEST] x64 HPET fallback counter advances with validated frequency: PASS'
 $x64ExtendedStateDiagnostics = @(
@@ -90,9 +103,45 @@ $partitionStorageDiagnostics = @(
     '[KTEST] block cache bypass preserves I/O counts and bytes: PASS',
     '[KTEST] block cache write invalidates stale data: PASS'
 )
+$commonParityDiagnostics = @(
+    '[KTEST] kernel monotonic clock initialization: PASS',
+    '[KTEST] capability expiry clock available: PASS',
+    '[KTEST] capability diagnostic process create: PASS',
+    '[KTEST] second capability test process create: PASS',
+    '[KTEST] scoped diagnostic authorization policy: PASS',
+    '[KTEST] requested capability is not auto-granted: PASS',
+    '[KTEST] unrequested access and other resource scope denied: PASS',
+    '[KTEST] read-only grant rejects writable mapping: PASS',
+    '[KTEST] grant does not authorize another requested address: PASS',
+    '[KTEST] grant does not authorize another process: PASS',
+    '[KTEST] authorized read-only mapping and unmapping: PASS',
+    '[KTEST] revocation immediately denies subsequent mapping: PASS',
+    '[KTEST] capability expiry remains enforced after prolonged interrupt masking: PASS',
+    '[KTEST] capability diagnostic process cleanup: PASS',
+    '[KTEST] second capability test process cleanup: PASS',
+    '[KTEST] capability diagnostics: PASS',
+    '[KTEST] VFS enumerates mounted volume roots: PASS',
+    '[KTEST] VFS enumerates nested directories: PASS',
+    '[KTEST] VFS metadata and read-only file open: PASS',
+    '[KTEST] VFS offset reads, seeking and EOF handling: PASS',
+    '[KTEST] VFS diagnostics: PASS',
+    '[KTEST] thread manager cooperative create, yield, and reap: PASS',
+    '[KTEST] event wait and scheduler wakeup: PASS',
+    '[KTEST] thread join waits for target completion: PASS',
+    '[KTEST] process-bound thread identity and address-space restore: PASS',
+    '[KTEST] failed stack allocation rolls back thread and process ownership: PASS',
+    '[KTEST] failed thread context initialization rolls back cleanly: PASS',
+    '[KTEST] thread registry capacity exhaustion and repeated reclamation: PASS',
+    '[KTEST] IRQ-safe handler registry preserves prior interrupt state: PASS',
+    '[KTEST] IRQ-safe handler registry preserves disabled interrupt state: PASS',
+    '[KTEST] interrupt registry diagnostics: PASS'
+) + $serialBlockingReadDiagnostics + @(
+    '[KTEST] common kernel diagnostic suite: PASS'
+)
 $x64RequiredDiagnostics = @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
     $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
-    $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics + $partitionStorageDiagnostics
+    $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics + $partitionStorageDiagnostics +
+    $commonParityDiagnostics
 $f01RequiredDiagnostics = @(
     '[KTEST] deterministic AHCI raw-image payload and partial reads: PASS',
     '[KTEST] deterministic AHCI raw-image GPT metadata: PASS',
@@ -137,6 +186,7 @@ function Get-F01Crc32 {
                 $crc = $crc -shr 1
             }
         }
+
     }
     return [uint32]($crc -bxor 4294967295)
 }
@@ -396,6 +446,420 @@ function Stop-OwnedProcess {
     }
 }
 
+function Stop-OwnedQemuChild {
+    param(
+        [Parameter(Mandatory)][System.Diagnostics.Process]$RunnerProcess,
+        [Parameter(Mandatory)][string]$RunDirectory
+    )
+
+    $children = @(Get-CimInstance -ClassName Win32_Process `
+        -Filter "ParentProcessId = $($RunnerProcess.Id)" -ErrorAction Stop)
+    $ownedQemu = @($children | Where-Object {
+        $_.Name -match '^qemu-system-.*\.exe$' -and
+        -not [string]::IsNullOrWhiteSpace($_.CommandLine) -and
+        $_.CommandLine.IndexOf($RunDirectory, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+    })
+    if ($ownedQemu.Count -ne 1) {
+        return $false
+    }
+
+    Stop-Process -Id ([int]$ownedQemu[0].ProcessId) -Force -ErrorAction Stop
+    return $true
+}
+
+function Invoke-SerialInputRegressionCapture {
+    param(
+        [Parameter(Mandatory)][ValidateSet('x64', 'ARM64')][string]$Architecture,
+        [Parameter(Mandatory)][string]$RunnerDirectory,
+        [Parameter(Mandatory)][string]$ImageDirectory,
+        [Parameter(Mandatory)][string]$ResultsDirectory,
+        [Parameter(Mandatory)][string]$BuildCommand,
+        [Parameter(Mandatory)][string]$SourceRevision,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$SourceTreeStatus,
+        [Parameter(Mandatory)][string]$SourceDiffSHA256,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+
+    $runName = 'serial-input-{0}-{1}-{2}' -f $Architecture,
+        (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $runDirectory = Join-Path $ResultsDirectory $runName
+    New-Item -ItemType Directory -Path $runDirectory -Force | Out-Null
+
+    $RunnerDirectory = (Resolve-Path -LiteralPath $RunnerDirectory).Path
+    $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
+    $sourceSettingsPath = Join-Path $RunnerDirectory 'Settings.json'
+    $sourceOvmfRoot = Join-Path $RunnerDirectory 'OVMF_BIN'
+    $ovmfVersionPath = Join-Path $sourceOvmfRoot 'Version.txt'
+    $sourceFirmwareDirectory = Join-Path (Join-Path $sourceOvmfRoot 'Latest') (Join-Path $Architecture 'debug')
+    foreach ($requiredPath in @(
+        (Join-Path $RunnerDirectory 'QemuRunner.exe'),
+        $sourceSettingsPath,
+        $ovmfVersionPath,
+        (Join-Path $sourceFirmwareDirectory 'OVMF_CODE.fd'),
+        (Join-Path $sourceFirmwareDirectory 'OVMF_VARS.fd')
+    )) {
+        if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+            throw "Required QemuRunner serial-input test input is missing: $requiredPath"
+        }
+    }
+
+    Get-ChildItem -LiteralPath $RunnerDirectory -File | Where-Object {
+        $_.Name -notmatch '^(OVMF_BIN\.zip|ovmf-.*\.log|qemu_.*\.log|qemu_command_.*\.txt)$'
+    } | Copy-Item -Destination $runDirectory
+
+    $settings = Get-Content -LiteralPath $sourceSettingsPath -Raw | ConvertFrom-Json
+    $qemuConfig = $settings.QemuConfig | Where-Object {
+        $_.Architecture -ieq $Architecture -and $_.Configuration -ieq 'debug'
+    } | Select-Object -First 1
+    if ($null -eq $qemuConfig) {
+        throw "QemuRunner settings have no $Architecture Debug configuration."
+    }
+
+    foreach ($propertyName in @(
+        'SmpCores', 'SerialFileTemplate', 'DebugConsoleFile', 'Drives', 'VirtioBlkDevices',
+        'RawStdioMode', 'EnableLogging', 'EnableRawLogging', 'LogMaxFiles', 'StripAnsiSequences',
+        'SerialTarget', 'Display', 'Gdb', 'HaltOnStart', 'EnableLLDB', 'Accel', 'Machine', 'Cpu'
+    )) {
+        if ($qemuConfig.PSObject.Properties.Name -notcontains $propertyName) {
+            $qemuConfig | Add-Member -MemberType NoteProperty -Name $propertyName -Value $null
+        }
+    }
+    $qemuConfig.SerialTarget = 'Stdio'
+    $qemuConfig.RawStdioMode = $true
+    $qemuConfig.EnableLogging = $true
+    $qemuConfig.EnableRawLogging = $false
+    $qemuConfig.LogMaxFiles = 0
+    $qemuConfig.StripAnsiSequences = $false
+    $qemuConfig.Display = 'None'
+    $qemuConfig.Accel = 'Tcg'
+    $qemuConfig.SmpCores = 1
+    $qemuConfig.Gdb = $null
+    $qemuConfig.HaltOnStart = $false
+    $qemuConfig.EnableLLDB = $false
+    $qemuConfig.DebugConsoleFile = $null
+    if ($Architecture -eq 'x64') {
+        $qemuConfig.Machine = 'q35'
+        $qemuConfig.Cpu = 'max'
+    }
+    else {
+        $qemuConfig.Machine = 'virt,gic-version=3'
+        $qemuConfig.Cpu = 'cortex-a710'
+    }
+    [System.IO.File]::WriteAllText(
+        (Join-Path $runDirectory 'Settings.json'),
+        ($settings | ConvertTo-Json -Depth 100),
+        [System.Text.UTF8Encoding]::new($false))
+
+    $ovmfConfig = $settings.OVMFConfig
+    $stagedFirmwareDirectory = Join-Path (Join-Path $runDirectory $ovmfConfig.Repo) `
+        (Join-Path $ovmfConfig.OVMFBinPath (Join-Path $Architecture 'debug'))
+    New-Item -ItemType Directory -Path $stagedFirmwareDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $ovmfVersionPath -Destination (Join-Path (Join-Path $runDirectory $ovmfConfig.Repo) 'Version.txt')
+    Copy-Item -LiteralPath (Join-Path $sourceFirmwareDirectory 'OVMF_CODE.fd') -Destination $stagedFirmwareDirectory
+    Copy-Item -LiteralPath (Join-Path $sourceFirmwareDirectory 'OVMF_VARS.fd') -Destination $stagedFirmwareDirectory
+
+    foreach ($volume in @('EFI', 'LIBS', 'SYS')) {
+        $sourceVolume = Join-Path $ImageDirectory $volume
+        if (-not (Test-Path -LiteralPath $sourceVolume -PathType Container)) {
+            throw "Required $Architecture image volume is missing: $sourceVolume"
+        }
+        Copy-Item -LiteralPath $sourceVolume -Destination $runDirectory -Recurse
+    }
+    $stagedImageDirectory = $runDirectory
+
+    $bootFileName = if ($Architecture -eq 'x64') { 'BOOTX64.efi' } else { 'BOOTAA64.efi' }
+    $bootloaderPath = Get-ChildItem -LiteralPath (Join-Path $ImageDirectory 'EFI') -Filter $bootFileName -File -Recurse |
+        Select-Object -First 1 -ExpandProperty FullName
+    $artifactPaths = @((Join-Path $ImageDirectory 'SYS\Kernel.bin'), $bootloaderPath)
+    $artifactHashes = @()
+    foreach ($artifactPath in $artifactPaths) {
+        if ([string]::IsNullOrWhiteSpace($artifactPath) -or -not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+            throw "Required $Architecture serial-input boot artifact is missing: $artifactPath"
+        }
+        $artifact = Get-Item -LiteralPath $artifactPath
+        $artifactHashes += [pscustomobject]@{
+            Path = $artifact.FullName.Substring($ImageDirectory.Length).TrimStart('\')
+            Length = $artifact.Length
+            SHA256 = (Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256).Hash
+        }
+    }
+
+    $runnerExecutable = Join-Path $runDirectory 'QemuRunner.exe'
+    $runnerArguments = @($Architecture, 'debug', $stagedImageDirectory)
+    [System.IO.File]::WriteAllText(
+        (Join-Path $runDirectory 'runner-command.txt'),
+        ('Executable: {0}{1}Arguments: {2}' -f $runnerExecutable, [Environment]::NewLine,
+            (($runnerArguments | ForEach-Object { '"{0}"' -f $_ }) -join ' ')),
+        [System.Text.UTF8Encoding]::new($false))
+
+    $processStartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $processStartInfo.FileName = $runnerExecutable
+    $processStartInfo.WorkingDirectory = $runDirectory
+    $processStartInfo.UseShellExecute = $false
+    $processStartInfo.CreateNoWindow = $true
+    $processStartInfo.RedirectStandardInput = $true
+    $processStartInfo.RedirectStandardOutput = $true
+    $processStartInfo.RedirectStandardError = $true
+    foreach ($argument in $runnerArguments) {
+        $processStartInfo.ArgumentList.Add($argument)
+    }
+
+    $stdoutPath = Join-Path $runDirectory 'runner.stdout.log'
+    $stderrPath = Join-Path $runDirectory 'runner.stderr.log'
+    $stdoutWriter = [System.IO.StreamWriter]::new($stdoutPath, $false, [System.Text.UTF8Encoding]::new($false))
+    $stdoutBuffer = [System.Text.StringBuilder]::new()
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $processStartInfo
+    $processStarted = $false
+    $stderrTask = $null
+    $readTask = $null
+    $stdoutEnded = $false
+    $activationSent = $false
+    $payloadSent = $false
+    $responseObserved = $false
+    $testMarkerObserved = $false
+    $suiteMarker = "[KTEST] $Architecture kernel diagnostic suite: PASS"
+    $workerMarker = $persistentExecutionDiagnostic
+    $suiteObserved = $false
+    $workerObserved = $false
+    $gracefulStopRequested = $false
+    $gracefulStopCompleted = $false
+    $ownedStopCompleted = $false
+    $qemuChildStopAttempted = $false
+    $forcedCleanup = $false
+    $runnerProcessForceKilled = $false
+    $failureMessage = ''
+    $runnerExitCode = $null
+    $stderrText = ''
+    $testDeadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $gracefulStopDeadline = $null
+
+    try {
+        if (-not $process.Start()) {
+            throw 'Failed to start the QemuRunner serial-input process.'
+        }
+        $processStarted = $true
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+
+        while (-not $stdoutEnded) {
+            if ($null -eq $readTask) {
+                $readTask = $process.StandardOutput.ReadLineAsync()
+            }
+            if ($readTask.Wait(100)) {
+                $line = $readTask.GetAwaiter().GetResult()
+                $readTask = $null
+                if ($null -eq $line) {
+                    $stdoutEnded = $true
+                    continue
+                }
+                $stdoutWriter.WriteLine($line)
+                $stdoutWriter.Flush()
+                [void]$stdoutBuffer.AppendLine($line)
+                $matchLine = Remove-KTestAnsi -Text $line
+
+                if (-not $activationSent -and $matchLine.Contains('[KINFO] serial output ready.')) {
+                    $process.StandardInput.BaseStream.Write([byte[]]@(0), 0, 1)
+                    $process.StandardInput.BaseStream.Flush()
+                    $activationSent = $true
+                }
+                elseif ($activationSent -and -not $payloadSent -and $matchLine.Contains('[SER05] READY')) {
+                    $payload = [System.Text.Encoding]::ASCII.GetBytes('SER05-PING')
+                    $process.StandardInput.BaseStream.Write($payload, 0, $payload.Length)
+                    $process.StandardInput.BaseStream.Flush()
+                    $payloadSent = $true
+                }
+
+                $responseObserved = $responseObserved -or $matchLine -match '^\[SER05\] ECHO:SER05-PING$'
+                $testMarkerObserved = $testMarkerObserved -or
+                    $matchLine -eq '[KTEST] QemuRunner serial stdio host input echo: PASS'
+                $suiteObserved = $suiteObserved -or $matchLine -eq $suiteMarker
+                $workerObserved = $workerObserved -or $matchLine -eq $workerMarker
+                if ($matchLine -match '^\[KTEST\].*:\s*FAIL\b') {
+                    $failureMessage = "Guest diagnostic failed: $matchLine"
+                    break
+                }
+                if ($testMarkerObserved -and -not $responseObserved) {
+                    $failureMessage = 'Guest reported the serial echo test as PASS without producing the exact expected response.'
+                    break
+                }
+
+                if ($responseObserved -and $testMarkerObserved -and $suiteObserved -and $workerObserved -and
+                    -not $gracefulStopRequested) {
+                    $process.StandardInput.BaseStream.Write([byte[]]@(1, 120), 0, 2)
+                    $process.StandardInput.BaseStream.Flush()
+                    $gracefulStopRequested = $true
+                    $gracefulStopDeadline = [DateTime]::UtcNow.AddSeconds(3)
+                }
+            }
+
+            if (-not $gracefulStopRequested -and [DateTime]::UtcNow -ge $testDeadline) {
+                $failureMessage = "SER05 guest input/echo did not complete within $TimeoutSeconds seconds."
+                break
+            }
+            if ($gracefulStopRequested -and -not $process.HasExited -and
+                [DateTime]::UtcNow -ge $gracefulStopDeadline) {
+                if (-not $qemuChildStopAttempted) {
+                    $qemuChildStopAttempted = $true
+                    try {
+                        if (Stop-OwnedQemuChild -RunnerProcess $process -RunDirectory $runDirectory) {
+                            $forcedCleanup = $true
+                            $gracefulStopDeadline = [DateTime]::UtcNow.AddSeconds(10)
+                        }
+                        else {
+                            $failureMessage = 'Could not identify exactly one QEMU child owned by this QemuRunner capture.'
+                            break
+                        }
+                    }
+                    catch {
+                        $failureMessage = "Could not stop the owned QEMU child: $($_.Exception.Message)"
+                        break
+                    }
+                }
+                else {
+                    $failureMessage = 'QemuRunner did not exit after its owned QEMU child stopped.'
+                    break
+                }
+            }
+        }
+
+        if ([string]::IsNullOrWhiteSpace($failureMessage) -and
+            -not ($activationSent -and $payloadSent -and $responseObserved -and $testMarkerObserved -and
+                $suiteObserved -and $workerObserved -and $stdoutEnded)) {
+            $failureMessage = 'QemuRunner exited before the serial input acceptance markers completed.'
+        }
+        $gracefulStopCompleted = $gracefulStopRequested -and $process.HasExited
+    }
+    catch {
+        $failureMessage = $_.Exception.Message
+    }
+    finally {
+        if ($processStarted -and -not $process.HasExited) {
+            Stop-OwnedProcess -Process $process
+            $forcedCleanup = $true
+            $runnerProcessForceKilled = $true
+        }
+        if ($processStarted) {
+            $process.WaitForExit()
+            $runnerExitCode = $process.ExitCode
+            if ($null -ne $readTask) {
+                try {
+                    if ($readTask.Wait(2000)) {
+                        $remainingLine = $readTask.GetAwaiter().GetResult()
+                        if ($null -ne $remainingLine) {
+                            $stdoutWriter.WriteLine($remainingLine)
+                            [void]$stdoutBuffer.AppendLine($remainingLine)
+                        }
+                    }
+                }
+                catch [System.AggregateException] { }
+            }
+            if ($null -ne $stderrTask) {
+                try { $stderrText = $stderrTask.GetAwaiter().GetResult() }
+                catch [System.AggregateException] { $failureMessage = $_.Exception.GetBaseException().Message }
+            }
+        }
+        $stdoutWriter.Dispose()
+        [System.IO.File]::WriteAllText($stderrPath, $stderrText, [System.Text.UTF8Encoding]::new($false))
+        if ($processStarted -and $process.HasExited -and $gracefulStopRequested -and -not $runnerProcessForceKilled) {
+            $gracefulStopCompleted = $runnerExitCode -eq 0 -and -not $forcedCleanup
+            $ownedStopCompleted = $runnerExitCode -eq 0 -or ($forcedCleanup -and $qemuChildStopAttempted)
+        }
+        $process.Dispose()
+    }
+
+    $stdoutText = Remove-KTestAnsi -Text $stdoutBuffer.ToString()
+    $suiteName = if ($Architecture -eq 'x64') { 'x64 kernel diagnostic suite' } else { 'ARM64 kernel diagnostic suite' }
+    $requiredDiagnostics = if ($Architecture -eq 'x64') { @($x64RequiredDiagnostics) } else { @($arm64RequiredDiagnostics) }
+    $requiredDiagnostics += @(
+        '[KTEST] QemuRunner serial stdio host input echo: PASS',
+        '[SER05] ECHO:SER05-PING'
+    )
+    $expectedSkips = if ($Architecture -eq 'x64') {
+        @('(?i)\b(AVX|YMM|XSAVE|TSC)\b', '(?i)\bAHCI\b', '(?i)\bCOM1 unavailable\b')
+    }
+    else {
+        @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b')
+    }
+    $report = Get-KTestReport -Text $stdoutText -SuiteName $suiteName `
+        -ExpectedSkipPatterns $expectedSkips -RequiredDiagnostics $requiredDiagnostics
+
+    $serialLogPaths = @(Get-ChildItem -LiteralPath $runDirectory -Filter 'qemu_*.log' -File |
+        Select-Object -ExpandProperty FullName)
+    $serialLogText = if ($serialLogPaths.Count -gt 0) {
+        ($serialLogPaths | ForEach-Object { Get-Content -LiteralPath $_ -Raw }) -join "`n"
+    }
+    else { '' }
+    $serialLogPassed = $serialLogPaths.Count -gt 0 -and
+        (Remove-KTestAnsi -Text $serialLogText).Contains('[SER05] ECHO:SER05-PING')
+    $streamForwardingClean = $stderrText -notmatch '(?i)(QEMU stream forwarding did not stop after cancellation|Error forwarding host serial input|Error closing host serial input)'
+    $qemuCommandPath = Get-ChildItem -LiteralPath $runDirectory -Filter 'qemu_command_*.txt' -File |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName
+    $qemuCommand = if ($qemuCommandPath) { Get-Content -LiteralPath $qemuCommandPath -Raw } else { '' }
+    $stdioCommandPassed = $qemuCommand -match '(?i)-serial\s+stdio' -and $qemuCommand -match '(?i)-monitor\s+none'
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and -not $report.Success) {
+        $failureMessage = $report.Message
+    }
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and -not $serialLogPassed) {
+        $failureMessage = 'QemuRunner did not retain the guest response in its concurrent serial log.'
+    }
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and -not $streamForwardingClean) {
+        $failureMessage = 'QemuRunner reported a host-input forwarding or cancellation error.'
+    }
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and -not $stdioCommandPassed) {
+        $failureMessage = 'Resolved QEMU command did not use SerialTarget=Stdio.'
+    }
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and -not $ownedStopCompleted) {
+        $failureMessage = 'QemuRunner did not exit after the owned QEMU stop.'
+    }
+    if ([string]::IsNullOrWhiteSpace($failureMessage) -and $runnerExitCode -ne 0 -and
+        -not ($forcedCleanup -and $qemuChildStopAttempted -and $ownedStopCompleted)) {
+        $failureMessage = "QemuRunner exited with code $runnerExitCode."
+    }
+
+    $result = [pscustomobject]@{
+        Success = [string]::IsNullOrWhiteSpace($failureMessage) -and $report.Success -and $ownedStopCompleted
+        Architecture = $Architecture
+        Mode = $report.Mode
+        BuildCommand = $BuildCommand
+        SourceRevision = $SourceRevision
+        SourceTreeStatus = $SourceTreeStatus
+        SourceDiffSHA256 = $SourceDiffSHA256
+        ArtifactHashes = $artifactHashes
+        SerialTarget = $qemuConfig.SerialTarget
+        RawStdioMode = $qemuConfig.RawStdioMode
+        ExpectedPayload = 'SER05-PING'
+        ActivationSent = $activationSent
+        PayloadSent = $payloadSent
+        ExactResponseObserved = $responseObserved
+        SerialLogCapturedConcurrently = $serialLogPassed
+        StreamForwardingClean = $streamForwardingClean
+        ResolvedQemuCommandPath = $qemuCommandPath
+        ResolvedQemuCommand = $qemuCommand.Trim()
+        RunnerExitCode = $runnerExitCode
+        GracefulStopCompleted = $gracefulStopCompleted
+        OwnedStopCompleted = $ownedStopCompleted
+        ForcedCleanup = $forcedCleanup
+        RunnerProcessForceKilled = $runnerProcessForceKilled
+        PassCount = $report.PassCount
+        SkipCount = $report.SkipCount
+        UnexpectedSkipCount = $report.UnexpectedSkipCount
+        FailCount = $report.FailCount
+        MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
+        FailureMessage = $failureMessage
+        RunDirectory = $runDirectory
+        RunnerStdoutLog = $stdoutPath
+        RunnerStderrLog = $stderrPath
+        QemuSerialLogs = $serialLogPaths
+    }
+    $result | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $runDirectory 'result.json') -Encoding utf8
+    Write-Host ("SER05 {0}: {1}; PASS={2} SKIP={3} FAIL={4}; {5}" -f `
+        $Architecture, $(if ($result.Success) { 'PASS' } else { 'FAIL' }), $report.PassCount, `
+        $report.SkipCount, $report.FailCount, $(if ($result.Success) { 'Exact guest echo, concurrent log, and owned-process stop verified.' } else { $failureMessage }))
+    Write-Host "  Runner stdout: $stdoutPath"
+    Write-Host "  Result: $(Join-Path $runDirectory 'result.json')"
+    return $result
+}
+
 function Assert-Condition {
     param(
         [Parameter(Mandatory)][bool]$Condition,
@@ -448,7 +912,7 @@ $arm64RequiredDiagnostics = @(
     $executionContextDiagnostic,
     $persistentExecutionDiagnostic
 ) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics + $arm64SerialReceiveDiagnostics +
-    $partitionStorageDiagnostics
+    $partitionStorageDiagnostics + $commonParityDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(
@@ -879,27 +1343,16 @@ function Invoke-SelfTest {
     Assert-Condition ($coloredReport.Success -and $coloredReport.PassCount -eq 1 -and $coloredReport.SkipCount -eq 1) `
         'ANSI-colored PASS/SKIP statuses must remain parseable by the x64 harness.'
 
-    $arm64PassLog = @'
-[KTEST] boot handoff validation: PASS
-[KTEST] execution-context classification and dispatch restrictions: PASS
-[KTEST] synthetic native trap classifier boundaries: PASS
-[KTEST] source-aware interrupt allocation and completion policy: PASS
-[KTEST] controlled breakpoint resumes only at the allowlisted instruction: PASS
-[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS
-[KTEST] exception/interrupt dispatch separation: PASS
-[KTEST] persistent kernel idle and worker execution: PASS
-[KTEST] AHCI completion interrupt: SKIP (AHCI not active)
-[KTEST] ARM64 kernel diagnostic suite: PASS
-'@
-    $arm64PassLog = $arm64PassLog.Replace(
-        '[KTEST] ARM64 kernel diagnostic suite: PASS',
-        '[KTEST] serial polling receive capability, empty state, and input validation: PASS' + "`n" +
-        '[KTEST] serial receive ring ordering, wraparound, overflow and statistics: PASS' + "`n" +
-        '[KTEST] ARM64 kernel diagnostic suite: PASS')
+    $arm64PassLog = @(
+        $arm64RequiredDiagnostics +
+        '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS' +
+        '[KTEST] AHCI completion interrupt: SKIP (AHCI not active)' +
+        '[KTEST] ARM64 kernel diagnostic suite: PASS'
+    ) -join "`n"
     $arm64PassReport = Get-KTestReport -Text $arm64PassLog -SuiteName 'ARM64 kernel diagnostic suite' `
-        -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') -RequiredDiagnostics (@(
-            '[KTEST] boot handoff validation: PASS', $executionContextDiagnostic,
-            $persistentExecutionDiagnostic) + $arm64ExceptionDispatchDiagnostics + $arm64SerialReceiveDiagnostics)
+        -ExpectedSkipPatterns @('(?i)\bAHCI\b', '(?i)\bPL011 unavailable\b') `
+        -RequiredDiagnostics ($arm64RequiredDiagnostics +
+            '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS')
     Assert-Condition $arm64PassReport.Success 'ARM64 suite PASS with a classified conditional storage SKIP should pass.'
     Assert-Condition ($arm64PassReport.SkipCount -eq 1 -and $arm64PassReport.ExpectedSkipLines.Count -eq 1) `
         'A conditional ARM64 storage SKIP must remain separate from PASS counts.'
@@ -1082,6 +1535,49 @@ if (-not (Test-Path -LiteralPath $ResultsDirectory -PathType Container)) {
     New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
 }
 $ResultsDirectory = (Resolve-Path -LiteralPath $ResultsDirectory).Path
+
+if ($SerialInputTest) {
+    if ($IncludeAhciTestImage -or $IncludeVirtioTestImage) {
+        throw 'SER05 serial input testing must use the standard unmodified boot image.'
+    }
+    if ([string]::IsNullOrWhiteSpace($BuildCommand)) {
+        throw 'SER05 serial input testing requires -BuildCommand so the image provenance is retained.'
+    }
+    if ([string]::IsNullOrWhiteSpace($RunnerDirectory)) {
+        $RunnerDirectory = Join-Path $repoRoot 'Tools\x64\Debug\QemuRunner'
+    }
+    if ([string]::IsNullOrWhiteSpace($ImageDirectory)) {
+        $ImageDirectory = Join-Path $repoRoot "bin\$Architecture\Debug"
+    }
+    $RunnerDirectory = (Resolve-Path -LiteralPath $RunnerDirectory).Path
+    $ImageDirectory = (Resolve-Path -LiteralPath $ImageDirectory).Path
+    $sourcePaths = @('Kernel', 'LibKernel', 'LibBoot', 'LibCommon', 'LibCPP', 'Bootloader', 'UEFI', 'QemuManager', 'Tests')
+    $sourceTreeStatus = @(& git -C $repoRoot status --short -- $sourcePaths)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not verify the source worktree state before SER05 serial-input capture.'
+    }
+    $sourceDiffLines = @(& git -C $repoRoot diff --binary HEAD -- $sourcePaths)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not fingerprint source changes before SER05 serial-input capture.'
+    }
+    $sourceDiffText = $sourceDiffLines -join "`n"
+    $sourceDiffSHA256 = [Convert]::ToHexString(
+        [System.Security.Cryptography.SHA256]::HashData(
+            [System.Text.Encoding]::UTF8.GetBytes($sourceDiffText)))
+    $sourceRevision = (& git -C $repoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceRevision)) {
+        throw 'Could not resolve the source revision for SER05 serial-input capture.'
+    }
+
+    $serialInputResult = Invoke-SerialInputRegressionCapture -Architecture $Architecture `
+        -RunnerDirectory $RunnerDirectory -ImageDirectory $ImageDirectory -ResultsDirectory $ResultsDirectory `
+        -BuildCommand $BuildCommand -SourceRevision $sourceRevision -SourceTreeStatus $sourceTreeStatus `
+        -SourceDiffSHA256 $sourceDiffSHA256 -TimeoutSeconds $TimeoutSeconds
+    if (-not $serialInputResult.Success) {
+        exit 1
+    }
+    exit 0
+}
 
 if ($Architecture -eq 'ARM64') {
     if ([string]::IsNullOrWhiteSpace($ImageDirectory)) {

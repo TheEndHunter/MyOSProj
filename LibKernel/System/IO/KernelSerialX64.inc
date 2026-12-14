@@ -64,28 +64,7 @@ KernelSerialX64TryReadByte PROC
     mov dx, 03FDh
     in al, dx
     mov r8b, al
-    xor r9d, r9d
-    test r8b, 02h
-    jz KernelSerialNoOverrun
-    or r9b, 01h
-KernelSerialNoOverrun:
-    test r8b, 04h
-    jz KernelSerialNoParity
-    or r9b, 02h
-KernelSerialNoParity:
-    test r8b, 08h
-    jz KernelSerialNoFraming
-    or r9b, 04h
-KernelSerialNoFraming:
-    test r8b, 10h
-    jz KernelSerialNoBreak
-    or r9b, 08h
-KernelSerialNoBreak:
-    test r8b, 80h
-    jz KernelSerialNoFifoError
-    or r9b, 10h
-KernelSerialNoFifoError:
-    mov byte ptr [r11], r9b
+    mov byte ptr [r11], r8b
     test r8b, 01h
     jz KernelSerialNoData
     mov dx, 03F8h
@@ -95,7 +74,7 @@ KernelSerialNoFifoError:
     ret
 
 KernelSerialNoData:
-    test r9b, 1Fh
+    test r8b, 9Eh
     jz KernelSerialReceiveEmpty
     mov eax, 2
     ret

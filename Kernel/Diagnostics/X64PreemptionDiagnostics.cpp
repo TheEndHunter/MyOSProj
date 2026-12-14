@@ -283,12 +283,9 @@ BOOLEAN RunX64AsyncPreemptionDiagnostics(Console& console)
 	const BOOLEAN accountingPassed = ThreadManager::VerifyPreemptionAccountingForTesting();
 	WriteResult(console, u8"nested preemption-disable and interrupt-nesting accounting",
 		accountingPassed ? u8"PASS" : u8"FAIL");
-	const BOOLEAN executionContextPassed = ThreadManager::VerifyExecutionContextForTesting();
-	WriteResult(console, u8"execution-context classification and dispatch restrictions",
-		executionContextPassed ? u8"PASS" : u8"FAIL");
 
 	return registerAndStackStatePassed && extendedStatePassed && deferredPreemptionPassed &&
-		accountingPassed && executionContextPassed;
+		accountingPassed;
 }
 }
 #endif

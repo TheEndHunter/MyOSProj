@@ -114,6 +114,8 @@ namespace Kernel::System::Processes
 		// Manual-reset event operations; keep events alive until all blocked waiters resume.
 		static ThreadManagerStatus WaitForEvent(KernelEvent& event);
 		static ThreadManagerStatus WaitForEventFor(KernelEvent& event, UINT64 durationMilliseconds);
+		// deadlineTicks is an absolute KernelClock monotonic deadline.
+		static ThreadManagerStatus WaitForEventUntil(KernelEvent& event, UINT64 deadlineTicks);
 		static ThreadManagerStatus SleepForMilliseconds(UINT64 durationMilliseconds);
 		// Allocation-free and safe from maskable IRQ handlers; not NMI/FIQ-safe.
 		static ThreadManagerStatus SignalEvent(KernelEvent& event);

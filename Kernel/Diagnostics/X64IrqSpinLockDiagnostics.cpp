@@ -1,6 +1,6 @@
 #include "X64IrqSpinLockDiagnostics.h"
 
-#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>
 #include <System/Architecture/CpuArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
@@ -9,6 +9,15 @@ namespace Kernel::System::Diagnostics
 {
 namespace
 {
+	BOOLEAN InterruptsWereEnabled(const Architecture::CpuInterruptState& state)
+	{
+#if defined(KERNEL_ARCH_X64)
+		return (state.Value & (1U << 9)) != 0;
+#else
+		return (state.Value & (1U << 7)) == 0;
+#endif
+	}
+
 	BOOLEAN CaptureInterruptEnableState(BOOLEAN* enabled)
 	{
 		if (enabled == nullptr)
@@ -17,7 +26,7 @@ namespace
 		if (Architecture::CpuArchitecture::SaveAndDisableInterrupts(&state) !=
 			Architecture::CpuArchitectureStatus::Success)
 			return FALSE;
-		*enabled = (state.Value & (1U << 9)) != 0;
+		*enabled = InterruptsWereEnabled(state);
 		return Architecture::CpuArchitecture::RestoreInterrupts(state) ==
 			Architecture::CpuArchitectureStatus::Success;
 	}
@@ -26,14 +35,13 @@ namespace
 	{}
 }
 
-BOOLEAN RunX64IrqSpinLockDiagnostics(Console& console)
+BOOLEAN RunInterruptRegistryDiagnostics(Console& console)
 {
 	using Architecture::CpuArchitecture;
 	using Architecture::CpuArchitectureStatus;
 	using Architecture::CpuInterruptState;
 	using Interrupts::InterruptDispatcher;
 	using Interrupts::InterruptStatus;
-	constexpr UINT32 InterruptEnableFlag = 1U << 9;
 	constexpr UINTN DiagnosticVector = 0xF2;
 
 	CpuInterruptState originalState{};
@@ -41,7 +49,7 @@ BOOLEAN RunX64IrqSpinLockDiagnostics(Console& console)
 		CpuArchitectureStatus::Success;
 	const BOOLEAN initialRestoreSucceeded = initialStateSaved &&
 		CpuArchitecture::RestoreInterrupts(originalState) == CpuArchitectureStatus::Success;
-	const BOOLEAN originallyEnabled = (originalState.Value & InterruptEnableFlag) != 0;
+	const BOOLEAN originallyEnabled = InterruptsWereEnabled(originalState);
 	const auto registrationStatus = initialRestoreSucceeded
 		? InterruptDispatcher::RegisterHandler(DiagnosticVector, IrqLockDiagnosticHandler, nullptr)
 		: InterruptStatus::UnsupportedArchitecture;
@@ -70,8 +78,7 @@ BOOLEAN RunX64IrqSpinLockDiagnostics(Console& console)
 		CpuInterruptState afterDisabledScope{};
 		const BOOLEAN disabledStateCaptured = CpuArchitecture::SaveAndDisableInterrupts(&afterDisabledScope) ==
 			CpuArchitectureStatus::Success;
-		remainedDisabled = disabledStateCaptured &&
-			(afterDisabledScope.Value & InterruptEnableFlag) == 0;
+		remainedDisabled = disabledStateCaptured && !InterruptsWereEnabled(afterDisabledScope);
 		if (disabledStateCaptured)
 			CpuArchitecture::RestoreInterrupts(afterDisabledScope);
 		CpuArchitecture::RestoreInterrupts(outerState);

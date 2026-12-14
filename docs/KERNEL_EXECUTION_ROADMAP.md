@@ -2,6 +2,14 @@
 
 This document records implementation status for kernel execution and stack-lifecycle work. The task manifest remains authoritative for scope, dependencies, architecture parity and checkpoint gates; detailed acceptance evidence is maintained in the linked task records.
 
+## Shared kernel diagnostic suite parity — VERIFIED shared x64/ARM64 scope (2026-12-14)
+
+- Kernel startup now runs the common capability, storage/filesystem, VFS, thread-manager, timed-wait, execution-context, interrupt-registry, exception-dispatch and serial-receive diagnostics on both architectures. The regression harness requires the common markers on both; architecture-specific CPU, context, interrupt-controller and timer diagnostics remain separate. Architecture setup probes still run earlier when they are prerequisites for shared tests.
+- Native Visual Studio MSBuild x64 Debug/Release and ARM64 Debug/Release pass with zero errors (11/4/11/2 warnings respectively). `Tests\run-kernel-regression.ps1 -SelfTest` passes.
+- Current-source QEMU TCG x64 `max` capture `20261214-205029-395-max-4f422a02`: 146 PASS/1 expected unsupported SKIP/0 FAIL; `qemu64` capture `20261214-205044-667-qemu64-96f72f3b`: 142/5/0. ARM64 QemuRunner GICv3 baseline `arm64-baseline-gicv3-20261214-205103-753-ddbf3830`: 105/0/0; no-framebuffer `arm64-no-framebuffer-gicv3-20261214-205108-647-ed095f7c`: 104/0/0. Every capture passes the common markers, suite and persistent-worker checks with no unexpected skips.
+- Captured source revision: `6e3d1fe1470556afff7c6c407b6ad9c9dbb96211`; kernel/boot source-diff SHA-256: `383B93461B2AE8040AA68BEE3CB5592C01FA345158EB12CB10C947D0F709CECE`. Debug `Kernel.bin` SHA-256: x64 `388E9AB3B328C42CE25480002C9A0F63507EA78F06B16D820658071284E2A456`; ARM64 `E9074896E6B69000298FB3A409183FE103A396446E2C7005CAD96F8E84C307D4`.
+- Runtime evidence is single-CPU QEMU TCG, not physical hardware or SMP. Test totals remain different because architecture-specific diagnostics are retained, but all common diagnostics in this suite now run on both architectures. No follow-up task ID was assigned.
+
 ## F02 — Partition parser and block-cache adversarial tests — VERIFIED x64/ARM64 scope (2026-12-14)
 
 - The shared partition parser rejects overlapping MBR/GPT extents and guards output capacity; synthetic kernel diagnostics cover GPT CRC/size/range/capacity cases, EBR loops, parent bounds, and cache hit/eviction/bypass/write invalidation with byte and I/O counts. The block-cache implementation itself was unchanged.
@@ -66,9 +74,15 @@ This document records implementation status for kernel execution and stack-lifec
 
 ## Immediate development priority — serial and console parity (SER01–SER16)
 
-- SER01's common receive contract is verified. SER02's COM1 polling backend has x64 Debug/Release and max/qemu64 empty-read evidence; byte-transfer, full-duplex and hardware-error validation remains open. SER03 implements PL011 polling reception. SER04's shared bounded ring is now verified on x64 and ARM64: native MSBuild Debug/Release builds pass on both architectures, x64 max/qemu64 captures pass, and ARM64 GICv2/GICv3 baseline/no-framebuffer QemuRunner captures pass. The shared ring diagnostic, full suite and persistent-worker markers pass; capture IDs and limitations are recorded in the SER04 task. Physical UART and SMP behavior are not validated, and hardware receive interrupts remain unavailable. Next are SER05 host-input regression support and SER06 persistent service and blocking reads.
-- Phase 1 is not complete until current-source bidirectional host/guest transport is demonstrated on both x64 and ARM64. At task-series creation, no serial receive or host-to-guest runtime evidence is claimed.
-- SER07–SER09 cover interrupt routing and reception; SER10–SER14 cover common console/session, terminal, authorization and opt-in headless command processing; SER15–SER16 cover device input and protected user services. They must not be used to bypass prerequisite ownership, capability, process or syscall gates.
+- SER01's common receive contract, SER02/SER03 polling backends, SER04 bounded ring, SER05 QemuRunner input path, and SER06 persistent service/blocking reads are verified. Native Debug/Release builds pass for x64 and ARM64. Current-source x64 max/qemu64 and ARM64 GICv2/GICv3 baseline/no-framebuffer profiles pass; scripted bidirectional Stdio input/echo passes on both architectures. SER06's shared diagnostics cover zero-timeout, deadline timeout, repeated wake, partial reads, unavailable clock/timer, invalid context and the lost-wakeup boundary. Capture IDs and hashes are in the SER06 task record.
+- The manifest's `serial_phase1` gate is satisfied. Runtime is single-CPU QEMU/QemuRunner TCG; physical UART error injection, physical hardware and SMP are not validated. Hardware receive interrupts remain unavailable and are separately scoped by SER07–SER09.
+
+## SER06 — Persistent serial service and blocking reads — VERIFIED shared x64/ARM64 scope (2026-12-14)
+
+- The existing persistent worker polls bounded batches of up to 32 bytes and scheduler-sleeps for 10 ms while idle or 1 ms after receiving data. `ReadWithTimeout` uses a single absolute monotonic deadline and a manual-reset event synchronized with ring-buffer updates; the spinlock is not held while waiting. The same common implementation is used by x64 COM1 and ARM64 PL011.
+- Native Visual Studio MSBuild 18.14.0 x64/ARM64 Debug/Release and the regression harness self-test pass. x64 QEMU TCG max/qemu64 pass (154/1/0 and 150/5/0, all skips expected). ARM64 Visual Studio QemuRunner GICv2 and GICv3 baseline/no-framebuffer profiles pass (114/113 PASS, zero SKIP/FAIL for each controller). Scripted bidirectional Stdio input/echo passes on x64 (155/1/0) and ARM64 (115/0/0). Required shared markers include the timeout, wake, partial-read, clock/timer, context, and block-boundary race diagnostics.
+- Captured revision `6e3d1fe1470556afff7c6c407b6ad9c9dbb96211`; source diff fingerprint `84047F9C6F7CCC4F652DA8FA7687E603E2E0FE3DAB58C99479014AC6AA4D3466`. Runtime IDs, artifact hashes and retained initial failed serial-input attempt are recorded in the [SER06 task evidence](Tasks/SER06-persistent-serial-service-and-blocking-reads.md).
+- Runtime is single-CPU TCG, not physical hardware or SMP. No x64/ARM64 parity gap remains for SER06; the `serial_phase1` gate is satisfied. SER07 and subsequent serial work were not started.
 
 ## Persistent kernel idle and worker execution (S01) - VERIFIED shared x64/ARM64 scope (2026-12-10)
 

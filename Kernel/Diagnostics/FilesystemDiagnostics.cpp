@@ -91,7 +91,6 @@ namespace Kernel
 					bytes[1] = static_cast<UINT8>(value >> 8);
 				}
 
-#if defined(KERNEL_ARCH_X64)
 				constexpr UINTN VfsDiagnosticEntryCapacity = 64;
 				Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticEntries[VfsDiagnosticEntryCapacity]{};
 				Kernel::FileSystem::VfsDirectoryEntry g_vfsDiagnosticNestedEntries[VfsDiagnosticEntryCapacity]{};
@@ -136,7 +135,6 @@ namespace Kernel
 					path[mountLength + 1 + entryLength] = 0;
 					return TRUE;
 				}
-#endif
 			}
 
 			BOOLEAN RunFat12Diagnostics(Console& console)
@@ -349,8 +347,6 @@ namespace Kernel
 					passed ? u8"PASS" : u8"FAIL");
 				return passed;
 			}
-
-#if defined(KERNEL_ARCH_X64)
 			BOOLEAN RunVfsDiagnostics(Console& console, const UINTN* mountedVolumeIndices,
 				UINTN mountedVolumeCount)
 			{
@@ -476,7 +472,6 @@ namespace Kernel
 					rangeReadsPassed ? u8"PASS" : u8"FAIL");
 				return rootEnumerationPassed && nestedEnumerationPassed && metadataPassed && opened && rangeReadsPassed;
 			}
-#endif
 		}
 	}
 }

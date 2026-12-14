@@ -2,7 +2,7 @@
 
 Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task files. Each row is one assignment; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed.
 
-**Immediate development priority:** Complete serial/console architecture parity, starting with SER01–SER06 and the `serial_phase1` gate, before unrelated feature expansion. Phase 2 interrupt reception and later console/user-service work remain separately gated.
+**Immediate development priority:** SER01–SER06 and the shared `serial_phase1` gate are verified on x64 and ARM64. Continue with the next tasks only through their manifest prerequisites; Phase 2 interrupt reception and later console/user-service work remain separately gated.
 
 ## Execution order
 
@@ -63,16 +63,16 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 182 separate task fi
 | 6 | [M04 — Safe user memory copy primitives](Tasks/M04-safe-user-memory-copy-primitives.md) | M02, M03, I07 | Verify |
 | 6 | [S06 — Process exit and fault cleanup state machine](Tasks/S06-process-exit-and-fault-cleanup-state-machine.md) | S04, S05 | Verify |
 | 6 | [S08 — Scheduler scale and waitable thread joins](Tasks/S08-scheduler-scale-and-waitable-thread-joins.md) | S05 | Verify |
-| 6 | [SER02 — x64 polling serial reception](Tasks/SER02-x64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (x64/ARM64 Debug/Release builds and x64 empty-read captures pass; byte/error coverage pending SER05/SER06) |
-| 6 | [SER03 — ARM64 polling serial reception](Tasks/SER03-arm64-polling-serial-reception.md) | SER01 | VERIFICATION_REQUIRED (PL011 implemented; x64 max/qemu64 shared diagnostic passes; ARM64 builds and runtime pending) |
+| 6 | [SER02 — x64 polling serial reception](Tasks/SER02-x64-polling-serial-reception.md) | SER01 | VERIFIED (x64 Debug/Release, max/qemu64, raw LSR error decoding and scripted bidirectional input; see task evidence) |
+| 6 | [SER03 — ARM64 polling serial reception](Tasks/SER03-arm64-polling-serial-reception.md) | SER01 | VERIFIED (ARM64 Debug/Release, GICv2/v3 baseline/no-framebuffer, PL011 error/discovery checks and scripted bidirectional input; see task evidence) |
 | 6 | [SER04 — Common serial receive ring buffer](Tasks/SER04-common-serial-receive-buffer.md) | SER01 | VERIFIED (x64/ARM64 Debug+Release; x64 max/qemu64 and ARM64 GICv2/v3 profiles pass) |
-| 6 | [SER05 — QemuRunner interactive serial input](Tasks/SER05-qemurunner-interactive-serial-input.md) | B02, B09 | Not started |
+| 6 | [SER05 — QemuRunner interactive serial input](Tasks/SER05-qemurunner-interactive-serial-input.md) | B02, B09 | VERIFIED (x64/ARM64 scripted stdio echo and noninteractive regressions pass; see task evidence) |
 | 7 | [F07 — Ext4 indexed directories and metadata checksums](Tasks/F07-ext4-indexed-directories-and-metadata-checksums.md) | F06 | Verify |
 | 7 | [F13 — Writable filesystem and storage policy](Tasks/F13-writable-filesystem-and-storage-policy.md) | F09, F11 | Verify |
 | 7 | [O02 — Kernel object and handle manager](Tasks/O02-kernel-object-and-handle-manager.md) | O01, S06 | Verify |
 | 7 | [P01 — x64 CPU discovery and per-CPU state](Tasks/P01-x64-cpu-discovery-and-per-cpu-state.md) | I02, S05 | Verify |
 | 7 | [S11 — Repair and verify x64 extended-state preservation](Tasks/S11-repair-and-verify-x64-extended-state-preservation.md) | I02, I07, M09, S02, S10 | VERIFIED (x64 Debug/Release; 10 qemu64 and 10 max captures pass; ARM64 ABI audit) |
-| 7 | [SER06 — Persistent serial service and blocking reads](Tasks/SER06-persistent-serial-service-and-blocking-reads.md) | SER02, SER03, SER04, S01, S02 | Not started |
+| 7 | [SER06 — Persistent serial service and blocking reads](Tasks/SER06-persistent-serial-service-and-blocking-reads.md) | SER02, SER03, SER04, S01, S02 | VERIFIED (x64/ARM64 Debug/Release, x64 max/qemu64, ARM64 GICv2/v3 baseline/no-framebuffer, and bidirectional Stdio captures; see task evidence) |
 | 7 | [U01 — Prepare x64 trusted user entry frames](Tasks/U01-prepare-x64-trusted-user-entry-frames.md) | M03, S05, M08, I07, M04 | Verify |
 | 7 | [X07 — x86 legacy trap and native compatibility groundwork](Tasks/X07-x86-legacy-trap-and-native-compatibility-groundwork.md) | I07, I02, P07 | Verify |
 | 8 | [F08 — Ext journal recovery design and read-only replay](Tasks/F08-ext-journal-recovery-design-and-read-only-replay.md) | F07 | Verify |

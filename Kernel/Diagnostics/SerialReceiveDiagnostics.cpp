@@ -2,11 +2,125 @@
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>
+#include <System/Processes/ThreadManager.h>
 
 namespace Kernel::System::Diagnostics
 {
 namespace
 {
+	BOOLEAN RunSerialStdioHostInputDiagnostic(Console& console, UINT8* pendingBytes,
+		UINT8* pendingErrors, UINTN pendingCapacity, UINTN& pendingCount)
+	{
+		using Kernel::System::KernelSerial;
+		using Kernel::System::KernelSerialStatus;
+		UINT8 activationByte = 0;
+		UINTN activationBytesRead = 0;
+		UINTN activationBytesPolled = 0;
+		const KernelSerialStatus activationPollStatus = KernelSerial::ServiceReceive(
+			&activationBytesPolled);
+		if (activationPollStatus != KernelSerialStatus::Success &&
+			activationPollStatus != KernelSerialStatus::ReceiveBufferEmpty &&
+			activationPollStatus != KernelSerialStatus::ReceiveError)
+			return FALSE;
+		const auto activationStatus = KernelSerial::Read(&activationByte, 1, &activationBytesRead);
+		if (activationStatus == KernelSerialStatus::ReceiveBufferEmpty)
+			return TRUE;
+		if (activationStatus != KernelSerialStatus::Success || activationBytesRead != 1)
+			return FALSE;
+		if (activationByte != 0)
+		{
+			if (pendingCount == pendingCapacity)
+				return FALSE;
+			pendingBytes[pendingCount] = activationByte;
+			pendingErrors[pendingCount] = 0;
+			++pendingCount;
+			return TRUE;
+		}
+
+		static constexpr CHAR8 expectedPayload[] = u8"SER05-PING";
+		UINT8 receivedPayload[sizeof(expectedPayload) - 1]{};
+
+		if (console.Write(u8"[SER05] READY\r\n") != Console::Status::Success)
+		{
+			KTest::WriteResult(console, u8"QemuRunner serial stdio host input echo", u8"FAIL");
+			return FALSE;
+		}
+
+		BOOLEAN payloadMatches = TRUE;
+		for (UINTN index = 0; index < sizeof(receivedPayload); ++index)
+		{
+			KernelSerialStatus status = KernelSerialStatus::ReceiveBufferEmpty;
+			UINTN bytesRead = 0;
+			for (UINTN attempt = 0; attempt < 1000000; ++attempt)
+			{
+				UINTN serviceBytes = 0;
+				const KernelSerialStatus serviceStatus = KernelSerial::ServiceReceive(&serviceBytes);
+				if (serviceStatus != KernelSerialStatus::Success &&
+					serviceStatus != KernelSerialStatus::ReceiveBufferEmpty &&
+					serviceStatus != KernelSerialStatus::ReceiveError)
+				{
+					status = serviceStatus;
+					break;
+				}
+				status = KernelSerial::Read(&receivedPayload[index], 1, &bytesRead);
+				if (status != KernelSerialStatus::ReceiveBufferEmpty)
+					break;
+			}
+			if (status != KernelSerialStatus::Success || bytesRead != 1)
+			{
+				payloadMatches = FALSE;
+				break;
+			}
+			payloadMatches = payloadMatches &&
+				receivedPayload[index] == static_cast<UINT8>(expectedPayload[index]);
+		}
+
+		if (!payloadMatches)
+		{
+			KTest::WriteResult(console, u8"QemuRunner serial stdio host input echo", u8"FAIL");
+			return FALSE;
+		}
+
+		static constexpr CHAR8 responsePrefix[] = u8"[SER05] ECHO:";
+		CHAR8 response[sizeof(responsePrefix) + sizeof(receivedPayload)]{};
+		for (UINTN index = 0; index < sizeof(responsePrefix) - 1; ++index)
+			response[index] = responsePrefix[index];
+		for (UINTN index = 0; index < sizeof(receivedPayload); ++index)
+			response[sizeof(responsePrefix) - 1 + index] = static_cast<CHAR8>(receivedPayload[index]);
+		BOOLEAN responseWritten = console.Write(response) == Console::Status::Success;
+		responseWritten = console.Write(u8"\r\n") == Console::Status::Success && responseWritten;
+		KTest::WriteResult(console, u8"QemuRunner serial stdio host input echo",
+			responseWritten ? u8"PASS" : u8"FAIL");
+		return responseWritten;
+	}
+
+	Kernel::System::KernelSerialStatus DrainPendingSerialInput(UINT8* pendingBytes,
+		UINT8* pendingErrors, UINTN pendingCapacity, UINTN& pendingCount,
+		UINT8& receivedByte, UINT8& receiveErrors)
+	{
+		using Kernel::System::KernelSerial;
+		using Kernel::System::KernelSerialStatus;
+		for (;;)
+		{
+			UINT8 byte = 0;
+			UINTN bytesRead = 0;
+			const auto status = KernelSerial::Read(&byte, 1, &bytesRead);
+			if (status == KernelSerialStatus::ReceiveBufferEmpty)
+			{
+				receivedByte = byte;
+				receiveErrors = 0;
+				return status;
+			}
+			if (status != KernelSerialStatus::Success || bytesRead != 1)
+				return status;
+			if (pendingCount == pendingCapacity)
+				return KernelSerialStatus::ReceiveOverrun;
+			pendingBytes[pendingCount] = byte;
+			pendingErrors[pendingCount] = 0;
+			++pendingCount;
+		}
+	}
+
 	BOOLEAN RunSerialReceiveBufferDiagnostics(Console& console, const CHAR8* unavailableResult)
 	{
 		using Kernel::System::KernelSerial;
@@ -178,11 +292,265 @@ namespace
 			passed ? u8"PASS" : u8"FAIL");
 		return passed;
 	}
+
+	struct BlockingReadDiagnosticState
+	{
+		UINT8 Buffer[4]{};
+		UINTN Capacity = 1;
+		UINTN BytesRead = 0;
+		UINT64 TimeoutMilliseconds = 0;
+		Kernel::System::KernelSerialStatus ReadStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::Processes::ThreadManagerStatus ArmStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		BOOLEAN FailClockRead = FALSE;
+		BOOLEAN FailTimerRead = FALSE;
+	};
+
+	void BlockingReadDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<BlockingReadDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		if (state->FailClockRead)
+			state->ArmStatus = Kernel::System::Processes::ThreadManager::FailNextWakeDeadlineClockReadForTesting();
+		else if (state->FailTimerRead)
+			state->ArmStatus = Kernel::System::Processes::ThreadManager::FailNextWakeDeadlineTimerReadForTesting();
+		state->ReadStatus = Kernel::System::KernelSerial::ReadWithTimeout(
+			state->Buffer, state->Capacity, &state->BytesRead, state->TimeoutMilliseconds);
+	}
+
+	BOOLEAN RunBlockingReadWorker(BlockingReadDiagnosticState& state)
+	{
+		using namespace Kernel::System::Processes;
+		KernelThreadId threadId = 0;
+		const ThreadManagerStatus createStatus = ThreadManager::CreateKernelThread(
+			&BlockingReadDiagnosticEntry, &state, &threadId);
+		if (createStatus != ThreadManagerStatus::Success)
+			return FALSE;
+		const ThreadManagerStatus runStatus = ThreadManager::Run();
+		KernelThreadInformation information{};
+		const ThreadManagerStatus informationStatus = ThreadManager::GetInformation(threadId, &information);
+		const ThreadManagerStatus releaseStatus = informationStatus == ThreadManagerStatus::Success &&
+			information.State == KernelThreadState::Terminated
+			? ThreadManager::Release(threadId) : ThreadManagerStatus::InvalidState;
+		return runStatus == ThreadManagerStatus::Success &&
+			informationStatus == ThreadManagerStatus::Success &&
+			information.State == KernelThreadState::Terminated &&
+			releaseStatus == ThreadManagerStatus::Success;
+	}
+
+	struct RepeatedBlockingReadDiagnosticState
+	{
+		Kernel::System::Processes::KernelEvent FirstReadCompleted{};
+		UINT8 FirstByte = 0;
+		UINT8 SecondByte = 0;
+		UINTN FirstBytesRead = 0;
+		UINTN SecondBytesRead = 0;
+		Kernel::System::KernelSerialStatus FirstReadStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::KernelSerialStatus SecondReadStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::KernelSerialStatus FirstEnqueueStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::KernelSerialStatus SecondEnqueueStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		Kernel::System::Processes::ThreadManagerStatus CompletionSignalStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+		Kernel::System::Processes::ThreadManagerStatus ProducerWaitStatus =
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState;
+	};
+
+	void RepeatedBlockingReadEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<RepeatedBlockingReadDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		state->FirstReadStatus = Kernel::System::KernelSerial::ReadWithTimeout(
+			&state->FirstByte, 1, &state->FirstBytesRead, 500);
+		state->CompletionSignalStatus = Kernel::System::Processes::ThreadManager::SignalEvent(
+			state->FirstReadCompleted);
+		state->SecondReadStatus = Kernel::System::KernelSerial::ReadWithTimeout(
+			&state->SecondByte, 1, &state->SecondBytesRead, 500);
+	}
+
+	void RepeatedBlockingReadProducerEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<RepeatedBlockingReadDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		state->FirstEnqueueStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(0x31);
+		state->ProducerWaitStatus = Kernel::System::Processes::ThreadManager::WaitForEventFor(
+			state->FirstReadCompleted, 500);
+		state->SecondEnqueueStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(0x32);
+	}
+
+	struct BlockingReadBoundaryState
+	{
+		Kernel::System::KernelSerialStatus EnqueueStatus = Kernel::System::KernelSerialStatus::DeviceError;
+		UINT8 Value = 0x71;
+	};
+
+	void EnqueueAtBlockingReadBoundary(VOID_PTR argument)
+	{
+		auto* state = static_cast<BlockingReadBoundaryState*>(argument);
+		if (state != nullptr)
+			state->EnqueueStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(state->Value);
+	}
+
+	BOOLEAN RunSerialBlockingReadDiagnostics(Console& console, const CHAR8* unavailableResult)
+	{
+		using Kernel::System::KernelSerial;
+		using Kernel::System::KernelSerialStatus;
+		using Kernel::System::Processes::KernelThreadId;
+		using Kernel::System::Processes::KernelThreadInformation;
+		using Kernel::System::Processes::KernelThreadState;
+		using Kernel::System::Processes::ThreadManager;
+		using Kernel::System::Processes::ThreadManagerStatus;
+		if (!KernelSerial::IsReceiveServiceEnabled())
+		{
+			KTest::WriteResult(console, u8"serial blocking receive timeout and wake protocol", unavailableResult);
+			return TRUE;
+		}
+
+		const KernelSerialStatus initialFlushStatus = KernelSerial::FlushReceiveBuffer();
+		UINT8 zeroTimeoutByte = 0;
+		UINTN zeroTimeoutBytesRead = 1;
+		const KernelSerialStatus zeroTimeoutStatus = KernelSerial::ReadWithTimeout(
+			&zeroTimeoutByte, 1, &zeroTimeoutBytesRead, 0);
+		const BOOLEAN zeroTimeoutPassed = initialFlushStatus == KernelSerialStatus::Success &&
+			zeroTimeoutStatus == KernelSerialStatus::ReceiveBufferEmpty &&
+			zeroTimeoutBytesRead == 0;
+		KTest::WriteResult(console, u8"serial blocking read preserves zero-timeout polling",
+			zeroTimeoutPassed ? u8"PASS" : u8"FAIL");
+
+		BlockingReadDiagnosticState timeoutState{};
+		timeoutState.TimeoutMilliseconds = 5;
+		Kernel::System::KernelSerialStatistics timeoutStatisticsBefore{};
+		const KernelSerialStatus timeoutStatisticsBeforeStatus = KernelSerial::GetStatistics(
+			&timeoutStatisticsBefore);
+		const BOOLEAN timeoutWorkerCompleted = RunBlockingReadWorker(timeoutState);
+		Kernel::System::KernelSerialStatistics timeoutStatisticsAfter{};
+		const KernelSerialStatus timeoutStatisticsAfterStatus = KernelSerial::GetStatistics(
+			&timeoutStatisticsAfter);
+		const UINT64 maximumTimeoutCount = ~static_cast<UINT64>(0);
+		const UINT64 expectedTimeoutCount = timeoutStatisticsBefore.ReceiveTimeoutCount == maximumTimeoutCount
+			? maximumTimeoutCount : timeoutStatisticsBefore.ReceiveTimeoutCount + 1;
+		const BOOLEAN timeoutPassed = timeoutWorkerCompleted &&
+			timeoutState.ReadStatus == KernelSerialStatus::ReceiveTimeout && timeoutState.BytesRead == 0 &&
+			timeoutStatisticsBeforeStatus == KernelSerialStatus::Success &&
+			timeoutStatisticsAfterStatus == KernelSerialStatus::Success &&
+			timeoutStatisticsAfter.ReceiveTimeoutCount == expectedTimeoutCount;
+		KTest::WriteResult(console, u8"serial blocking read returns timeout without data",
+			timeoutPassed ? u8"PASS" : u8"FAIL");
+
+		BlockingReadDiagnosticState clockFailureState{};
+		clockFailureState.TimeoutMilliseconds = 100;
+		clockFailureState.FailClockRead = TRUE;
+		const BOOLEAN clockFailureWorkerCompleted = RunBlockingReadWorker(clockFailureState);
+		const BOOLEAN clockFailurePassed = clockFailureWorkerCompleted &&
+			clockFailureState.ArmStatus == ThreadManagerStatus::Success &&
+			clockFailureState.ReadStatus == KernelSerialStatus::ClockUnavailable;
+		BlockingReadDiagnosticState timerFailureState{};
+		timerFailureState.TimeoutMilliseconds = 100;
+		timerFailureState.FailTimerRead = TRUE;
+		const BOOLEAN timerFailureWorkerCompleted = RunBlockingReadWorker(timerFailureState);
+		const BOOLEAN timerFailurePassed = timerFailureWorkerCompleted &&
+			timerFailureState.ArmStatus == ThreadManagerStatus::Success &&
+			timerFailureState.ReadStatus == KernelSerialStatus::TimerUnavailable;
+		KTest::WriteResult(console, u8"serial blocking read reports clock and timer failures",
+			clockFailurePassed && timerFailurePassed ? u8"PASS" : u8"FAIL");
+
+		UINT8 invalidContextByte = 0;
+		UINTN invalidContextBytesRead = 0;
+		const KernelSerialStatus invalidContextStatus = KernelSerial::ReadWithTimeout(
+			&invalidContextByte, 1, &invalidContextBytesRead, 100);
+		KTest::WriteResult(console, u8"serial blocking read rejects unscheduled execution context",
+			invalidContextStatus == KernelSerialStatus::InvalidExecutionContext
+				? u8"PASS" : u8"FAIL");
+
+		BlockingReadBoundaryState boundaryState{};
+		BlockingReadDiagnosticState boundaryReadState{};
+		boundaryReadState.Capacity = sizeof(boundaryReadState.Buffer);
+		boundaryReadState.TimeoutMilliseconds = 500;
+		KernelThreadId boundaryThreadId = 0;
+		const ThreadManagerStatus boundaryHookStatus = ThreadManager::SetTimedWaitContextSwitchHookForTesting(
+			&EnqueueAtBlockingReadBoundary, &boundaryState);
+		const ThreadManagerStatus boundaryCreateStatus = boundaryHookStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&BlockingReadDiagnosticEntry, &boundaryReadState, &boundaryThreadId)
+			: boundaryHookStatus;
+		const ThreadManagerStatus boundaryRunStatus = boundaryCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : boundaryCreateStatus;
+		KernelThreadInformation boundaryInformation{};
+		const ThreadManagerStatus boundaryInformationStatus = boundaryThreadId != 0
+			? ThreadManager::GetInformation(boundaryThreadId, &boundaryInformation) : boundaryCreateStatus;
+		const ThreadManagerStatus boundaryReleaseStatus = boundaryInformationStatus == ThreadManagerStatus::Success &&
+			boundaryInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(boundaryThreadId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN boundaryPassed = boundaryHookStatus == ThreadManagerStatus::Success &&
+			boundaryCreateStatus == ThreadManagerStatus::Success && boundaryRunStatus == ThreadManagerStatus::Success &&
+			boundaryState.EnqueueStatus == KernelSerialStatus::Success &&
+			boundaryReadState.ReadStatus == KernelSerialStatus::Success && boundaryReadState.BytesRead == 1 &&
+			boundaryReadState.Buffer[0] == boundaryState.Value &&
+			boundaryReleaseStatus == ThreadManagerStatus::Success;
+		KTest::WriteResult(console, u8"serial blocking read returns partial data without a lost wake",
+			boundaryPassed ? u8"PASS" : u8"FAIL");
+
+		const KernelSerialStatus repeatedReadFlushStatus = KernelSerial::FlushReceiveBuffer();
+		RepeatedBlockingReadDiagnosticState repeatedState{};
+		KernelThreadId readerThreadId = 0;
+		KernelThreadId producerThreadId = 0;
+		const ThreadManagerStatus readerCreateStatus = ThreadManager::CreateKernelThread(
+			&RepeatedBlockingReadEntry, &repeatedState, &readerThreadId);
+		const ThreadManagerStatus producerCreateStatus = readerCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::CreateKernelThread(&RepeatedBlockingReadProducerEntry, &repeatedState, &producerThreadId)
+			: readerCreateStatus;
+		const ThreadManagerStatus repeatedRunStatus = producerCreateStatus == ThreadManagerStatus::Success
+			? ThreadManager::Run() : producerCreateStatus;
+		KernelThreadInformation readerInformation{}, producerInformation{};
+		const ThreadManagerStatus readerInformationStatus = readerThreadId != 0
+			? ThreadManager::GetInformation(readerThreadId, &readerInformation) : readerCreateStatus;
+		const ThreadManagerStatus producerInformationStatus = producerThreadId != 0
+			? ThreadManager::GetInformation(producerThreadId, &producerInformation) : producerCreateStatus;
+		const ThreadManagerStatus readerReleaseStatus = readerInformationStatus == ThreadManagerStatus::Success &&
+			readerInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(readerThreadId) : ThreadManagerStatus::InvalidState;
+		const ThreadManagerStatus producerReleaseStatus = producerInformationStatus == ThreadManagerStatus::Success &&
+			producerInformation.State == KernelThreadState::Terminated
+			? ThreadManager::Release(producerThreadId) : ThreadManagerStatus::InvalidState;
+		const BOOLEAN repeatedPassed = repeatedReadFlushStatus == KernelSerialStatus::Success &&
+			readerCreateStatus == ThreadManagerStatus::Success &&
+			producerCreateStatus == ThreadManagerStatus::Success && repeatedRunStatus == ThreadManagerStatus::Success &&
+			repeatedState.FirstReadStatus == KernelSerialStatus::Success && repeatedState.FirstBytesRead == 1 &&
+			repeatedState.FirstByte == 0x31 && repeatedState.CompletionSignalStatus == ThreadManagerStatus::Success &&
+			repeatedState.ProducerWaitStatus == ThreadManagerStatus::Success &&
+			repeatedState.FirstEnqueueStatus == KernelSerialStatus::Success &&
+			repeatedState.SecondEnqueueStatus == KernelSerialStatus::Success &&
+			repeatedState.SecondReadStatus == KernelSerialStatus::Success && repeatedState.SecondBytesRead == 1 &&
+			repeatedState.SecondByte == 0x32 && readerReleaseStatus == ThreadManagerStatus::Success &&
+			producerReleaseStatus == ThreadManagerStatus::Success;
+		KTest::WriteResult(console, u8"serial blocking read handles repeated wake and retry",
+			repeatedPassed ? u8"PASS" : u8"FAIL");
+		const KernelSerialStatus cleanupFlushStatus = KernelSerial::FlushReceiveBuffer();
+
+		return zeroTimeoutPassed && timeoutPassed && clockFailurePassed && timerFailurePassed &&
+			invalidContextStatus == KernelSerialStatus::InvalidExecutionContext && boundaryPassed && repeatedPassed &&
+			cleanupFlushStatus == KernelSerialStatus::Success;
+	}
 }
 
 BOOLEAN RunSerialReceiveDiagnostics(Console& console,
 	Kernel::System::KernelSerialStatus serialInitializationStatus)
 {
+	const BOOLEAN hardwareErrorDecodingPassed =
+		Kernel::System::KernelSerial::VerifyHardwareErrorDecodingForTesting();
+	BOOLEAN uartDiscoveryPassed = TRUE;
+	#if defined(KERNEL_ARCH_X64)
+	KTest::WriteResult(console, u8"x64 COM1 hardware error decoding",
+		hardwareErrorDecodingPassed ? u8"PASS" : u8"FAIL");
+	#elif defined(KERNEL_ARCH_ARM64)
+	KTest::WriteResult(console, u8"ARM64 PL011 hardware error decoding",
+		hardwareErrorDecodingPassed ? u8"PASS" : u8"FAIL");
+	uartDiscoveryPassed = Kernel::System::KernelSerial::VerifyArm64UartDiscoveryForTesting();
+	KTest::WriteResult(console, u8"ARM64 missing and malformed PL011 descriptions rejected",
+		uartDiscoveryPassed ? u8"PASS" : u8"FAIL");
+	#endif
+	const BOOLEAN backendDiagnosticsPassed = hardwareErrorDecodingPassed && uartDiscoveryPassed;
 	const CHAR8* unavailableResult = nullptr;
 #if defined(KERNEL_ARCH_X64)
 	unavailableResult = u8"SKIP (COM1 unavailable)";
@@ -196,7 +564,8 @@ BOOLEAN RunSerialReceiveDiagnostics(Console& console,
 			u8"serial polling receive capability, empty state, and input validation",
 			unavailableResult);
 		RunSerialReceiveBufferDiagnostics(console, unavailableResult);
-		return TRUE;
+		RunSerialBlockingReadDiagnostics(console, unavailableResult);
+		return backendDiagnosticsPassed;
 	}
 
 	BOOLEAN receiveSupported = FALSE;
@@ -207,15 +576,27 @@ BOOLEAN RunSerialReceiveDiagnostics(Console& console,
 			u8"serial polling receive capability, empty state, and input validation",
 			unavailableResult);
 		RunSerialReceiveBufferDiagnostics(console, unavailableResult);
-		return TRUE;
+		RunSerialBlockingReadDiagnostics(console, unavailableResult);
+		return backendDiagnosticsPassed;
 	}
 	const auto receiveInitializeStatus = receiveSupportStatus ==
 		Kernel::System::KernelSerialStatus::Success && receiveSupported
 		? Kernel::System::KernelSerial::InitializeReceive() : receiveSupportStatus;
-	UINT8 receivedByte = 0xA5;
-	UINT8 receiveErrors = 0xFF;
-	const auto emptyReadStatus = receiveInitializeStatus == Kernel::System::KernelSerialStatus::Success
-		? Kernel::System::KernelSerial::TryReadByte(&receivedByte, &receiveErrors) : receiveInitializeStatus;
+	const BOOLEAN receiveInitialized = receiveInitializeStatus ==
+		Kernel::System::KernelSerialStatus::Success || receiveInitializeStatus ==
+		Kernel::System::KernelSerialStatus::AlreadyInitialized;
+	static UINT8 pendingInputBytes[Kernel::System::KernelSerialReceiveBufferCapacity]{};
+	static UINT8 pendingInputErrors[Kernel::System::KernelSerialReceiveBufferCapacity]{};
+	UINTN pendingInputCount = 0;
+	const BOOLEAN serialInputTestPassed = receiveInitialized
+		? RunSerialStdioHostInputDiagnostic(console, pendingInputBytes, pendingInputErrors,
+			Kernel::System::KernelSerialReceiveBufferCapacity, pendingInputCount) : FALSE;
+	UINT8 receivedByte = 0;
+	UINT8 receiveErrors = 0;
+	const auto emptyReadStatus = receiveInitialized
+		? DrainPendingSerialInput(pendingInputBytes, pendingInputErrors,
+			Kernel::System::KernelSerialReceiveBufferCapacity, pendingInputCount,
+			receivedByte, receiveErrors) : receiveInitializeStatus;
 	UINTN zeroLengthRead = 1;
 	UINTN invalidRead = 0;
 	const auto zeroLengthStatus = Kernel::System::KernelSerial::Read(nullptr, 0, &zeroLengthRead);
@@ -223,7 +604,7 @@ BOOLEAN RunSerialReceiveDiagnostics(Console& console,
 	const auto invalidByteStatus = Kernel::System::KernelSerial::TryReadByte(nullptr);
 	Kernel::System::KernelSerialCapabilities receiveCapabilities{};
 	const auto capabilityStatus = Kernel::System::KernelSerial::GetCapabilities(&receiveCapabilities);
-	const BOOLEAN passed = receiveInitializeStatus == Kernel::System::KernelSerialStatus::Success &&
+	const BOOLEAN passed = receiveInitialized &&
 		emptyReadStatus == Kernel::System::KernelSerialStatus::ReceiveBufferEmpty &&
 		receivedByte == 0 && receiveErrors == 0 &&
 		zeroLengthStatus == Kernel::System::KernelSerialStatus::Success && zeroLengthRead == 0 &&
@@ -232,11 +613,38 @@ BOOLEAN RunSerialReceiveDiagnostics(Console& console,
 		capabilityStatus == Kernel::System::KernelSerialStatus::Success &&
 		receiveCapabilities.ReceiveSupported && receiveCapabilities.ReceiveEnabled &&
 		receiveCapabilities.PollingSupported;
+	if (!passed)
+	{
+		UINT64 failureMask = 0;
+		failureMask |= receiveInitialized ? 0 : 1ull << 0;
+		failureMask |= emptyReadStatus == Kernel::System::KernelSerialStatus::ReceiveBufferEmpty &&
+			receivedByte == 0 && receiveErrors == 0 ? 0 : 1ull << 1;
+		failureMask |= zeroLengthStatus == Kernel::System::KernelSerialStatus::Success &&
+			zeroLengthRead == 0 ? 0 : 1ull << 2;
+		failureMask |= invalidReadStatus == Kernel::System::KernelSerialStatus::InvalidParameters &&
+			invalidByteStatus == Kernel::System::KernelSerialStatus::InvalidParameters ? 0 : 1ull << 3;
+		failureMask |= capabilityStatus == Kernel::System::KernelSerialStatus::Success &&
+			receiveCapabilities.ReceiveSupported && receiveCapabilities.ReceiveEnabled &&
+			receiveCapabilities.PollingSupported ? 0 : 1ull << 4;
+		KTest::WriteDiagnosticText(console, u8"serial receive capability failure mask:");
+		KTest::WriteDiagnosticHex64(console, failureMask);
+	}
 	KTest::WriteResult(console, u8"serial polling receive capability, empty state, and input validation",
 		passed ? u8"PASS" : u8"FAIL");
-	const BOOLEAN bufferPassed = receiveInitializeStatus == Kernel::System::KernelSerialStatus::Success
+	const BOOLEAN bufferPassed = receiveInitialized
 		? RunSerialReceiveBufferDiagnostics(console, unavailableResult) : FALSE;
-	return passed && bufferPassed;
+	const BOOLEAN blockingReadPassed = receiveInitialized
+		? RunSerialBlockingReadDiagnostics(console, unavailableResult) : FALSE;
+	auto pendingInputStatus = Kernel::System::KernelSerialStatus::Success;
+	for (UINTN index = 0; index < pendingInputCount; ++index)
+	{
+		pendingInputStatus = Kernel::System::KernelSerial::EnqueueReceivedByte(
+			pendingInputBytes[index], pendingInputErrors[index]);
+		if (pendingInputStatus != Kernel::System::KernelSerialStatus::Success)
+			break;
+	}
+	return backendDiagnosticsPassed && passed && bufferPassed && blockingReadPassed && serialInputTestPassed &&
+		pendingInputStatus == Kernel::System::KernelSerialStatus::Success;
 }
 }
 #endif

@@ -208,25 +208,10 @@ namespace QemuRunner
                 return -1;
             }
 
-            // Ensure console uses UTF8 so Unicode output displays correctly
-            Console.OutputEncoding = System.Text.Encoding.UTF8;
-            Console.InputEncoding = System.Text.Encoding.UTF8;
+            using var hostConsoleState = new HostConsoleState();
+            hostConsoleState.EnableUtf8AndVirtualTerminal();
 
-            // On Windows enable Virtual Terminal Processing so ANSI/VT sequences are interpreted by the terminal
-            if (OperatingSystem.IsWindows())
-            {
-                try
-                {
-                    var handle = NativeMethods.GetStdHandle(NativeMethods.STD_OUTPUT_HANDLE);
-                    if (NativeMethods.GetConsoleMode(handle, out uint mode))
-                    {
-                        NativeMethods.SetConsoleMode(handle, mode | NativeMethods.ENABLE_VIRTUAL_TERMINAL_PROCESSING | NativeMethods.DISABLE_NEWLINE_AUTO_RETURN);
-                    }
-                }
-                catch { }
-            }
-
-            var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource();
             qemu.Exited += (s, e) => cts.Cancel();
 
             // Create a UTF8 log file for captured output if enabled
@@ -240,8 +225,9 @@ namespace QemuRunner
                     logFs = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read);
                     logWriter = new StreamWriter(logFs, System.Text.Encoding.UTF8) { AutoFlush = true };
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Console.Error.WriteLine($"Failed to create QEMU serial log: {ex.Message}");
                     logWriter = null;
                     logFs?.Dispose();
                     logFs = null;
@@ -268,6 +254,7 @@ namespace QemuRunner
 
             Task stdoutTask;
             Task stderrTask;
+            Stream? hostInputStream = null;
             if (qemuConf.RawStdioMode)
             {
                 // stateful ANSI buffer to handle CSI sequences split across reads
@@ -447,25 +434,100 @@ namespace QemuRunner
                 }
             }, cts.Token);
 
-                // Forward raw bytes from host console input to QEMU stdin
-                Task stdinTask = Task.Run(async () =>
+                Task stdinTask = Task.CompletedTask;
+                if (qemuConf.SerialTarget == QEMUConfig.SerialTargetType.Stdio)
                 {
-                    var inStream = Console.OpenStandardInput();
-                    var outStream = qemu.StandardInput.BaseStream;
-                    var buffer = new byte[1024];
-                    try
+                    if (!Console.IsInputRedirected)
                     {
-                        while (!cts.IsCancellationRequested && !qemu.HasExited)
+                        stdinTask = Task.Run(async () =>
                         {
-                            int read = await inStream.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
-                            if (read == 0) break;
-                            await outStream.WriteAsync(buffer.AsMemory(0, read), cts.Token).ConfigureAwait(false);
-                            await outStream.FlushAsync(cts.Token).ConfigureAwait(false);
-                        }
+                            var outStream = qemu.StandardInput.BaseStream;
+                            var encoder = Console.InputEncoding.GetEncoder();
+                            var inputCharacter = new char[1];
+                            var encodedInput = new byte[8];
+                            try
+                            {
+                                while (!cts.IsCancellationRequested && !qemu.HasExited)
+                                {
+                                    if (!Console.KeyAvailable)
+                                    {
+                                        await Task.Delay(10, cts.Token).ConfigureAwait(false);
+                                        continue;
+                                    }
+
+                                    inputCharacter[0] = Console.ReadKey(intercept: true).KeyChar;
+                                    if (inputCharacter[0] == '\0') continue;
+                                    int byteCount = encoder.GetBytes(inputCharacter, 0, 1, encodedInput, 0, false);
+                                    if (byteCount == 0) continue;
+                                    await outStream.WriteAsync(encodedInput.AsMemory(0, byteCount), cts.Token).ConfigureAwait(false);
+                                    await outStream.FlushAsync(cts.Token).ConfigureAwait(false);
+                                }
+                            }
+                            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+                            catch (IOException) when (cts.IsCancellationRequested || qemu.HasExited) { }
+                            catch (ObjectDisposedException) when (cts.IsCancellationRequested || qemu.HasExited) { }
+                            catch (Exception ex)
+                            {
+                                Console.Error.WriteLine($"Error forwarding host serial input: {ex.Message}");
+                            }
+                        }, cts.Token);
                     }
-                    catch (OperationCanceledException) { }
-                    catch (Exception) { }
-                }, cts.Token);
+                    else
+                    {
+                        var inputStream = Console.OpenStandardInput();
+                        hostInputStream = inputStream;
+                        var inputHandle = OperatingSystem.IsWindows()
+                            ? NativeMethods.GetStdHandle(NativeMethods.STD_INPUT_HANDLE) : IntPtr.Zero;
+                        bool inputIsPipe = OperatingSystem.IsWindows() &&
+                            NativeMethods.GetFileType(inputHandle) == NativeMethods.FILE_TYPE_PIPE;
+                        stdinTask = Task.Run(async () =>
+                        {
+                            var outStream = qemu.StandardInput.BaseStream;
+                            var buffer = new byte[1024];
+                            try
+                            {
+                                while (!cts.IsCancellationRequested && !qemu.HasExited)
+                                {
+                                    int read;
+                                    if (inputIsPipe)
+                                    {
+                                        if (!NativeMethods.PeekNamedPipe(inputHandle, IntPtr.Zero, 0, IntPtr.Zero,
+                                            out uint availableBytes, IntPtr.Zero))
+                                        {
+                                            int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                                            if (error is NativeMethods.ERROR_BROKEN_PIPE or NativeMethods.ERROR_NO_DATA) break;
+                                            throw new System.ComponentModel.Win32Exception(error,
+                                                "Failed to inspect redirected host serial input.");
+                                        }
+                                        if (availableBytes == 0)
+                                        {
+                                            await Task.Delay(10, cts.Token).ConfigureAwait(false);
+                                            continue;
+                                        }
+                                        int readCapacity = (int)Math.Min((uint)buffer.Length, availableBytes);
+                                        read = await inputStream.ReadAsync(buffer.AsMemory(0, readCapacity), cts.Token)
+                                            .ConfigureAwait(false);
+                                    }
+                                    else
+                                    {
+                                        read = await inputStream.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
+                                    }
+
+                                    if (read == 0) break;
+                                    await outStream.WriteAsync(buffer.AsMemory(0, read), cts.Token).ConfigureAwait(false);
+                                    await outStream.FlushAsync(cts.Token).ConfigureAwait(false);
+                                }
+                            }
+                            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+                            catch (IOException) when (cts.IsCancellationRequested || qemu.HasExited) { }
+                            catch (ObjectDisposedException) when (cts.IsCancellationRequested || qemu.HasExited) { }
+                            catch (Exception ex)
+                            {
+                                Console.Error.WriteLine($"Error forwarding host serial input: {ex.Message}");
+                            }
+                        }, cts.Token);
+                    }
+                }
 
                 // Start LLDB after QEMU is running
                 lldb?.Start();
@@ -481,8 +543,22 @@ namespace QemuRunner
                 catch (OperationCanceledException) { }
                 finally
                 {
-                    try { cts.Cancel(); } catch { }
-                    try { await Task.WhenAll([stdoutTask, stderrTask, stdinTask]).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+                    cts.Cancel();
+                    try { hostInputStream?.Dispose(); }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Error closing host serial input: {ex.Message}");
+                    }
+                    try
+                    {
+                        await Task.WhenAll([stdoutTask, stderrTask, stdinTask])
+                            .WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        Console.Error.WriteLine($"QEMU stream forwarding did not stop after cancellation: {ex.Message}");
+                    }
+                    catch (OperationCanceledException) { }
                     if (logWriter != null) { try { logWriter.Flush(); logWriter.Dispose(); } catch { } }
                     if (logFs != null) { try { logFs.Dispose(); } catch { } }
                 }
@@ -528,6 +604,52 @@ namespace QemuRunner
             }
         }
 
+        private sealed class HostConsoleState : IDisposable
+        {
+            private readonly System.Text.Encoding _inputEncoding = Console.InputEncoding;
+            private readonly System.Text.Encoding _outputEncoding = Console.OutputEncoding;
+            private IntPtr _outputHandle;
+            private uint _originalOutputMode;
+            private bool _consoleModeChanged;
+
+            public void EnableUtf8AndVirtualTerminal()
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    _outputHandle = NativeMethods.GetStdHandle(NativeMethods.STD_OUTPUT_HANDLE);
+                    if (NativeMethods.GetConsoleMode(_outputHandle, out _originalOutputMode))
+                    {
+                        uint requestedMode = _originalOutputMode |
+                            NativeMethods.ENABLE_VIRTUAL_TERMINAL_PROCESSING |
+                            NativeMethods.DISABLE_NEWLINE_AUTO_RETURN;
+                        _consoleModeChanged = requestedMode != _originalOutputMode &&
+                            NativeMethods.SetConsoleMode(_outputHandle, requestedMode);
+                    }
+                }
+
+                Console.OutputEncoding = System.Text.Encoding.UTF8;
+                Console.InputEncoding = System.Text.Encoding.UTF8;
+            }
+
+            public void Dispose()
+            {
+                try
+                {
+                    if (_consoleModeChanged && !NativeMethods.SetConsoleMode(_outputHandle, _originalOutputMode))
+                    {
+                        throw new System.ComponentModel.Win32Exception(
+                            System.Runtime.InteropServices.Marshal.GetLastWin32Error(),
+                            "Failed to restore the host console mode.");
+                    }
+                }
+                finally
+                {
+                    try { Console.InputEncoding = _inputEncoding; }
+                    finally { Console.OutputEncoding = _outputEncoding; }
+                }
+            }
+        }
+
         private static string StripAnsiSequences(string input)
         {
             if (string.IsNullOrEmpty(input)) return input;
@@ -537,6 +659,10 @@ namespace QemuRunner
         internal static partial class NativeMethods
         {
             public const int STD_OUTPUT_HANDLE = -11;
+            public const int STD_INPUT_HANDLE = -10;
+            public const uint FILE_TYPE_PIPE = 3;
+            public const int ERROR_BROKEN_PIPE = 109;
+            public const int ERROR_NO_DATA = 232;
             public const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
             public const uint DISABLE_NEWLINE_AUTO_RETURN = 0x0008;
 
@@ -546,6 +672,14 @@ namespace QemuRunner
             [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetConsoleMode", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
             public static partial bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "GetFileType", SetLastError = true)]
+            public static partial uint GetFileType(IntPtr hFile);
+
+            [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "PeekNamedPipe", SetLastError = true)]
+            [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+            public static partial bool PeekNamedPipe(IntPtr hNamedPipe, IntPtr lpBuffer, uint nBufferSize,
+                IntPtr lpBytesRead, out uint lpTotalBytesAvail, IntPtr lpBytesLeftThisMessage);
 
             [System.Runtime.InteropServices.LibraryImport("kernel32.dll", EntryPoint = "SetConsoleMode", SetLastError = true)]
             [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]

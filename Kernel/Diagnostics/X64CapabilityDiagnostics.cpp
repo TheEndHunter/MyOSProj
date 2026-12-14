@@ -1,6 +1,6 @@
 #include "X64CapabilityDiagnostics.h"
 
-#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <System/Architecture/CpuArchitecture.h>
 #include <System/MemoryManagement/Allocator.h>
 #include <System/Processes/ProcessManager.h>

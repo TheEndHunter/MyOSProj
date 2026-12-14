@@ -56,6 +56,15 @@
 #if defined(_DEBUG)
 static BOOLEAN g_freestandingRuntimeDiagnosticsPassed = FALSE;
 static BOOLEAN g_timedWaitDiagnosticsPassed = FALSE;
+static BOOLEAN g_capabilityDiagnosticsPassed = FALSE;
+static BOOLEAN g_kernelClockDiagnosticsPassed = FALSE;
+static BOOLEAN g_threadManagerDiagnosticsPassed = FALSE;
+static BOOLEAN g_vfsDiagnosticsPassed = FALSE;
+static BOOLEAN g_exceptionDispatchDiagnosticsPassed = FALSE;
+static BOOLEAN g_serialReceiveDiagnosticsPassed = FALSE;
+static BOOLEAN g_executionContextDiagnosticsPassed = FALSE;
+static BOOLEAN g_interruptRegistryDiagnosticsPassed = FALSE;
+static BOOLEAN g_f01StorageDiagnosticsPassed = FALSE;
 #endif
 
 namespace
@@ -89,17 +98,11 @@ namespace
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 	BOOLEAN g_extendedStateDiagnosticsPassed = FALSE;
 	BOOLEAN g_addressSpaceDiagnosticsPassed = FALSE;
-	BOOLEAN g_capabilityDiagnosticsPassed = FALSE;
-	BOOLEAN g_kernelClockDiagnosticsPassed = FALSE;
-	BOOLEAN g_threadManagerDiagnosticsPassed = FALSE;
 	BOOLEAN g_asyncPreemptionDiagnosticsPassed = FALSE;
 	BOOLEAN g_timerDiagnosticsPassed = FALSE;
 	BOOLEAN g_interruptWaitDiagnosticsPassed = FALSE;
-	BOOLEAN g_vfsDiagnosticsPassed = FALSE;
 	BOOLEAN g_contextSwitchDiagnosticsPassed = FALSE;
-	BOOLEAN g_irqSpinLockDiagnosticsPassed = FALSE;
 	BOOLEAN g_syscallDiagnosticsPassed = FALSE;
-	BOOLEAN g_exceptionDispatchDiagnosticsPassed = FALSE;
 	BOOLEAN g_cpuTopologyDiagnosticsPassed = FALSE;
 	BOOLEAN g_guardedEntryStackDiagnosticsPassed = FALSE;
 #endif
@@ -322,6 +325,8 @@ namespace kernel
 
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
 		const UINT64 firmwareCr3 = ReadCurrentPageTableRoot() & ~static_cast<UINT64>(0xFFF);
+#endif
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 		UINT64 diagnosticUserAddressBase = 0;
 #endif
 #if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
@@ -387,7 +392,8 @@ namespace kernel
 			}
 #if defined(_DEBUG)
 			arm64VmmDiagnosticsPassed =
-				Kernel::System::Diagnostics::RunArm64VirtualMemoryDiagnostics(console);
+				Kernel::System::Diagnostics::RunArm64VirtualMemoryDiagnostics(
+					console, &diagnosticUserAddressBase);
 #endif
 		}
 #endif
@@ -488,11 +494,12 @@ namespace kernel
 #endif
 			}
 #endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+#if defined(_DEBUG)
 			g_kernelClockDiagnosticsPassed =
 				kernelClockStatus == Kernel::System::Time::MonotonicClockStatus::Success;
 			WriteDiagnosticResult(console, u8"kernel monotonic clock initialization",
 				g_kernelClockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+#if defined(KERNEL_ARCH_X64)
 			UINT64 diagnosticCounterTicks = 0;
 			UINT64 diagnosticCounterFrequency = 0;
 			const auto diagnosticCounterStatus = Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
@@ -501,8 +508,9 @@ namespace kernel
 				diagnosticCounterStatus == Kernel::System::Architecture::CpuArchitectureStatus::Success
 				? u8"PASS" : g_kernelClockDiagnosticsPassed ? u8"SKIP (reliable HPET source)" : u8"FAIL");
 #endif
+#endif
 		}
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+#if defined(_DEBUG)
 		else
 		{
 			g_kernelClockDiagnosticsPassed = FALSE;
@@ -571,7 +579,19 @@ namespace kernel
 			return;
 		}
 #endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+		Kernel::System::KernelSerialStatus serialReceiveServiceStatus = serialInitializationStatus;
+		if (serialInitializationStatus == Kernel::System::KernelSerialStatus::Success ||
+			serialInitializationStatus == Kernel::System::KernelSerialStatus::AlreadyInitialized)
+			serialReceiveServiceStatus = Kernel::System::KernelSerial::EnableReceiveService();
+		if (serialReceiveServiceStatus != Kernel::System::KernelSerialStatus::Success)
+		{
+			console.Write(u8"[KINFO] serial receive service unavailable (status ");
+			WriteDecimal(console, static_cast<UINTN>(serialReceiveServiceStatus));
+			console.Write(u8").\r\n");
+		}
+#endif
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 			if (diagnosticUserAddressBase != 0)
@@ -588,13 +608,79 @@ namespace kernel
 			}
 		}
 #endif
+		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
+		console.Write(utf8Message, sizeof(utf8Message) - 1);
+
+		constexpr CHAR16 utf16Message[] = u"UTF-16 text: caf\u00E9 and \U0001F642\r\n";
+		console.Write(utf16Message, (sizeof(utf16Message) / sizeof(CHAR16)) - 1);
+
+		constexpr CHAR32 utf32Message[] = { U'U', U'T', U'F', U'-', U'3', U'2', U':', U' ', 0x03C0, U' ', 0x1F642 };
+		console.Write(utf32Message, sizeof(utf32Message) / sizeof(CHAR32));
+
+		const Kernel::Startup::StorageInitializationOutput storageOutput{
+			&WriteDecimal
+#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
+			, &WriteDiagnosticResult
+#endif
+		};
+		const auto storageInitializationResult = Kernel::Startup::InitializeStorage(
+			bootInformation, console, storageOutput);
+		if (storageInitializationResult.Status != Kernel::Startup::StorageInitializationStatus::ContinueStartup)
+			return;
+#if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
+		BOOLEAN commonDiagnosticsPassed = FALSE;
+		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
+			g_f01StorageDiagnosticsPassed =
+				Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
+			g_fat12DiagnosticsPassed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
+			g_extDiagnosticsPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
+			g_exFatDiagnosticsPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
+			g_vfsDiagnosticsPassed = Kernel::System::Diagnostics::RunVfsDiagnostics(
+				console, storageInitializationResult.MountedVolumes.Indices,
+				storageInitializationResult.MountedVolumes.Count);
+			WriteDiagnosticResult(console, u8"VFS diagnostics",
+				g_vfsDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+			BOOLEAN threadExtendedStatePassed = FALSE;
+			g_threadManagerDiagnosticsPassed = Kernel::System::Diagnostics::RunThreadManagerDiagnostics(
+				console, threadExtendedStatePassed);
+#if defined(KERNEL_ARCH_X64)
+			g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && threadExtendedStatePassed;
+#endif
+			g_timedWaitDiagnosticsPassed = Kernel::System::Diagnostics::RunTimedWaitDiagnostics(console);
+			g_executionContextDiagnosticsPassed =
+				Kernel::System::Processes::ThreadManager::VerifyExecutionContextForTesting();
+			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
+				g_executionContextDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+			g_interruptRegistryDiagnosticsPassed =
+				Kernel::System::Diagnostics::RunInterruptRegistryDiagnostics(console);
+			WriteDiagnosticResult(console, u8"interrupt registry diagnostics",
+				g_interruptRegistryDiagnosticsPassed ? u8"PASS" : u8"FAIL");
+			g_exceptionDispatchDiagnosticsPassed =
+				Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
+			g_serialReceiveDiagnosticsPassed =
+				Kernel::System::Diagnostics::RunSerialReceiveDiagnostics(console, serialInitializationStatus);
+#if defined(KERNEL_ARCH_X64)
+			const BOOLEAN commonAddressSpaceDiagnosticsPassed = g_addressSpaceDiagnosticsPassed;
+#else
+			const BOOLEAN commonAddressSpaceDiagnosticsPassed = arm64VmmDiagnosticsPassed;
+#endif
+			commonDiagnosticsPassed = bootInformationValidationTestsPassed &&
+				g_freestandingRuntimeDiagnosticsPassed && commonAddressSpaceDiagnosticsPassed &&
+				g_kernelClockDiagnosticsPassed && g_capabilityDiagnosticsPassed &&
+				g_partitionDiagnosticsPassed && g_f01StorageDiagnosticsPassed && g_fat12DiagnosticsPassed &&
+				g_extDiagnosticsPassed && g_exFatDiagnosticsPassed && g_vfsDiagnosticsPassed &&
+				g_threadManagerDiagnosticsPassed && g_timedWaitDiagnosticsPassed &&
+				g_executionContextDiagnosticsPassed && g_interruptRegistryDiagnosticsPassed &&
+				g_exceptionDispatchDiagnosticsPassed && g_serialReceiveDiagnosticsPassed;
+			WriteDiagnosticResult(console, u8"common kernel diagnostic suite",
+				commonDiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
+		}
+#endif
 #if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
-			const BOOLEAN partitionPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
-			const BOOLEAN fat12Passed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
-			const BOOLEAN extPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
-			const BOOLEAN exFatPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
 			const BOOLEAN arm64ContextPassed =
 				Kernel::System::Diagnostics::RunArm64ContextSwitchDiagnostics(console);
 			const BOOLEAN arm64ThreadPassed =
@@ -618,15 +704,6 @@ namespace kernel
 			const BOOLEAN arm64TimerPreemptionPassed =
 				Kernel::System::Diagnostics::RunArm64TimerPreemptionDiagnostics(
 					console, g_arm64TimerInterruptDiagnosticPassed);
-			g_timedWaitDiagnosticsPassed = Kernel::System::Diagnostics::RunTimedWaitDiagnostics(console);
-			const BOOLEAN arm64ExecutionContextPassed =
-				Kernel::System::Processes::ThreadManager::VerifyExecutionContextForTesting();
-			WriteDiagnosticResult(console, u8"execution-context classification and dispatch restrictions",
-				arm64ExecutionContextPassed ? u8"PASS" : u8"FAIL");
-			const BOOLEAN arm64ExceptionDispatchPassed =
-				Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
-			const BOOLEAN arm64SerialReceiveDiagnosticsPassed =
-				Kernel::System::Diagnostics::RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 			const CHAR8* arm64InterruptResult =
 				g_arm64InterruptBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
@@ -648,12 +725,9 @@ namespace kernel
 				arm64TimerPreemptionPassed ? u8"PASS" :
 				arm64TimerBackendPassed ? u8"FAIL (CPU-bound thread was not preempted)" :
 				u8"SKIP (timer unavailable)");
-			const BOOLEAN allArm64DiagnosticsPassed = bootInformationValidationTestsPassed &&
-				arm64VmmDiagnosticsPassed && partitionPassed && fat12Passed && extPassed && exFatPassed &&
-				g_freestandingRuntimeDiagnosticsPassed && arm64ContextThreadPassed &&
-				arm64InterruptBackendPassed && arm64TimerBackendPassed && arm64TimerPreemptionPassed &&
-				g_timedWaitDiagnosticsPassed && arm64ExecutionContextPassed && arm64ExceptionDispatchPassed &&
-				arm64SerialReceiveDiagnosticsPassed;
+			const BOOLEAN allArm64DiagnosticsPassed = commonDiagnosticsPassed &&
+				arm64ContextThreadPassed && arm64InterruptBackendPassed && arm64TimerBackendPassed &&
+				arm64TimerPreemptionPassed;
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite",
 				allArm64DiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
 			WriteDiagnosticResult(console, u8"ARM64 context and thread diagnostic coverage",
@@ -663,42 +737,7 @@ namespace kernel
 		else
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite", u8"FAIL (virtual memory unavailable)");
 #endif
-
-		constexpr CHAR8 utf8Message[] = u8"UTF-8 text: caf\xC3\xA9, Greek \xCF\x80";
-		console.Write(utf8Message, sizeof(utf8Message) - 1);
-
-		constexpr CHAR16 utf16Message[] = u"UTF-16 text: caf\u00E9 and \U0001F642\r\n";
-		console.Write(utf16Message, (sizeof(utf16Message) / sizeof(CHAR16)) - 1);
-
-		constexpr CHAR32 utf32Message[] = { U'U', U'T', U'F', U'-', U'3', U'2', U':', U' ', 0x03C0, U' ', 0x1F642 };
-		console.Write(utf32Message, sizeof(utf32Message) / sizeof(CHAR32));
-
-		const Kernel::Startup::StorageInitializationOutput storageOutput{
-			&WriteDecimal
 #if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-			, &WriteDiagnosticResult
-#endif
-		};
-		const auto storageInitializationResult = Kernel::Startup::InitializeStorage(
-			bootInformation, console, storageOutput);
-		if (storageInitializationResult.Status != Kernel::Startup::StorageInitializationStatus::ContinueStartup)
-			return;
-#if defined(KERNEL_ARCH_ARM64) && defined(_DEBUG)
-		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
-			Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
-#endif
-#if defined(KERNEL_ARCH_X64) && defined(_DEBUG)
-		g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
-		const BOOLEAN f01StorageDiagnosticsPassed =
-			Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
-		g_fat12DiagnosticsPassed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
-		g_extDiagnosticsPassed = Kernel::System::Diagnostics::RunExtDiagnostics(console);
-		g_exFatDiagnosticsPassed = Kernel::System::Diagnostics::RunExFatDiagnostics(console);
-		g_vfsDiagnosticsPassed = Kernel::System::Diagnostics::RunVfsDiagnostics(
-			console, storageInitializationResult.MountedVolumes.Indices,
-			storageInitializationResult.MountedVolumes.Count);
-		WriteDiagnosticResult(console, u8"VFS diagnostics",
-			g_vfsDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 		g_timerDiagnosticsPassed = Kernel::System::Diagnostics::RunX64LocalTimerDiagnostics(
 			console, &g_interruptWaitDiagnosticsPassed);
 		WriteDiagnosticResult(console, u8"local timer diagnostics",
@@ -706,36 +745,22 @@ namespace kernel
 		g_contextSwitchDiagnosticsPassed = Kernel::System::Diagnostics::RunX64CpuContextDiagnostics(console);
 		WriteDiagnosticResult(console, u8"CPU context diagnostics",
 			g_contextSwitchDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		g_irqSpinLockDiagnosticsPassed = Kernel::System::Diagnostics::RunX64IrqSpinLockDiagnostics(console);
-		WriteDiagnosticResult(console, u8"IRQ spin-lock diagnostics",
-			g_irqSpinLockDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		BOOLEAN threadExtendedStatePassed = FALSE;
-		g_threadManagerDiagnosticsPassed = Kernel::System::Diagnostics::RunThreadManagerDiagnostics(
-			console, threadExtendedStatePassed);
-		g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && threadExtendedStatePassed;
-		g_timedWaitDiagnosticsPassed = Kernel::System::Diagnostics::RunTimedWaitDiagnostics(console);
 		g_asyncPreemptionDiagnosticsPassed = Kernel::System::Diagnostics::RunX64AsyncPreemptionDiagnostics(console);
 		g_syscallDiagnosticsPassed =
 			Kernel::System::Diagnostics::RunSyscallSafetyDiagnostics(console);
 		WriteDiagnosticResult(console, u8"syscall safety diagnostics",
 			g_syscallDiagnosticsPassed ? u8"PASS" : u8"FAIL");
-		g_exceptionDispatchDiagnosticsPassed =
-			Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
-		const BOOLEAN serialReceiveDiagnosticsPassed =
-			Kernel::System::Diagnostics::RunSerialReceiveDiagnostics(console, serialInitializationStatus);
-		const BOOLEAN allDiagnosticsPassed = g_extendedStateDiagnosticsPassed &&
+		const BOOLEAN allDiagnosticsPassed = commonDiagnosticsPassed && g_extendedStateDiagnosticsPassed &&
 			g_cpuTopologyDiagnosticsPassed &&
 			g_guardedEntryStackDiagnosticsPassed && g_kernelClockDiagnosticsPassed &&
 			g_addressSpaceDiagnosticsPassed && g_capabilityDiagnosticsPassed &&
-			g_vfsDiagnosticsPassed && g_timerDiagnosticsPassed && g_interruptWaitDiagnosticsPassed &&
-			g_contextSwitchDiagnosticsPassed && g_irqSpinLockDiagnosticsPassed && g_syscallDiagnosticsPassed &&
+			g_timerDiagnosticsPassed && g_interruptWaitDiagnosticsPassed &&
+			g_contextSwitchDiagnosticsPassed && g_interruptRegistryDiagnosticsPassed && g_syscallDiagnosticsPassed &&
 			g_exceptionDispatchDiagnosticsPassed &&
 			g_freestandingRuntimeDiagnosticsPassed &&
 			storageInitializationResult.AhciInterruptDiagnosticPassed &&
-			g_partitionDiagnosticsPassed && f01StorageDiagnosticsPassed && g_fat12DiagnosticsPassed &&
-			g_extDiagnosticsPassed && g_exFatDiagnosticsPassed &&
-			g_threadManagerDiagnosticsPassed && g_timedWaitDiagnosticsPassed && g_asyncPreemptionDiagnosticsPassed;
-		const BOOLEAN serialAndKernelDiagnosticsPassed = allDiagnosticsPassed && serialReceiveDiagnosticsPassed;
+			g_asyncPreemptionDiagnosticsPassed;
+		const BOOLEAN serialAndKernelDiagnosticsPassed = allDiagnosticsPassed;
 		const CHAR8* suiteResult = serialAndKernelDiagnosticsPassed
 			? u8"PASS"
 			: storageInitializationResult.AhciInterruptDiagnosticExecuted ? u8"FAIL (see individual results)"

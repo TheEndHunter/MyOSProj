@@ -3,7 +3,7 @@
 **Baseline:** `c13670b06995bd59139f265214627e36dda03f87`
 
 **Prerequisites:** SER01  
-**Wave:** 6 | **Status:** VERIFICATION_REQUIRED  
+**Wave:** 6 | **Status:** VERIFIED
 **Architecture scope:** `paired_backend` (x64)
 
 ## Objective and scope
@@ -22,11 +22,12 @@ Implement bounded, polling receive for the existing COM1 16550-compatible backen
 - Empty, single-byte, ordered, full-duplex and hardware-error cases are covered.
 - No receive path performs unbounded polling or enables UART interrupts.
 - x64 Debug and Release builds pass; current-source x64 regression captures pass.
-- ARM64 backend parity remains tracked by SER03; x64 completion alone does not close the Phase 1 gate.
+- ARM64 backend parity is tracked independently by SER03; this task does not close the shared `serial_phase1` gate.
 
-## Current evidence and remaining validation
+## Current evidence and remaining limits
 
-- COM1 initialization now detects a floating/unavailable UART without changing the existing successful initialization and transmit contract. The 16550 LSR polling helper is bounded, reports overrun/parity/framing/break/FIFO errors, and remains in `KernelSerialX64.inc`, included by the existing x64 assembly input. UART interrupts remain disabled.
-- Native Visual Studio MSBuild 18.14.0 x64 Debug/Release and ARM64 Debug/Release builds pass. The x64 Debug `Kernel.bin` SHA-256 is `43897E5B044542FBFBD69531DDBC2182B39F5A028411B21F0EF766E9B9368A8E`; x64 Release is `0D355EC49504C99145A740614E3825BAC17AC82CE75C7E17487DC38C8A27C52D`. ARM64 Debug/Release hashes are `755D2E70407F8944150B6A561DE07A6B77AF8644203649581A65F7486F4A63B1` and `676E6DA3D62C3FF59C66932A709F31311FBBD3008DA0C82AF0110E7AD798AF13`.
-- Current-source QEMU TCG captures pass on `max` (127 PASS / 1 expected unsupported SKIP / 0 FAIL; run `20261211-193106-194-max-84a081c6`) and `qemu64` (123 PASS / 5 expected unsupported SKIPs / 0 FAIL; run `20261211-193121-421-qemu64-1c1f63ba`). Both reached the suite and persistent-worker markers and passed the COM1 supported/empty-read, zero-length, invalid-parameter and polling-capability diagnostic. The regression harness self-test also passes.
-- `GetAvailableBytes`, `FlushReceiveBuffer` and `GetStatistics` remain explicitly `ReceiveUnavailable` until SER04 supplies synchronized buffer/accounting semantics. Runtime evidence is limited to empty receive state and API validation. Host-injected byte ordering, receive while transmitting, and hardware error injection have not been tested; keep the task `VERIFICATION_REQUIRED` until SER05/SER06 can exercise actual bytes. Physical UART and SMP behavior are not claimed.
+- The bounded 16550 LSR polling helper reports overrun, parity, framing, break and FIFO state without enabling UART interrupts. The shared debug diagnostic tests every raw LSR bit, decoded error flags and hardware-error counter accounting.
+- Native Visual Studio MSBuild 18.14.0-1.26580.1 `Rebuild` passed for x64 Debug/Release and ARM64 Debug/Release. x64 `Kernel.bin` SHA-256: Debug `B1284F7234298FBFBA085716A963EF41A74D0052C4F10503DDBA5570FE03A023`; Release `CD6F9C8A2ADB105387E0C78D4CF0B9C9A8D145F5750AD37E5C225DF4261F55D5`. ARM64 build hashes are recorded in SER03. The regression harness self-test passed.
+- Current-source x64 QEMU TCG captures passed with suite and persistent-worker markers, all mandatory diagnostics, zero unexpected skips and zero failures: `max` 147 PASS/1 expected unsupported SKIP/0 FAIL (`20261214-210350-754-max-a3b31447`) and `qemu64` 143/5/0 (`20261214-210406-073-qemu64-1303e64f`).
+- Scripted QemuRunner Stdio input passed on x64 (`serial-input-x64-20261214-210447-697-3e4498fd`): the `SER05-PING` payload and exact guest response were observed, with concurrent serial logging and owned-process stop verified (148 PASS/1 expected unsupported SKIP/0 FAIL). This validates actual bidirectional byte transport in QEMU TCG.
+- Synthetic register tests cover hardware error decoding and statistics; physical UART error injection, physical hardware and SMP remain unvalidated. ARM64 PL011 implementation and its runtime evidence are recorded in SER03; the shared `serial_phase1` gate remains open pending SER06.

@@ -3,7 +3,7 @@
 **Baseline:** `c13670b06995bd59139f265214627e36dda03f87`
 
 **Prerequisites:** SER01  
-**Wave:** 6 | **Status:** VERIFICATION_REQUIRED  
+**Wave:** 6 | **Status:** VERIFIED
 **Architecture scope:** `paired_backend` (ARM64)
 
 ## Objective and scope
@@ -22,12 +22,12 @@ Implement bounded polling receive through the firmware-discovered PL011 UART, re
 - Ordered polling reception, empty FIFO, full-duplex output and error reporting match SER02 semantics.
 - Missing/invalid device descriptions fail safely; no universal address is assumed.
 - ARM64 Debug/Release builds and applicable GICv2/GICv3 QemuRunner regressions pass.
-- x64 backend parity remains tracked by SER02; ARM64 completion alone does not close the Phase 1 gate.
+- x64 backend parity is tracked independently by SER02; this task does not close the shared `serial_phase1` gate.
 
 ## Current implementation and validation evidence
 
-- The PL011 polling backend now uses device-tree discovery with ACPI SPCR fallback, validates the complete register region through UARTIMSC, checks register translations and inherited Device memory attributes, and rejects overflowed or misaligned regions. It preserves the firmware line configuration, masks UART interrupts, enables RX without disabling TX, and performs a single bounded FIFO poll with PL011 DR/RSR error reporting and DSB ordering.
-- The common serial KTest now runs on x64 and ARM64 in the same position in each suite. The regression harness requires its marker on both architectures and classifies an unavailable PL011 as an explicit capability skip. `Tests/run-kernel-regression.ps1 -SelfTest` passes, including required-diagnostic and skip classification checks.
-- Current-source x64 QEMU regressions pass after the shared diagnostic refactor: `max` 127 PASS/1 expected unsupported SKIP/0 FAIL (`20261211-194053-672-max-2c3bc3c8`) and `qemu64` 123/5/0 (`20261211-194111-505-qemu64-3dc4ccff`). Both passed the serial receive diagnostic; this is x64-only regression evidence, not ARM64 validation.
-- Visual Studio's `run_build` reported success for `Kernel.vcxproj`, but did not report the selected platform/configuration. The ARM64 Debug image still has its earlier hash (`755D2E70407F8944150B6A561DE07A6B77AF8644203649581A65F7486F4A63B1`), so that build result is not counted as current-source ARM64 validation. The command environment has no native `MSBuild.exe`; `dotnet msbuild` cannot import `Microsoft.Cpp.Default.props`. ARM64 Debug/Release builds and GICv2/GICv3 runtime captures remain unverified.
-- No host-injected byte ordering, receive-while-transmit, or hardware-error injection is claimed. The Phase 1 gate still requires demonstrated bidirectional host/guest transport on both architectures.
+- The PL011 polling backend uses device-tree discovery with ACPI SPCR fallback, validates the complete register region through UARTIMSC, checks register translations and inherited Device memory attributes, and rejects overflowed or misaligned regions. It preserves firmware line settings, masks UART interrupts, enables RX without disabling TX, and performs bounded FIFO polling with DR/RSR error reporting and DSB ordering. Debug diagnostics exercise each DR/RSR error bit, counter accounting, and rejection of missing/wrong-architecture/malformed device descriptions without MMIO access.
+- Native Visual Studio MSBuild 18.14.0-1.26580.1 `Rebuild` passed for ARM64 Debug/Release and x64 Debug/Release. ARM64 `Kernel.bin` SHA-256: Debug `71427B398F18A1F6DBBDDBBEB20982F65EA6D2ADC156062FF44CB7AAB44FABC6`; Release `296CFAB07C49C051903063C65C2A0F25416C0EEC299CE7739483B43DFDC5A876`. The regression harness self-test passed.
+- Current-source Visual Studio QemuRunner/TCG regressions passed with suite and persistent-worker markers, all mandatory diagnostics, zero skips and zero failures. GICv2 baseline/no-framebuffer: 107/0/0 (`arm64-baseline-gicv2-20261214-210424-391-c860f1ce`) and 106/0/0 (`arm64-no-framebuffer-gicv2-20261214-210429-492-963e3f4c`). GICv3 baseline/no-framebuffer: 107/0/0 (`arm64-baseline-gicv3-20261214-210435-758-8a50550c`) and 106/0/0 (`arm64-no-framebuffer-gicv3-20261214-210440-193-de821333`).
+- Scripted QemuRunner Stdio input passed on ARM64 (`serial-input-ARM64-20261214-210508-928-41045789`): the `SER05-PING` payload and exact guest response were observed, with concurrent serial logging and owned-process stop verified (108 PASS/0 SKIP/0 FAIL). This validates actual bidirectional byte transport in QEMU TCG.
+- Synthetic register tests cover hardware error decoding and statistics; physical UART error injection, physical hardware and SMP remain unvalidated. GICv2/GICv3 differences are backend-specific; common serial contracts and diagnostic markers are shared with x64. The shared `serial_phase1` gate remains open pending SER06.
