@@ -19,6 +19,9 @@ namespace
 	using Kernel::System::Synchronization::KernelWorkQueueStatus;
 	using Kernel::System::Synchronization::KernelWorkResult;
 	using Kernel::System::Synchronization::KernelWorkQueueStatistics;
+#if defined(_DEBUG)
+	using Kernel::System::Synchronization::KernelWorkQueueWaitHook;
+#endif
 	using Kernel::System::Synchronization::ScopedIrqSpinLock;
 
 	enum class QueueLifecycle : UINT8
@@ -40,6 +43,7 @@ namespace
 		KernelWorkPriority Priority = KernelWorkPriority::Normal;
 		KernelWorkItemState State = KernelWorkItemState::Pending;
 		KernelWorkQueueStatus Result = KernelWorkQueueStatus::Success;
+		UINTN CompletionWaiters = 0;
 		BOOLEAN Allocated = FALSE;
 	};
 
@@ -62,8 +66,12 @@ namespace
 	volatile long WorkerFailure = static_cast<long>(KernelWorkQueueStatus::Success);
 	Kernel::System::Synchronization::SpinLock WorkLock;
 	KernelEvent WorkAvailableEvent;
-	KernelEvent CompletionEvent;
+	KernelEvent CompletionEvents[KernelWorkQueue::Capacity];
 	KernelEvent QuiescenceEvent;
+#if defined(_DEBUG)
+	KernelWorkQueueWaitHook WaitRegistrationHook = nullptr;
+	VOID_PTR WaitRegistrationHookContext = nullptr;
+#endif
 
 	KernelWorkQueueStatus TranslateThreadStatus(ThreadManagerStatus status)
 	{
@@ -183,6 +191,7 @@ namespace
 			VOID_PTR context = nullptr;
 			KernelWorkHandle handle{};
 			BOOLEAN requestShutdown = FALSE;
+			BOOLEAN waitForStartup = FALSE;
 			{
 				ScopedIrqSpinLock lock(WorkLock);
 				if (!lock.Acquired())
@@ -204,7 +213,9 @@ namespace
 					return;
 				}
 
-				if (Lifecycle != QueueLifecycle::Running)
+				if (Lifecycle == QueueLifecycle::Starting)
+					waitForStartup = TRUE;
+				else if (Lifecycle != QueueLifecycle::Running)
 				{
 					SetWorkerFailure(KernelWorkQueueStatus::InvalidState);
 					requestShutdown = TRUE;
@@ -241,6 +252,18 @@ namespace
 				const KernelWorkQueueStatus shutdownStatus = KernelWorkQueue::RequestShutdown();
 				if (shutdownStatus != KernelWorkQueueStatus::Success)
 					SetWorkerFailure(shutdownStatus);
+				continue;
+			}
+			if (waitForStartup)
+			{
+				const ThreadManagerStatus waitStatus = ThreadManager::WaitForEvent(WorkAvailableEvent);
+				if (waitStatus != ThreadManagerStatus::Success)
+				{
+					SetWorkerFailure(TranslateThreadStatus(waitStatus));
+					const KernelWorkQueueStatus shutdownStatus = KernelWorkQueue::RequestShutdown();
+					if (shutdownStatus != KernelWorkQueueStatus::Success)
+						SetWorkerFailure(shutdownStatus);
+				}
 				continue;
 			}
 
@@ -303,7 +326,7 @@ namespace
 						WorkRecord& record = WorkRecords[recordIndex];
 						record.State = KernelWorkItemState::Failed;
 						record.Result = KernelWorkQueueStatus::InvalidState;
-						if (SignalEvent(CompletionEvent) != KernelWorkQueueStatus::Success)
+						if (SignalEvent(CompletionEvents[recordIndex]) != KernelWorkQueueStatus::Success)
 							SetWorkerFailure(KernelWorkQueueStatus::SynchronizationFailure);
 					}
 					if (RunningWork != 0)
@@ -317,7 +340,7 @@ namespace
 					record.State = callbackStatus == KernelWorkQueueStatus::Success
 						? KernelWorkItemState::Completed : KernelWorkItemState::Failed;
 					--RunningWork;
-					if (SignalEvent(CompletionEvent) != KernelWorkQueueStatus::Success)
+					if (SignalEvent(CompletionEvents[recordIndex]) != KernelWorkQueueStatus::Success)
 					{
 						SetWorkerFailure(KernelWorkQueueStatus::SynchronizationFailure);
 						requestShutdownAfterCallback = TRUE;
@@ -365,6 +388,10 @@ namespace
 			return KernelWorkQueueStatus::QueueFull;
 		if (NextSequence == 0)
 			return KernelWorkQueueStatus::SequenceExhausted;
+		const KernelWorkQueueStatus completionResetStatus = TranslateThreadStatus(
+			ThreadManager::ResetEvent(CompletionEvents[slot]));
+		if (completionResetStatus != KernelWorkQueueStatus::Success)
+			return completionResetStatus;
 
 		WorkRecord& record = WorkRecords[slot];
 		++record.Generation;
@@ -405,15 +432,19 @@ namespace Kernel::System::Synchronization
 				return KernelWorkQueueStatus::AlreadyInitialized;
 			const KernelWorkQueueStatus workReset = TranslateThreadStatus(
 				ThreadManager::ResetEvent(WorkAvailableEvent));
-			const KernelWorkQueueStatus completionReset = TranslateThreadStatus(
-				ThreadManager::ResetEvent(CompletionEvent));
 			const KernelWorkQueueStatus quiescenceReset = TranslateThreadStatus(
 				ThreadManager::ResetEvent(QuiescenceEvent));
 			if (workReset != KernelWorkQueueStatus::Success ||
-				completionReset != KernelWorkQueueStatus::Success ||
 				quiescenceReset != KernelWorkQueueStatus::Success)
 				return workReset != KernelWorkQueueStatus::Success ? workReset :
-				completionReset != KernelWorkQueueStatus::Success ? completionReset : quiescenceReset;
+				quiescenceReset;
+			for (KernelEvent& completionEvent : CompletionEvents)
+			{
+				const KernelWorkQueueStatus completionReset = TranslateThreadStatus(
+					ThreadManager::ResetEvent(completionEvent));
+				if (completionReset != KernelWorkQueueStatus::Success)
+					return completionReset;
+			}
 			Lifecycle = QueueLifecycle::Starting;
 			LiveWorkers = 0;
 			IdleWorkers = 0;
@@ -460,6 +491,13 @@ namespace Kernel::System::Synchronization
 		if (!lock.Acquired())
 			return KernelWorkQueueStatus::SynchronizationFailure;
 		Lifecycle = QueueLifecycle::Running;
+		const KernelWorkQueueStatus startupSignalStatus = SignalEvent(WorkAvailableEvent);
+		if (startupSignalStatus != KernelWorkQueueStatus::Success)
+		{
+			SetWorkerFailure(startupSignalStatus);
+			Lifecycle = QueueLifecycle::Stopping;
+			return startupSignalStatus;
+		}
 		return KernelWorkQueueStatus::Success;
 #endif
 	}
@@ -516,33 +554,82 @@ namespace Kernel::System::Synchronization
 			return KernelWorkQueueStatus::InvalidParameters;
 		for (;;)
 		{
+			UINTN slot = KernelWorkQueue::Capacity;
+			KernelEvent* completionEvent = nullptr;
+#if defined(_DEBUG)
+			KernelWorkQueueWaitHook waitHook = nullptr;
+			VOID_PTR waitHookContext = nullptr;
+#endif
 			{
 				ScopedIrqSpinLock lock(WorkLock);
 				if (!lock.Acquired())
 					return KernelWorkQueueStatus::SynchronizationFailure;
 				if (Lifecycle == QueueLifecycle::Uninitialized)
 					return KernelWorkQueueStatus::NotInitialized;
-				const UINTN slot = FindRecord(handle);
+				slot = FindRecord(handle);
 				if (slot == KernelWorkQueue::Capacity)
 					return KernelWorkQueueStatus::InvalidHandle;
-				const WorkRecord& record = WorkRecords[slot];
+				WorkRecord& record = WorkRecords[slot];
 				if (record.Owner != owner)
 					return KernelWorkQueueStatus::InvalidOwner;
 				result->State = record.State;
 				result->Status = record.Result;
 				if (IsTerminal(record.State))
 					return KernelWorkQueueStatus::Success;
-				const KernelWorkQueueStatus resetStatus = TranslateThreadStatus(
-					ThreadManager::ResetEvent(CompletionEvent));
-				if (resetStatus != KernelWorkQueueStatus::Success)
-					return resetStatus;
+				if (record.CompletionWaiters == static_cast<UINTN>(-1))
+					return KernelWorkQueueStatus::Busy;
+				++record.CompletionWaiters;
+				completionEvent = &CompletionEvents[slot];
+#if defined(_DEBUG)
+				waitHook = WaitRegistrationHook;
+				waitHookContext = WaitRegistrationHookContext;
+				WaitRegistrationHook = nullptr;
+				WaitRegistrationHookContext = nullptr;
+#endif
 			}
+#if defined(_DEBUG)
+			if (waitHook != nullptr)
+				waitHook(waitHookContext);
+#endif
 			const KernelWorkQueueStatus waitStatus = TranslateThreadStatus(
-				ThreadManager::WaitForEventUntil(CompletionEvent, deadlineTicks));
-			if (waitStatus != KernelWorkQueueStatus::Success)
-				return waitStatus;
+				ThreadManager::WaitForEventUntil(*completionEvent, deadlineTicks));
+			{
+				ScopedIrqSpinLock lock(WorkLock);
+				if (!lock.Acquired())
+					return KernelWorkQueueStatus::SynchronizationFailure;
+				const UINTN currentSlot = FindRecord(handle);
+				if (currentSlot == KernelWorkQueue::Capacity)
+					return KernelWorkQueueStatus::InvalidHandle;
+				WorkRecord& record = WorkRecords[currentSlot];
+				if (record.Owner != owner)
+					return KernelWorkQueueStatus::InvalidOwner;
+				if (record.CompletionWaiters == 0)
+					return KernelWorkQueueStatus::InvalidState;
+				--record.CompletionWaiters;
+				result->State = record.State;
+				result->Status = record.Result;
+				if (IsTerminal(record.State))
+					return KernelWorkQueueStatus::Success;
+				if (waitStatus != KernelWorkQueueStatus::Success)
+					return waitStatus;
+			}
 		}
 	}
+
+#if defined(_DEBUG)
+	KernelWorkQueueStatus KernelWorkQueue::SetWaitRegistrationHookForTesting(
+		KernelWorkQueueWaitHook hook, VOID_PTR context)
+	{
+		ScopedIrqSpinLock lock(WorkLock);
+		if (!lock.Acquired())
+			return KernelWorkQueueStatus::SynchronizationFailure;
+		if (Lifecycle != QueueLifecycle::Running)
+			return KernelWorkQueueStatus::InvalidState;
+		WaitRegistrationHook = hook;
+		WaitRegistrationHookContext = context;
+		return KernelWorkQueueStatus::Success;
+	}
+#endif
 
 	KernelWorkQueueStatus KernelWorkQueue::Cancel(KernelWorkOwnerId owner, KernelWorkHandle handle)
 	{
@@ -565,7 +652,7 @@ namespace Kernel::System::Synchronization
 			return KernelWorkQueueStatus::InvalidState;
 		record.State = KernelWorkItemState::Cancelled;
 		record.Result = KernelWorkQueueStatus::Cancelled;
-		return SignalEvent(CompletionEvent);
+		return SignalEvent(CompletionEvents[slot]);
 	}
 
 	KernelWorkQueueStatus KernelWorkQueue::CancelOwner(KernelWorkOwnerId owner,
@@ -579,16 +666,22 @@ namespace Kernel::System::Synchronization
 			return KernelWorkQueueStatus::SynchronizationFailure;
 		if (Lifecycle == QueueLifecycle::Uninitialized)
 			return KernelWorkQueueStatus::NotInitialized;
-		for (WorkRecord& record : WorkRecords)
+		KernelWorkQueueStatus signalStatus = KernelWorkQueueStatus::Success;
+		for (UINTN index = 0; index < KernelWorkQueue::Capacity; ++index)
 		{
+			WorkRecord& record = WorkRecords[index];
 			if (record.Allocated && record.Owner == owner && record.State == KernelWorkItemState::Pending)
 			{
 				record.State = KernelWorkItemState::Cancelled;
 				record.Result = KernelWorkQueueStatus::Cancelled;
 				++*cancelledCount;
+				const KernelWorkQueueStatus currentSignalStatus = SignalEvent(CompletionEvents[index]);
+				if (signalStatus == KernelWorkQueueStatus::Success &&
+					currentSignalStatus != KernelWorkQueueStatus::Success)
+					signalStatus = currentSignalStatus;
 			}
 		}
-		return *cancelledCount == 0 ? KernelWorkQueueStatus::Success : SignalEvent(CompletionEvent);
+		return signalStatus;
 	}
 
 	KernelWorkQueueStatus KernelWorkQueue::Release(KernelWorkOwnerId owner, KernelWorkHandle handle)
@@ -606,7 +699,7 @@ namespace Kernel::System::Synchronization
 		WorkRecord& record = WorkRecords[slot];
 		if (record.Owner != owner)
 			return KernelWorkQueueStatus::InvalidOwner;
-		if (!IsTerminal(record.State))
+		if (!IsTerminal(record.State) || record.CompletionWaiters != 0)
 			return KernelWorkQueueStatus::Busy;
 		ClearRecord(record);
 		return KernelWorkQueueStatus::Success;
@@ -621,14 +714,18 @@ namespace Kernel::System::Synchronization
 			return KernelWorkQueueStatus::NotInitialized;
 		if (Lifecycle != QueueLifecycle::Quiescent)
 			Lifecycle = QueueLifecycle::Stopping;
-		BOOLEAN completionChanged = FALSE;
-		for (WorkRecord& record : WorkRecords)
+		KernelWorkQueueStatus completionStatus = KernelWorkQueueStatus::Success;
+		for (UINTN index = 0; index < KernelWorkQueue::Capacity; ++index)
 		{
+			WorkRecord& record = WorkRecords[index];
 			if (record.Allocated && record.State == KernelWorkItemState::Pending)
 			{
 				record.State = KernelWorkItemState::Cancelled;
 				record.Result = KernelWorkQueueStatus::Cancelled;
-				completionChanged = TRUE;
+				const KernelWorkQueueStatus currentSignalStatus = SignalEvent(CompletionEvents[index]);
+				if (completionStatus == KernelWorkQueueStatus::Success &&
+					currentSignalStatus != KernelWorkQueueStatus::Success)
+					completionStatus = currentSignalStatus;
 			}
 		}
 		KernelWorkQueueStatus quiescenceStatus = KernelWorkQueueStatus::Success;
@@ -639,8 +736,6 @@ namespace Kernel::System::Synchronization
 			if (quiescenceStatus != KernelWorkQueueStatus::Success)
 				SetWorkerFailure(KernelWorkQueueStatus::SynchronizationFailure);
 		}
-		const KernelWorkQueueStatus completionStatus = completionChanged
-			? SignalEvent(CompletionEvent) : KernelWorkQueueStatus::Success;
 		const KernelWorkQueueStatus workStatus = SignalEvent(WorkAvailableEvent);
 		return completionStatus != KernelWorkQueueStatus::Success ? completionStatus :
 			workStatus != KernelWorkQueueStatus::Success ? workStatus : quiescenceStatus;
@@ -711,19 +806,26 @@ namespace Kernel::System::Synchronization
 			return KernelWorkQueueStatus::SynchronizationFailure;
 		const KernelWorkQueueStatus workReset = TranslateThreadStatus(
 			ThreadManager::ResetEvent(WorkAvailableEvent));
-		const KernelWorkQueueStatus completionReset = TranslateThreadStatus(
-			ThreadManager::ResetEvent(CompletionEvent));
 		const KernelWorkQueueStatus quiescenceReset = TranslateThreadStatus(
 			ThreadManager::ResetEvent(QuiescenceEvent));
 		if (workReset != KernelWorkQueueStatus::Success ||
-			completionReset != KernelWorkQueueStatus::Success ||
 			quiescenceReset != KernelWorkQueueStatus::Success)
 			return KernelWorkQueueStatus::SynchronizationFailure;
+		for (KernelEvent& completionEvent : CompletionEvents)
+		{
+			if (TranslateThreadStatus(ThreadManager::ResetEvent(completionEvent)) !=
+				KernelWorkQueueStatus::Success)
+				return KernelWorkQueueStatus::SynchronizationFailure;
+		}
 		Lifecycle = QueueLifecycle::Uninitialized;
 		LiveWorkers = 0;
 		IdleWorkers = 0;
 		RunningWork = 0;
 		NextSequence = 1;
+	#if defined(_DEBUG)
+		WaitRegistrationHook = nullptr;
+		WaitRegistrationHookContext = nullptr;
+	#endif
 		return KernelWorkQueueStatus::Success;
 	}
 

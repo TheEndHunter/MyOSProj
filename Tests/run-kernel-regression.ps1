@@ -7,7 +7,7 @@ param(
     [string]$OvmfDirectory,
     [string]$ResultsDirectory,
     [string]$RunnerDirectory,
-    [ValidateSet('2', '3')]
+    [ValidateSet('2', '3', '4')]
     [string]$GicVersion = '3',
     [ValidateSet('baseline', 'no-framebuffer')]
     [string[]]$Arm64Profiles = @('baseline', 'no-framebuffer'),
@@ -30,6 +30,7 @@ $exceptionDispatchDiagnostic = '[KTEST] exception/interrupt dispatch separation:
 $exceptionDispatchCommonDiagnostics = @(
     '[KTEST] synthetic native trap classifier boundaries: PASS',
     '[KTEST] source-aware interrupt allocation and completion policy: PASS',
+    '[KTEST] GIC physical INTID class boundaries: PASS',
     '[KTEST] controlled breakpoint resumes only at the allowlisted instruction: PASS',
     $exceptionDispatchDiagnostic
 )
@@ -48,7 +49,8 @@ $arm64SerialReceiveDiagnostics = @(
     '[KTEST] serial receive ring ordering, wraparound, overflow and statistics:'
 )
 $arm64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
-    '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS'
+    '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS',
+    '[KTEST] ARM64 GIC discovered revision and physical source capabilities: PASS'
 )
 $schedulerStackDiagnostics = @(
     '[KTEST] scheduler stack allocation failure rolls back before retry: PASS',
@@ -138,6 +140,7 @@ $commonParityDiagnostics = @(
     '[KTEST] work queue starvation remains bounded while workers are occupied: PASS',
     '[KTEST] work queue recovery priority, FIFO order, and exactly-once execution: PASS',
     '[KTEST] work queue idle-worker enqueue wakes without losing a signal: PASS',
+    '[KTEST] work queue completion supports multiple waiters and isolates unrelated wakeups: PASS',
     '[KTEST] work queue callbacks execute in passive thread context: PASS',
     '[KTEST] work queue shutdown cancels pending work and reaches quiescence: PASS',
     '[KTEST] IRQ-safe handler registry preserves prior interrupt state: PASS',
@@ -1152,6 +1155,8 @@ $arm64RequiredDiagnostics = @(
     '[KTEST] ARM64 thread stacks are distinct, guarded supervisor RW/NX mappings: PASS',
     '[KTEST] ARM64 thread stacks released after context quiescence: PASS',
     '[KTEST] ARM64 cooperative thread create/yield/reap: PASS',
+    '[KTEST] ARM64 scheduler context preserves Q0-Q31, FPCR/FPSR, DAIF, callee-saved registers and stack alignment: PASS',
+    '[KTEST] ARM64 reschedule is deferred while a spinlock is held and honored after release: PASS',
     '[KTEST] scheduler stack allocation failure rolls back before retry: PASS',
     '[KTEST] scheduler executes on guarded owned bootstrap stack: PASS',
     '[KTEST] ARM64 exception frame capture and resume: PASS',
@@ -1217,7 +1222,12 @@ function Invoke-Arm64RegressionCapture {
             $qemuConfig | Add-Member -MemberType NoteProperty -Name $propertyName -Value $null
         }
     }
-    $qemuConfig.Machine = "virt,gic-version=$GicVersion"
+    $qemuConfig.Machine = if ($GicVersion -eq '4') {
+        'virt,gic-version=4,virtualization=on'
+    }
+    else {
+        "virt,gic-version=$GicVersion"
+    }
     $qemuConfig.Cpu = 'cortex-a710'
     $qemuConfig.Accel = 'Tcg'
     $qemuConfig.SmpCores = 1

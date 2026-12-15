@@ -266,6 +266,93 @@ namespace
 				nullptr, 0, 0, 0, 0);
 		return sourceRegistryPassed && completionPolicyPassed;
 	}
+
+	BOOLEAN VerifyGicInterruptIdBoundaries()
+	{
+		constexpr UINT32 validIds[] = { 0, 15, 16, 31, 32, 1019, 1056, 1119, 4096, 5119 };
+		constexpr UINT32 invalidIds[] = { 1020, 1023, 1024, 1055, 1120, 4095, 5120, 8191, 8192 };
+		for (const UINT32 interruptId : validIds)
+			if (!Kernel::System::Interrupts::IsValidGicPhysicalInterruptId(interruptId))
+				return FALSE;
+		for (const UINT32 interruptId : invalidIds)
+			if (Kernel::System::Interrupts::IsValidGicPhysicalInterruptId(interruptId))
+				return FALSE;
+		return Kernel::System::Interrupts::IsGicSpecialInterruptId(1020) &&
+			Kernel::System::Interrupts::IsGicSpecialInterruptId(1023) &&
+			!Kernel::System::Interrupts::IsGicSpecialInterruptId(1019) &&
+			!Kernel::System::Interrupts::IsGicSpecialInterruptId(1024);
+	}
+
+#if defined(KERNEL_ARCH_ARM64)
+	BOOLEAN VerifyArm64GicCapabilities()
+	{
+		using namespace Kernel::System::Interrupts;
+		Arm64GicCapabilities capabilities{};
+		if (InterruptArchitecture::GetArm64GicCapabilities(&capabilities) !=
+			InterruptArchitectureStatus::Success || capabilities.StandardSpiLimitExclusive < 32 ||
+			capabilities.StandardSpiLimitExclusive > 1020 ||
+			(capabilities.ExtendedPpiAccessible && !capabilities.ExtendedPpiAdvertised) ||
+			(capabilities.ExtendedSpiAccessible && !capabilities.ExtendedSpiAdvertised))
+			return FALSE;
+
+		if (InterruptArchitecture::GetControllerType() == InterruptControllerType::ArmGicV2)
+			return capabilities.ArchitectureRevision == 2 && capabilities.PhysicalPriorityBits == 0 &&
+				!capabilities.ExtendedPpiAdvertised && !capabilities.ExtendedSpiAdvertised &&
+				!capabilities.SystemRegisterInterfaceEnabled &&
+				(capabilities.StandardSpiLimitExclusive <= 48 ||
+					InterruptArchitecture::IsInterruptSourceSupported(48) ==
+						InterruptArchitectureStatus::Success);
+
+		if (InterruptArchitecture::GetControllerType() != InterruptControllerType::ArmGicV3 ||
+			(capabilities.ArchitectureRevision != 3 && capabilities.ArchitectureRevision != 4) ||
+			capabilities.PhysicalPriorityBits < 4 || capabilities.PhysicalPriorityBits > 8 ||
+			!capabilities.SystemRegisterInterfaceEnabled || !capabilities.NonSecureGroup1Enabled)
+			return FALSE;
+		if (capabilities.ExtendedPpiAdvertised &&
+			capabilities.ExtendedPpiLimitExclusive != 1088 &&
+			capabilities.ExtendedPpiLimitExclusive != 1120)
+			return FALSE;
+		if (!capabilities.ExtendedPpiAdvertised && capabilities.ExtendedPpiLimitExclusive != 0)
+			return FALSE;
+		if (capabilities.ExtendedSpiAdvertised &&
+			(capabilities.ExtendedSpiLimitExclusive < 4128 ||
+				capabilities.ExtendedSpiLimitExclusive > 5120 ||
+				(capabilities.ExtendedSpiLimitExclusive - 4096) % 32 != 0))
+			return FALSE;
+		if (!capabilities.ExtendedSpiAdvertised && capabilities.ExtendedSpiLimitExclusive != 0)
+			return FALSE;
+		if (capabilities.StandardSpiLimitExclusive > 48 &&
+			InterruptArchitecture::IsInterruptSourceSupported(48) !=
+				InterruptArchitectureStatus::Success)
+			return FALSE;
+		if (capabilities.ExtendedPpiAdvertised)
+		{
+			BOOLEAN foundSupportedPpi = FALSE;
+			for (UINT32 interruptId = 1056; interruptId < capabilities.ExtendedPpiLimitExclusive;
+				++interruptId)
+				foundSupportedPpi = foundSupportedPpi ||
+					InterruptArchitecture::IsInterruptSourceSupported(interruptId) ==
+						InterruptArchitectureStatus::Success;
+			if (foundSupportedPpi != capabilities.ExtendedPpiAccessible)
+				return FALSE;
+		}
+		if (capabilities.ExtendedSpiAdvertised)
+		{
+			BOOLEAN foundSupportedSpi = FALSE;
+			for (UINT32 interruptId = 4096; interruptId < capabilities.ExtendedSpiLimitExclusive;
+				++interruptId)
+				foundSupportedSpi = foundSupportedSpi ||
+					InterruptArchitecture::IsInterruptSourceSupported(interruptId) ==
+						InterruptArchitectureStatus::Success;
+			if (foundSupportedSpi != capabilities.ExtendedSpiAccessible)
+				return FALSE;
+		}
+		return InterruptArchitecture::IsInterruptSourceSupported(1020) ==
+			InterruptArchitectureStatus::InvalidParameters &&
+			InterruptArchitecture::IsInterruptSourceSupported(1024) ==
+			InterruptArchitectureStatus::InvalidParameters;
+	}
+#endif
 }
 
 BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
@@ -322,6 +409,15 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	const BOOLEAN sourcePolicyPassed = RunInterruptSourceDiagnostics();
 	KTest::WriteResult(console, u8"source-aware interrupt allocation and completion policy",
 		sourcePolicyPassed ? u8"PASS" : u8"FAIL");
+	const BOOLEAN gicIdBoundariesPassed = VerifyGicInterruptIdBoundaries();
+	KTest::WriteResult(console, u8"GIC physical INTID class boundaries",
+		gicIdBoundariesPassed ? u8"PASS" : u8"FAIL");
+	BOOLEAN gicCapabilitiesPassed = TRUE;
+#if defined(KERNEL_ARCH_ARM64)
+	gicCapabilitiesPassed = VerifyArm64GicCapabilities();
+	KTest::WriteResult(console, u8"ARM64 GIC discovered revision and physical source capabilities",
+		gicCapabilitiesPassed ? u8"PASS" : u8"FAIL");
+#endif
 
 	BOOLEAN breakpointPassed = FALSE;
 #if defined(KERNEL_ARCH_X64)
@@ -345,7 +441,8 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	KTest::WriteResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
 		breakpointPassed ? u8"PASS" : u8"FAIL");
 
-	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed && breakpointPassed;
+	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed &&
+		gicIdBoundariesPassed && gicCapabilitiesPassed && breakpointPassed;
 	KTest::WriteResult(console, u8"exception/interrupt dispatch separation",
 		passed ? u8"PASS" : u8"FAIL");
 	return passed;

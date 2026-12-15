@@ -52,6 +52,19 @@ namespace Kernel::System::Processes
 	{
 		KernelThreadId Id = 0;
 		KernelThreadState State = KernelThreadState::Unused;
+		ThreadManagerStatus FaultStatus = ThreadManagerStatus::Success;
+#if defined(_DEBUG)
+		enum class FaultPointForTesting : UINT8
+		{
+			None,
+			InvalidReturnedState,
+			PreemptedThreadExit
+		};
+		FaultPointForTesting FaultPoint = FaultPointForTesting::None;
+		KernelThreadState StateBeforeFault = KernelThreadState::Unused;
+		BOOLEAN CurrentThreadMatched = FALSE;
+		BOOLEAN WasInterruptPreempted = FALSE;
+#endif
 	};
 
 #if defined(_DEBUG)
@@ -132,6 +145,9 @@ namespace Kernel::System::Processes
 		static ThreadManagerStatus GetCurrentProcessId(ProcessId* processId);
 		static ThreadManagerStatus GetInformation(KernelThreadId threadId,
 			KernelThreadInformation* information);
+#if defined(_DEBUG)
+		static ThreadManagerStatus GetFaultedThreadForTesting(KernelThreadInformation* information);
+#endif
 		static ThreadManagerStatus Release(KernelThreadId threadId);
 #if defined(_DEBUG)
 		static ThreadManagerStatus FailNextStackAllocationForTesting();

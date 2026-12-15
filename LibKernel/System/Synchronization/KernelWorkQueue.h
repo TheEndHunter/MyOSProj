@@ -70,6 +70,9 @@ namespace Kernel::System::Synchronization
 	};
 
 	using KernelWorkCallback = KernelWorkQueueStatus(*)(VOID_PTR context);
+#if defined(_DEBUG)
+	using KernelWorkQueueWaitHook = void (*)(VOID_PTR context);
+#endif
 
 	class KernelWorkQueue
 	{
@@ -78,7 +81,14 @@ namespace Kernel::System::Synchronization
 		static constexpr UINTN ReservedRecoveryCapacity = 4;
 		static constexpr UINTN WorkerCount = 2;
 
+		// Lifecycle management is serialized by trusted kernel startup/teardown code; callers must
+		// not race Initialize or FinalizeShutdown with each other or with RequestShutdown.
 		static KernelWorkQueueStatus Initialize();
+		// Owner IDs are trusted internal identifiers, not a user/driver security interface.
+		// Callbacks run on the bounded worker pool and must not rely on prompt execution; recovery
+		// capacity reserves admission and priority, not an available worker or latency guarantee.
+		// A callback that blocks occupies a worker; recovery requiring independent progress needs
+		// an independent execution resource.
 		// Normal submission is restricted to allocation-capable passive or syscall context.
 		static KernelWorkQueueStatus Submit(KernelWorkOwnerId owner, KernelWorkPriority priority,
 			KernelWorkCallback callback, VOID_PTR context, KernelWorkHandle* handle);
@@ -92,6 +102,10 @@ namespace Kernel::System::Synchronization
 		// deadlineTicks is absolute. Success means the item is terminal; inspect result for its outcome.
 		static KernelWorkQueueStatus WaitForCompletion(KernelWorkOwnerId owner, KernelWorkHandle handle,
 			UINT64 deadlineTicks, KernelWorkResult* result);
+#if defined(_DEBUG)
+		static KernelWorkQueueStatus SetWaitRegistrationHookForTesting(
+			KernelWorkQueueWaitHook hook, VOID_PTR context);
+#endif
 		static KernelWorkQueueStatus Cancel(KernelWorkOwnerId owner, KernelWorkHandle handle);
 		// Cancels pending items only; running callbacks must complete before owner state can be reclaimed.
 		static KernelWorkQueueStatus CancelOwner(KernelWorkOwnerId owner, UINTN* cancelledCount);

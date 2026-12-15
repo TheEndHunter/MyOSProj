@@ -154,15 +154,23 @@ namespace kernel
 	void CDECL KrnlMain(const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 #if defined(_DEBUG)
-		MyOS::BootProtocol::BootInformation testInformation{};
-		MyOS::BootProtocol::MemoryRegion testRegions[2]{};
-		MyOS::BootProtocol::ReservedRange testRanges[2]{};
-		testRegions[0] = { 0x1000, 2, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
-		testRegions[1] = { 0x4000, 1, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
-		testRanges[0] = { 0x6000, 0x1000, MyOS::BootProtocol::ReservedRangeType::Other,
-			MyOS::BootProtocol::ReservedRangeFlags::None };
-		testRanges[1] = { 0x6800, 0x1000, MyOS::BootProtocol::ReservedRangeType::Other,
-			MyOS::BootProtocol::ReservedRangeFlags::None };
+		alignas(16) MyOS::BootProtocol::BootInformation testInformation{};
+		alignas(16) MyOS::BootProtocol::MemoryRegion testRegions[2]{};
+		alignas(16) MyOS::BootProtocol::ReservedRange testRanges[2]{};
+		testRegions[0].BaseAddress = 0x1000;
+		testRegions[0].PageCount = 2;
+		testRegions[0].Type = MyOS::BootProtocol::MemoryRegionType::Usable;
+		testRegions[1].BaseAddress = 0x4000;
+		testRegions[1].PageCount = 1;
+		testRegions[1].Type = MyOS::BootProtocol::MemoryRegionType::Usable;
+		testRanges[0].BaseAddress = 0x6000;
+		testRanges[0].Size = 0x1000;
+		testRanges[0].Type = MyOS::BootProtocol::ReservedRangeType::Other;
+		testRanges[0].Flags = MyOS::BootProtocol::ReservedRangeFlags::None;
+		testRanges[1].BaseAddress = 0x6800;
+		testRanges[1].Size = 0x1000;
+		testRanges[1].Type = MyOS::BootProtocol::ReservedRangeType::Other;
+		testRanges[1].Flags = MyOS::BootProtocol::ReservedRangeFlags::None;
 		testInformation.Magic = MyOS::BootProtocol::BootInformationMagic;
 		testInformation.Version = MyOS::BootProtocol::BootInformationVersion;
 		testInformation.StructureSize = sizeof(testInformation);
@@ -182,12 +190,37 @@ namespace kernel
 		constexpr CHAR8 testPrefix[] = u8"KERNEL ARM64 VMM DIAGNOSTICS\r\n";
 		Kernel::Startup::WriteEarlyText(testPrefix);
 		const BOOLEAN overlappingReservationsAccepted = MyOS::BootProtocol::IsValidBootInformation(&testInformation);
-		const MyOS::BootProtocol::MemoryRegion firstRegion = testRegions[0];
-		testRegions[0] = testRegions[1];
-		testRegions[1] = firstRegion;
+		const UINT64 firstRegionBaseAddress = testRegions[0].BaseAddress;
+		const UINT64 firstRegionPageCount = testRegions[0].PageCount;
+		const UINT64 firstRegionVirtualAddress = testRegions[0].VirtualAddress;
+		const UINT64 firstRegionAttributes = testRegions[0].Attributes;
+		const MyOS::BootProtocol::MemoryRegionType firstRegionType = testRegions[0].Type;
+		const UINT32 firstRegionFirmwareType = testRegions[0].FirmwareType;
+		testRegions[0].BaseAddress = testRegions[1].BaseAddress;
+		testRegions[0].PageCount = testRegions[1].PageCount;
+		testRegions[0].VirtualAddress = testRegions[1].VirtualAddress;
+		testRegions[0].Attributes = testRegions[1].Attributes;
+		testRegions[0].Type = testRegions[1].Type;
+		testRegions[0].FirmwareType = testRegions[1].FirmwareType;
+		testRegions[1].BaseAddress = firstRegionBaseAddress;
+		testRegions[1].PageCount = firstRegionPageCount;
+		testRegions[1].VirtualAddress = firstRegionVirtualAddress;
+		testRegions[1].Attributes = firstRegionAttributes;
+		testRegions[1].Type = firstRegionType;
+		testRegions[1].FirmwareType = firstRegionFirmwareType;
 		const BOOLEAN unsortedMemoryRegionsAccepted = MyOS::BootProtocol::IsValidBootInformation(&testInformation);
-		testRegions[0] = firstRegion;
-		testRegions[1] = { 0x4000, 1, 0, 0, MyOS::BootProtocol::MemoryRegionType::Usable, 0 };
+		testRegions[0].BaseAddress = firstRegionBaseAddress;
+		testRegions[0].PageCount = firstRegionPageCount;
+		testRegions[0].VirtualAddress = firstRegionVirtualAddress;
+		testRegions[0].Attributes = firstRegionAttributes;
+		testRegions[0].Type = firstRegionType;
+		testRegions[0].FirmwareType = firstRegionFirmwareType;
+		testRegions[1].BaseAddress = 0x4000;
+		testRegions[1].PageCount = 1;
+		testRegions[1].VirtualAddress = 0;
+		testRegions[1].Attributes = 0;
+		testRegions[1].Type = MyOS::BootProtocol::MemoryRegionType::Usable;
+		testRegions[1].FirmwareType = 0;
 		testRegions[1].BaseAddress = 0x2000;
 		const BOOLEAN overlappingMemoryRegionsRejected = !MyOS::BootProtocol::IsValidBootInformation(&testInformation);
 		testRegions[1].BaseAddress = 0x4000;
@@ -365,6 +398,36 @@ namespace kernel
 				WriteDecimal(console, (tcr >> 37) & 0x1u);
 				console.Write(u8" DS=");
 				WriteDecimal(console, (tcr >> 59) & 0x1u);
+				console.Write(u8"\r\n");
+			}
+			else if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::UnsupportedHardware)
+			{
+				const UINT64 currentEl = VmmArm64ReadCurrentEl();
+				const UINTN currentElLevel = static_cast<UINTN>((currentEl >> 2) & 0x3u);
+				console.Write(u8"ARM64 VMM hardware state: EL=");
+				WriteDecimal(console, currentElLevel);
+				if (currentElLevel == 1 || currentElLevel == 2)
+				{
+					const UINT64 sctlr = VmmArm64ReadSctlr();
+					const UINT64 tcr = VmmArm64ReadTcr();
+					const UINT64 mair = VmmArm64ReadMair();
+					UINTN normalMemoryAttributeIndex = 8;
+					for (UINTN index = 0; index < 8; ++index)
+					{
+						if (((mair >> (index * 8)) & 0xFFu) == 0xFFu)
+						{
+							normalMemoryAttributeIndex = index;
+							break;
+						}
+					}
+
+					console.Write(u8" SCTLR.M=");
+					WriteDecimal(console, sctlr & 0x1u);
+					console.Write(u8" TCR.IPS=");
+					WriteDecimal(console, (tcr >> 32) & 0x7u);
+					console.Write(u8" MAIR.normal-index=");
+					WriteDecimal(console, normalMemoryAttributeIndex);
+				}
 				console.Write(u8"\r\n");
 			}
 			else if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::UnsupportedPageTableStructure)
@@ -709,6 +772,9 @@ namespace kernel
 			const BOOLEAN arm64TimerPreemptionPassed =
 				Kernel::System::Diagnostics::RunArm64TimerPreemptionDiagnostics(
 					console, g_arm64TimerInterruptDiagnosticPassed);
+			const BOOLEAN arm64DeferredPreemptionPassed =
+				Kernel::System::Diagnostics::RunArm64DeferredPreemptionDiagnostics(
+					console, arm64TimerBackendPassed);
 			const CHAR8* arm64InterruptResult =
 				g_arm64InterruptBackendStatus ==
 				Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture
@@ -730,14 +796,18 @@ namespace kernel
 				arm64TimerPreemptionPassed ? u8"PASS" :
 				arm64TimerBackendPassed ? u8"FAIL (CPU-bound thread was not preempted)" :
 				u8"SKIP (timer unavailable)");
+			WriteDiagnosticResult(console, u8"ARM64 deferred-reschedule diagnostics",
+				arm64DeferredPreemptionPassed ? u8"PASS" :
+				arm64TimerBackendPassed ? u8"FAIL (reschedule was not safely deferred)" :
+				u8"SKIP (timer unavailable)");
 			const BOOLEAN allArm64DiagnosticsPassed = commonDiagnosticsPassed &&
 				arm64ContextThreadPassed && arm64InterruptBackendPassed && arm64TimerBackendPassed &&
-				arm64TimerPreemptionPassed;
+				arm64TimerPreemptionPassed && arm64DeferredPreemptionPassed;
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite",
 				allArm64DiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
 			WriteDiagnosticResult(console, u8"ARM64 context and thread diagnostic coverage",
-				arm64ContextThreadPassed && arm64TimerPreemptionPassed
-				? u8"PASS (timer-preemptive and cooperative coverage)" : u8"FAIL");
+				arm64ContextThreadPassed && arm64TimerPreemptionPassed && arm64DeferredPreemptionPassed
+				? u8"PASS (timer-preemptive, deferred-reschedule and cooperative coverage)" : u8"FAIL");
 		}
 		else
 			WriteDiagnosticResult(console, u8"ARM64 kernel diagnostic suite", u8"FAIL (virtual memory unavailable)");
@@ -796,11 +866,6 @@ namespace kernel
 			for (;;)
 				Kernel::System::Architecture::CpuArchitecture::Halt();
 		}
-		const auto  threadManagerStatus = Kernel::System::Processes::ThreadManager::Initialize();
-		Kernel::Startup::WriteEarlyText(u8"[KERNEL] Thread Manager Init Status: (status ");
-		Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(threadManagerStatus));
-		Kernel::Startup::WriteEarlyText(u8").\r\n");
-
 		const auto schedulerStatus = Kernel::System::Processes::ThreadManager::Run();
 		Kernel::Startup::WriteEarlyText(u8"[KERNEL] persistent scheduler returned unexpectedly (status ");
 		Kernel::Startup::WriteEarlyDecimal(static_cast<UINTN>(schedulerStatus));
@@ -809,11 +874,14 @@ namespace kernel
 		Kernel::Startup::WriteEarlyText(u8"[KTEST] persistent kernel idle and worker execution: FAIL\r\n");
 #endif
 
-		
-
-		// The kernel CRT must outlive diagnostics and persistent services.
-		CRT_Terminate();
 		for (;;)
 			Kernel::System::Architecture::CpuArchitecture::Halt();
 	}
 }
+
+#if defined(KERNEL_ARCH_ARM64)
+extern "C" VOID KernelMainArm64(const Kernel::System::Boot::BootInformation* bootInformation)
+{
+	kernel::KrnlMain(bootInformation);
+}
+#endif

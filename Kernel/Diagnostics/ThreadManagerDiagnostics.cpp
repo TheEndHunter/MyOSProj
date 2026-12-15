@@ -109,6 +109,7 @@ namespace
 	}
 
 	constexpr UINTN WorkQueueGateCount = 2;
+	constexpr UINTN WorkQueueCompletionWaiterCount = 4;
 	constexpr UINTN WorkQueueNormalCount = 26;
 	constexpr UINTN WorkQueueRecoveryCount = Kernel::System::Synchronization::KernelWorkQueue::ReservedRecoveryCapacity;
 	constexpr Kernel::System::Synchronization::KernelWorkOwnerId WorkQueueGateOwner = 0x1001;
@@ -132,6 +133,19 @@ namespace
 		UINT32 Id = 0;
 	};
 
+	struct WorkQueueCompletionWaiterContext
+	{
+		Kernel::System::Synchronization::KernelWorkOwnerId Owner = 0;
+		Kernel::System::Synchronization::KernelWorkHandle Handle{};
+		Kernel::System::Synchronization::KernelWorkQueueStatus Status =
+			Kernel::System::Synchronization::KernelWorkQueueStatus::InvalidState;
+		Kernel::System::Synchronization::KernelWorkResult Result{};
+		Kernel::System::Processes::KernelEvent Started{};
+		Kernel::System::Processes::KernelEvent Finished{};
+		Kernel::System::Processes::KernelThreadId ThreadId = 0;
+		UINT64 DeadlineTicks = 0;
+	};
+
 	struct WorkQueueDiagnosticState
 	{
 		Kernel::System::Synchronization::KernelWorkQueueStatus InitializeStatus =
@@ -144,7 +158,10 @@ namespace
 			Kernel::System::Synchronization::KernelWorkQueueStatus::InvalidState;
 		Kernel::System::Processes::KernelEvent GateReady[WorkQueueGateCount]{};
 		Kernel::System::Processes::KernelEvent GateRelease[WorkQueueGateCount]{};
+		Kernel::System::Processes::KernelEvent CompletionHookReached{};
+		Kernel::System::Processes::KernelEvent CompletionHookRelease{};
 		WorkQueueGateContext GateContexts[WorkQueueGateCount]{};
+		WorkQueueCompletionWaiterContext CompletionWaiters[WorkQueueCompletionWaiterCount]{};
 		Kernel::System::Synchronization::KernelWorkHandle GateHandles[WorkQueueGateCount]{};
 		Kernel::System::Synchronization::KernelWorkHandle NormalHandles[WorkQueueNormalCount]{};
 		Kernel::System::Synchronization::KernelWorkHandle RecoveryHandles[WorkQueueRecoveryCount]{};
@@ -165,6 +182,8 @@ namespace
 		BOOLEAN StarvationPassed = FALSE;
 		BOOLEAN PriorityAndFifoPassed = FALSE;
 		BOOLEAN WakeupPassed = FALSE;
+		BOOLEAN CompletionWaitersPassed = FALSE;
+		BOOLEAN CompletionWaitersCleaned = FALSE;
 		BOOLEAN ShutdownCancellationPassed = FALSE;
 		BOOLEAN GateReleaseSignalsPassed = FALSE;
 		BOOLEAN CleanupPassed = FALSE;
@@ -180,6 +199,22 @@ namespace
 			if (previous == observed)
 				return observed + 1;
 			observed = static_cast<long>(Kernel::System::Synchronization::Preemption::Load(value));
+		}
+	}
+
+	BOOLEAN WaitUntilWorkQueueDeadline(UINT64 deadlineTicks)
+	{
+		for (;;)
+		{
+			UINT64 currentTicks = 0;
+			if (Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) !=
+				Kernel::System::Time::MonotonicClockStatus::Success)
+				return FALSE;
+			if (currentTicks >= deadlineTicks)
+				return TRUE;
+			if (Kernel::System::Processes::ThreadManager::Yield() !=
+				Kernel::System::Processes::ThreadManagerStatus::Success)
+				return FALSE;
 		}
 	}
 
@@ -283,6 +318,148 @@ namespace
 				owner, handle, deadlineTicks, &result) ==
 				Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
 			result.State == expectedState && result.Status == expectedStatus;
+	}
+
+	BOOLEAN WaitForKernelThreadBlocked(Kernel::System::Processes::KernelThreadId threadId)
+	{
+		UINT64 deadlineTicks = 0;
+		if (threadId == 0 || !MakeWorkQueueDiagnosticDeadline(&deadlineTicks))
+			return FALSE;
+		for (;;)
+		{
+			Kernel::System::Processes::KernelThreadInformation information{};
+			if (Kernel::System::Processes::ThreadManager::GetInformation(threadId, &information) !=
+				Kernel::System::Processes::ThreadManagerStatus::Success)
+				return FALSE;
+			if (information.State == Kernel::System::Processes::KernelThreadState::Blocked)
+				return TRUE;
+			UINT64 currentTicks = 0;
+			if (Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) !=
+				Kernel::System::Time::MonotonicClockStatus::Success || currentTicks >= deadlineTicks ||
+				Kernel::System::Processes::ThreadManager::Yield() !=
+					Kernel::System::Processes::ThreadManagerStatus::Success)
+				return FALSE;
+		}
+	}
+
+	void WorkQueueCompletionWaitRegistrationHook(VOID_PTR argument)
+	{
+		auto* state = static_cast<WorkQueueDiagnosticState*>(argument);
+		if (state == nullptr || Kernel::System::Processes::ThreadManager::SignalEvent(
+			state->CompletionHookReached) != Kernel::System::Processes::ThreadManagerStatus::Success ||
+			Kernel::System::Processes::ThreadManager::WaitForEvent(state->CompletionHookRelease) !=
+				Kernel::System::Processes::ThreadManagerStatus::Success)
+		{
+			if (state != nullptr)
+				state->CompletionWaitersPassed = FALSE;
+		}
+	}
+
+	void WorkQueueCompletionWaiterEntry(VOID_PTR argument)
+	{
+		auto* waiter = static_cast<WorkQueueCompletionWaiterContext*>(argument);
+		if (waiter == nullptr)
+			return;
+		if (Kernel::System::Processes::ThreadManager::SignalEvent(waiter->Started) ==
+			Kernel::System::Processes::ThreadManagerStatus::Success)
+			waiter->Status = Kernel::System::Synchronization::KernelWorkQueue::WaitForCompletion(
+				waiter->Owner, waiter->Handle, waiter->DeadlineTicks, &waiter->Result);
+		if (Kernel::System::Processes::ThreadManager::SignalEvent(waiter->Finished) !=
+			Kernel::System::Processes::ThreadManagerStatus::Success)
+			waiter->Status = Kernel::System::Synchronization::KernelWorkQueueStatus::SynchronizationFailure;
+	}
+
+	BOOLEAN StartWorkQueueCompletionWaiter(WorkQueueCompletionWaiterContext& waiter,
+		Kernel::System::Synchronization::KernelWorkOwnerId owner,
+		Kernel::System::Synchronization::KernelWorkHandle handle)
+	{
+		waiter.Owner = owner;
+		waiter.Handle = handle;
+		return MakeWorkQueueDiagnosticDeadline(&waiter.DeadlineTicks) &&
+			Kernel::System::Processes::ThreadManager::CreateKernelThread(
+				&WorkQueueCompletionWaiterEntry, &waiter, &waiter.ThreadId) ==
+				Kernel::System::Processes::ThreadManagerStatus::Success &&
+			WaitForWorkQueueEvent(waiter.Started) && WaitForKernelThreadBlocked(waiter.ThreadId);
+	}
+
+	BOOLEAN WaitForWorkQueueRecordState(Kernel::System::Synchronization::KernelWorkOwnerId owner,
+		Kernel::System::Synchronization::KernelWorkHandle handle,
+		Kernel::System::Synchronization::KernelWorkItemState expectedState)
+	{
+		UINT64 deadlineTicks = 0;
+		if (!MakeWorkQueueDiagnosticDeadline(&deadlineTicks))
+			return FALSE;
+		for (;;)
+		{
+			Kernel::System::Synchronization::KernelWorkResult result{};
+			if (Kernel::System::Synchronization::KernelWorkQueue::Query(owner, handle, &result) !=
+				Kernel::System::Synchronization::KernelWorkQueueStatus::Success)
+				return FALSE;
+			if (result.State == expectedState)
+				return TRUE;
+			UINT64 currentTicks = 0;
+			if (Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) !=
+				Kernel::System::Time::MonotonicClockStatus::Success || currentTicks >= deadlineTicks ||
+				Kernel::System::Processes::ThreadManager::Yield() !=
+					Kernel::System::Processes::ThreadManagerStatus::Success)
+				return FALSE;
+		}
+	}
+
+	BOOLEAN JoinWorkQueueCompletionWaiter(WorkQueueCompletionWaiterContext& waiter,
+		Kernel::System::Synchronization::KernelWorkItemState expectedState)
+	{
+		if (waiter.ThreadId == 0)
+			return TRUE;
+		const BOOLEAN finished = WaitForWorkQueueEvent(waiter.Finished);
+		const BOOLEAN resultPassed = finished && waiter.Status ==
+			Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
+			waiter.Result.State == expectedState;
+		const auto joinStatus = Kernel::System::Processes::ThreadManager::Join(waiter.ThreadId);
+		if (joinStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+			return FALSE;
+		const auto releaseStatus = Kernel::System::Processes::ThreadManager::Release(waiter.ThreadId);
+		if (releaseStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+			return FALSE;
+		waiter.ThreadId = 0;
+		return resultPassed;
+	}
+
+	BOOLEAN RunWorkQueueCompletionWaiterDiagnostic(WorkQueueDiagnosticState& state)
+	{
+		using namespace Kernel::System::Synchronization;
+		state.CompletionWaitersPassed = TRUE;
+		BOOLEAN passed = KernelWorkQueue::SetWaitRegistrationHookForTesting(
+			&WorkQueueCompletionWaitRegistrationHook, &state) == KernelWorkQueueStatus::Success &&
+			StartWorkQueueCompletionWaiter(state.CompletionWaiters[0], WorkQueueGateOwner,
+				state.GateHandles[0]) &&
+			StartWorkQueueCompletionWaiter(state.CompletionWaiters[1], WorkQueueGateOwner,
+				state.GateHandles[0]);
+		Kernel::System::Time::MonotonicClockReading reading{};
+		if (passed)
+			passed = Kernel::System::Time::KernelClock::ReadMonotonicClock(&reading) ==
+				Kernel::System::Time::MonotonicClockStatus::Success &&
+				Kernel::System::Time::KernelClock::ComputeDeadlineTicks(reading, 100,
+					&state.CompletionWaiters[0].DeadlineTicks) ==
+				Kernel::System::Time::MonotonicClockStatus::Success;
+		if (passed)
+			passed = WaitForWorkQueueEvent(state.CompletionHookReached) &&
+				Kernel::System::Processes::ThreadManager::SignalEvent(state.GateRelease[0]) ==
+					Kernel::System::Processes::ThreadManagerStatus::Success &&
+				WaitForWorkQueueRecordState(WorkQueueGateOwner, state.GateHandles[0],
+					KernelWorkItemState::Completed) &&
+				StartWorkQueueCompletionWaiter(state.CompletionWaiters[2], WorkQueueGateOwner,
+					state.GateHandles[1]) &&
+				WaitUntilWorkQueueDeadline(state.CompletionWaiters[0].DeadlineTicks);
+		const auto hookReleaseStatus = Kernel::System::Processes::ThreadManager::SignalEvent(
+			state.CompletionHookRelease);
+		if (hookReleaseStatus != Kernel::System::Processes::ThreadManagerStatus::Success)
+			passed = FALSE;
+		passed = JoinWorkQueueCompletionWaiter(state.CompletionWaiters[0], KernelWorkItemState::Completed) && passed;
+		passed = JoinWorkQueueCompletionWaiter(state.CompletionWaiters[1], KernelWorkItemState::Completed) && passed;
+		KernelWorkQueue::SetWaitRegistrationHookForTesting(nullptr, nullptr);
+		state.CompletionWaitersPassed = state.CompletionWaitersPassed && passed;
+		return passed;
 	}
 
 	BOOLEAN WaitForIdleWorkQueueWorker()
@@ -492,11 +669,7 @@ namespace
 		}
 
 		if (state.AdmissionPassed && state.CancellationPassed &&
-			Kernel::System::Processes::ThreadManager::SignalEvent(state.GateRelease[0]) ==
-			Kernel::System::Processes::ThreadManagerStatus::Success &&
-			WaitForWorkQueueItem(WorkQueueGateOwner, state.GateHandles[0],
-				Kernel::System::Synchronization::KernelWorkItemState::Completed,
-				Kernel::System::Synchronization::KernelWorkQueueStatus::Success))
+			(state.CompletionWaitersPassed = RunWorkQueueCompletionWaiterDiagnostic(state)))
 		{
 			BOOLEAN workItemsPassed = TRUE;
 			for (UINTN index = 0; workItemsPassed && index < WorkQueueRecoveryCount; ++index)
@@ -560,9 +733,15 @@ namespace
 				if (state.WakeupPassed)
 				{
 					const UINT32 wakeId = static_cast<UINT32>(WorkQueueRecoveryCount + WorkQueueNormalCount);
+					const Kernel::System::Synchronization::KernelWorkHandle staleWakeHandle = state.WakeHandle;
 					state.WakeupPassed = Kernel::System::Synchronization::Preemption::Load(
 						&state.ExecutionCounts[wakeId]) == 1 &&
 						ReleaseWorkQueueHandle(WorkQueueWakeOwner, state.WakeHandle);
+					Kernel::System::Synchronization::KernelWorkResult staleWakeResult{};
+					state.WakeupPassed = state.WakeupPassed &&
+						Kernel::System::Synchronization::KernelWorkQueue::Query(
+							WorkQueueWakeOwner, staleWakeHandle, &staleWakeResult) ==
+						Kernel::System::Synchronization::KernelWorkQueueStatus::InvalidHandle;
 				}
 			}
 
@@ -587,6 +766,8 @@ namespace
 						&WorkQueueJobCallback, &state.ShutdownContext, &state.ShutdownHandle);
 					state.ShutdownCancellationPassed = pendingSubmitStatus ==
 						Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
+						StartWorkQueueCompletionWaiter(state.CompletionWaiters[3], WorkQueueShutdownOwner,
+							state.ShutdownHandle) &&
 						Kernel::System::Synchronization::KernelWorkQueue::RequestShutdown() ==
 							Kernel::System::Synchronization::KernelWorkQueueStatus::Success;
 					if (state.ShutdownCancellationPassed)
@@ -609,7 +790,15 @@ namespace
 			state.GateReleaseSignalsPassed = Kernel::System::Processes::ThreadManager::SignalEvent(
 				state.GateRelease[index]) == Kernel::System::Processes::ThreadManagerStatus::Success &&
 				state.GateReleaseSignalsPassed;
+		Kernel::System::Processes::ThreadManager::SignalEvent(state.CompletionHookRelease);
 		state.ShutdownRequestStatus = Kernel::System::Synchronization::KernelWorkQueue::RequestShutdown();
+		state.CompletionWaitersCleaned = TRUE;
+		for (UINTN index = 0; index < WorkQueueCompletionWaiterCount; ++index)
+			state.CompletionWaitersCleaned = JoinWorkQueueCompletionWaiter(
+				state.CompletionWaiters[index], index == 3
+					? Kernel::System::Synchronization::KernelWorkItemState::Cancelled
+					: Kernel::System::Synchronization::KernelWorkItemState::Completed) &&
+				state.CompletionWaitersCleaned;
 		if (state.ShutdownRequestStatus == Kernel::System::Synchronization::KernelWorkQueueStatus::Success)
 		{
 			UINT64 deadlineTicks = 0;
@@ -639,11 +828,12 @@ namespace
 		state.CleanupPassed = state.ShutdownRequestStatus ==
 			Kernel::System::Synchronization::KernelWorkQueueStatus::Success && handlesReleased &&
 			state.GateReleaseSignalsPassed &&
-			state.FinalizeStatus == Kernel::System::Synchronization::KernelWorkQueueStatus::Success;
+			state.FinalizeStatus == Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
+			state.CompletionWaitersCleaned;
 		return state.InitializeStatus == Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
 			state.AdmissionPassed && state.InterruptSubmissionPassed && state.CancellationPassed && state.StarvationPassed &&
 			state.PriorityAndFifoPassed && state.WakeupPassed && state.ShutdownCancellationPassed &&
-			state.CleanupPassed && Kernel::System::Synchronization::Preemption::Load(
+			state.CompletionWaitersPassed && state.CleanupPassed && Kernel::System::Synchronization::Preemption::Load(
 				&state.CallbackContextPassed) != 0 && Kernel::System::Synchronization::Preemption::Load(
 				&state.CallbackOperationsPassed) != 0;
 	}
@@ -652,7 +842,10 @@ namespace
 	{
 		auto* state = static_cast<WorkQueueDiagnosticState*>(argument);
 		if (state != nullptr)
+		{
+			state->InitializeStatus = Kernel::System::Synchronization::KernelWorkQueue::Initialize();
 			RunWorkQueueDiagnosticController(*state);
+		}
 	}
 
 	BOOLEAN RunKernelWorkQueueDiagnostics(Console& console)
@@ -663,7 +856,7 @@ namespace
 			&WorkQueueDiagnosticControllerEntry, &state, &controllerId);
 		state.InitializeStatus = controllerCreateStatus ==
 			Kernel::System::Processes::ThreadManagerStatus::Success
-			? Kernel::System::Synchronization::KernelWorkQueue::Initialize()
+			? Kernel::System::Synchronization::KernelWorkQueueStatus::InvalidState
 			: Kernel::System::Synchronization::KernelWorkQueueStatus::ThreadFailure;
 		const auto runStatus = controllerCreateStatus ==
 			Kernel::System::Processes::ThreadManagerStatus::Success
@@ -675,6 +868,113 @@ namespace
 		const BOOLEAN controllerTerminated = controllerInfoStatus ==
 			Kernel::System::Processes::ThreadManagerStatus::Success &&
 			controllerInfo.State == Kernel::System::Processes::KernelThreadState::Terminated;
+		const BOOLEAN diagnosticStackMayBeReferenced =
+			(controllerCreateStatus == Kernel::System::Processes::ThreadManagerStatus::Success &&
+			(!controllerTerminated || (state.InitializeStatus ==
+				Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
+				(!state.CleanupPassed || !state.CompletionWaitersCleaned)))) ||
+			state.CompletionWaiters[0].ThreadId != 0 || state.CompletionWaiters[1].ThreadId != 0 ||
+			state.CompletionWaiters[2].ThreadId != 0 || state.CompletionWaiters[3].ThreadId != 0;
+		if (diagnosticStackMayBeReferenced)
+		{
+			Kernel::System::Synchronization::KernelWorkQueueStatistics queueStatistics{};
+			const auto queueStatisticsStatus =
+				Kernel::System::Synchronization::KernelWorkQueue::GetStatistics(&queueStatistics);
+			Kernel::System::Processes::KernelThreadInformation faultedThreadInfo{};
+			const auto faultedThreadInfoStatus =
+				Kernel::System::Processes::ThreadManager::GetFaultedThreadForTesting(&faultedThreadInfo);
+			WriteResult(console, u8"work queue diagnostic stack state quiescence", u8"FAIL");
+			WriteDiagnosticText(console, u8"[KTEST detail] work queue diagnostic run/controller/init/shutdown/quiescence/finalize/cleanup/waiters: ");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(runStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(controllerInfoStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(state.InitializeStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(state.ShutdownRequestStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(state.QuiescenceStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(state.FinalizeStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.CleanupPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.CompletionWaitersCleaned ? 1 : 0);
+			WriteDiagnosticText(console, u8" ");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(queueStatisticsStatus));
+			WriteDiagnosticText(console, u8" workers/running/allocated/failure=");
+			WriteDiagnosticHex64(console, queueStatistics.LiveWorkerCount);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, queueStatistics.RunningCount);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, queueStatistics.AllocatedCount);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(queueStatistics.FailureStatus));
+			WriteDiagnosticText(console, u8" fault-query/id/state/status=");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfoStatus));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, faultedThreadInfo.Id);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.State));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.FaultStatus));
+			WriteDiagnosticText(console, u8" fault-point/prestate/current-match/async=");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.FaultPoint));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.StateBeforeFault));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, faultedThreadInfo.CurrentThreadMatched ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, faultedThreadInfo.WasInterruptPreempted ? 1 : 0);
+			WriteDiagnosticText(console, u8" controller/id-state-status=");
+			WriteDiagnosticHex64(console, controllerId);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(controllerInfo.State));
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, static_cast<UINT64>(controllerInfo.FaultStatus));
+			WriteDiagnosticText(console, u8" stages=admit/irq/cancel/starve/order/wakeup/waiters/shutdown/callbacks=");
+			WriteDiagnosticHex64(console, state.AdmissionPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.InterruptSubmissionPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.CancellationPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.StarvationPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.PriorityAndFifoPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.WakeupPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.CompletionWaitersPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, state.ShutdownCancellationPassed ? 1 : 0);
+			WriteDiagnosticText(console, u8"/");
+			WriteDiagnosticHex64(console, Kernel::System::Synchronization::Preemption::Load(
+				&state.CallbackContextPassed) != 0 ? 1 : 0);
+			WriteDiagnosticText(console, u8" ");
+			WriteDiagnosticText(console, u8" waiters/id-state-status=");
+			for (const WorkQueueCompletionWaiterContext& waiter : state.CompletionWaiters)
+			{
+				WriteDiagnosticHex64(console, waiter.ThreadId);
+				WriteDiagnosticText(console, u8"/");
+				WriteDiagnosticHex64(console, static_cast<UINT64>(waiter.Status));
+				WriteDiagnosticText(console, u8"/");
+				WriteDiagnosticHex64(console, static_cast<UINT64>(waiter.Result.State));
+				WriteDiagnosticText(console, u8"/");
+				Kernel::System::Processes::KernelThreadInformation waiterInfo{};
+				const auto waiterInfoStatus = Kernel::System::Processes::ThreadManager::GetInformation(
+					waiter.ThreadId, &waiterInfo);
+				WriteDiagnosticHex64(console, static_cast<UINT64>(waiterInfoStatus));
+				WriteDiagnosticText(console, u8"/");
+				WriteDiagnosticHex64(console, static_cast<UINT64>(waiterInfo.State));
+				WriteDiagnosticText(console, u8"/");
+				WriteDiagnosticHex64(console, static_cast<UINT64>(waiterInfo.FaultStatus));
+				WriteDiagnosticText(console, u8";");
+			}
+			WriteDiagnosticText(console, u8"\r\n");
+			for (;;)
+				Kernel::System::Architecture::CpuArchitecture::Halt();
+		}
 		const auto controllerReleaseStatus = controllerTerminated
 			? Kernel::System::Processes::ThreadManager::Release(controllerId)
 			: Kernel::System::Processes::ThreadManagerStatus::InvalidState;
@@ -687,6 +987,8 @@ namespace
 			Kernel::System::Synchronization::Preemption::Load(&state.CallbackOperationsPassed) != 0 &&
 			state.AdmissionPassed && state.InterruptSubmissionPassed && state.CancellationPassed && state.StarvationPassed &&
 			state.PriorityAndFifoPassed && state.WakeupPassed && state.ShutdownCancellationPassed;
+		const BOOLEAN completionWaitersPassed = state.CompletionWaitersPassed && state.CompletionWaitersCleaned;
+		const BOOLEAN finalPassed = passed && completionWaitersPassed;
 		WriteResult(console, u8"work queue initialization and bounded recovery admission",
 			state.InitializeStatus == Kernel::System::Synchronization::KernelWorkQueueStatus::Success &&
 			state.AdmissionPassed ? u8"PASS" : u8"FAIL");
@@ -707,7 +1009,9 @@ namespace
 				? u8"PASS" : u8"FAIL");
 		WriteResult(console, u8"work queue shutdown cancels pending work and reaches quiescence",
 			state.ShutdownCancellationPassed && state.CleanupPassed ? u8"PASS" : u8"FAIL");
-		return passed;
+		WriteResult(console, u8"work queue completion supports multiple waiters and isolates unrelated wakeups",
+			completionWaitersPassed ? u8"PASS" : u8"FAIL");
+		return finalPassed;
 	}
 }
 

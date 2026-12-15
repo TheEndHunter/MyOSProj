@@ -40,6 +40,9 @@
     <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" Condition="'$(Platform)' == 'ARM64'">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.props" />
+  </ImportGroup>
   <ImportGroup Label="PropertySheets">
     <Import Project="$(ProjectDir)Kernel.Common.props" />
   </ImportGroup>
@@ -162,7 +165,7 @@
     </ClCompile>
     <Link>
       <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
-      <EntryPointSymbol>KrnlMain</EntryPointSymbol>
+      <EntryPointSymbol>KernelEntryARM64</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
@@ -186,7 +189,7 @@
     </ClCompile>
     <Link>
       <IgnoreSpecificWarnings>4210;%(IgnoreSpecificWarnings)</IgnoreSpecificWarnings>
-      <EntryPointSymbol>KrnlMain</EntryPointSymbol>
+      <EntryPointSymbol>KernelEntryARM64</EntryPointSymbol>
       <EnableUAC>false</EnableUAC>
       <FixedBaseAddress>false</FixedBaseAddress>
       <SubSystem>Native</SubSystem>
@@ -233,8 +236,6 @@
     <ClCompile Include="Startup\EarlyBootServices.cpp" />
     <ClCompile Include="Startup\PersistentKernelExecution.cpp" />
     <ClCompile Include="Startup\StorageInitialization.cpp" />
-
-
     <ClCompile Include="Startup\GuardedEntryStacks.cpp" />
     <ClCompile Include="Startup\InterruptTimeInitialization.cpp" />
     <ClCompile Include="Startup\MemoryInitialization.cpp" />
@@ -280,8 +281,6 @@
     <ClInclude Include="Startup\StorageInitialization.h" />
     <ClInclude Include="Startup\EarlyBootServices.h" />
     <ClInclude Include="Startup\PersistentKernelExecution.h" />
-
-
     <ClInclude Include="Startup\GuardedEntryStacks.h" />
     <ClInclude Include="Startup\InterruptTimeInitialization.h" />
     <ClInclude Include="Startup\MemoryInitialization.h" />
@@ -289,7 +288,11 @@
     <ClInclude Include="TypeDefs.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup Condition="'$(Platform)' == 'ARM64'">
+    <Marmasm Include="Startup\KernelEntryARM64.asm" />
+  </ItemGroup>
   <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.targets" Condition="'$(Platform)' == 'ARM64'" />
   </ImportGroup>
   <ItemDefinitionGroup>
     <Link>

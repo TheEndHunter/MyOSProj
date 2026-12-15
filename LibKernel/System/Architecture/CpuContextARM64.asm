@@ -131,4 +131,87 @@ context_return_trap_loop
     WFI
     B       context_return_trap_loop
 
+    EXPORT Arm64SchedulerContextDiagnosticEntry
+Arm64SchedulerContextDiagnosticEntry
+    SUB     SP, SP, #16
+    STP     X0, X30, [SP]
+    MOV     X17, X0
+    STP     X19, X20, [X17, #0]
+    STP     X21, X22, [X17, #16]
+    STP     X23, X24, [X17, #32]
+    STP     X25, X26, [X17, #48]
+    STP     X27, X28, [X17, #64]
+    STP     X29, X30, [X17, #80]
+    MOV     X16, SP
+    STR     X16, [X17, #96]
+    MRS     X16, FPCR
+    STR     X16, [X17, #104]
+    MRS     X16, FPSR
+    STR     X16, [X17, #112]
+    MRS     X16, DAIF
+    STR     X16, [X17, #120]
+    MOV     X16, SP
+    AND     X16, X16, #0xF
+    STR     X16, [X17, #128]
+    STP     Q0, Q1, [X17, #144]
+    STP     Q2, Q3, [X17, #176]
+    STP     Q4, Q5, [X17, #208]
+    STP     Q6, Q7, [X17, #240]
+    STP     Q8, Q9, [X17, #272]
+    STP     Q10, Q11, [X17, #304]
+    STP     Q12, Q13, [X17, #336]
+    STP     Q14, Q15, [X17, #368]
+    STP     Q16, Q17, [X17, #400]
+    STP     Q18, Q19, [X17, #432]
+    STP     Q20, Q21, [X17, #464]
+    STP     Q22, Q23, [X17, #496]
+    STP     Q24, Q25, [X17, #528]
+    STP     Q26, Q27, [X17, #560]
+    STP     Q28, Q29, [X17, #592]
+    STP     Q30, Q31, [X17, #624]
+
+    MOV     X0, X19
+    LDR     X1, [X19, #672]
+    BL      SwitchCpuContextARM64
+
+    LDR     X17, [SP]
+    ADD     X17, X17, #656
+    STP     X19, X20, [X17, #0]
+    STP     X21, X22, [X17, #16]
+    STP     X23, X24, [X17, #32]
+    STP     X25, X26, [X17, #48]
+    STP     X27, X28, [X17, #64]
+    STP     X29, X30, [X17, #80]
+    MOV     X16, SP
+    STR     X16, [X17, #96]
+    MRS     X16, FPCR
+    STR     X16, [X17, #104]
+    MRS     X16, FPSR
+    STR     X16, [X17, #112]
+    MRS     X16, DAIF
+    STR     X16, [X17, #120]
+    MOV     X16, SP
+    AND     X16, X16, #0xF
+    STR     X16, [X17, #128]
+    STP     Q0, Q1, [X17, #144]
+    STP     Q2, Q3, [X17, #176]
+    STP     Q4, Q5, [X17, #208]
+    STP     Q6, Q7, [X17, #240]
+    STP     Q8, Q9, [X17, #272]
+    STP     Q10, Q11, [X17, #304]
+    STP     Q12, Q13, [X17, #336]
+    STP     Q14, Q15, [X17, #368]
+    STP     Q16, Q17, [X17, #400]
+    STP     Q18, Q19, [X17, #432]
+    STP     Q20, Q21, [X17, #464]
+    STP     Q22, Q23, [X17, #496]
+    STP     Q24, Q25, [X17, #528]
+    STP     Q26, Q27, [X17, #560]
+    STP     Q28, Q29, [X17, #592]
+    STP     Q30, Q31, [X17, #624]
+
+    LDP     X0, X30, [SP]
+    ADD     SP, SP, #16
+    RET
+
     END

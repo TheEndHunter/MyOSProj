@@ -20,6 +20,7 @@ namespace
 	using Kernel::System::Architecture::CpuInterruptState;
 	using Kernel::Memory::PageAllocator;
 	using Kernel::System::Processes::KernelEvent;
+	using Kernel::System::Processes::KernelThreadInformation;
 	using Kernel::System::Processes::ProcessId;
 	using Kernel::System::Processes::ProcessManager;
 	using Kernel::System::Processes::ProcessStatus;
@@ -77,6 +78,13 @@ namespace
 		BOOLEAN HasWakeDeadline = FALSE;
 		KernelThreadState State = KernelThreadState::Unused;
 		ThreadManagerStatus FaultStatus = ThreadManagerStatus::ContextFailure;
+#if defined(_DEBUG)
+		KernelThreadInformation::FaultPointForTesting FaultPoint =
+			KernelThreadInformation::FaultPointForTesting::None;
+		KernelThreadState StateBeforeFault = KernelThreadState::Unused;
+		BOOLEAN CurrentThreadMatched = FALSE;
+		BOOLEAN WasInterruptPreempted = FALSE;
+#endif
 	};
 
 	KernelThread Threads[MaximumKernelThreads]{};
@@ -786,11 +794,6 @@ namespace Kernel::System::Processes
 				continue;
 			}
 
-#if !defined(KERNEL_ARCH_X64)
-			if (CpuArchitecture::RestoreInterrupts(schedulerInterruptState) !=
-				CpuArchitectureStatus::Success)
-				return ThreadManagerStatus::UnsupportedArchitecture;
-#endif
 			Preemption::ClearRescheduleRequest();
 
 			if (ProcessManager::SwitchThreadAddressSpace(nextThread->OwningProcessId) !=
@@ -866,65 +869,94 @@ namespace Kernel::System::Processes
 
 			VOID_PTR stackToFree = nullptr;
 			ProcessId processReferenceToRelease = 0;
+			ThreadManagerStatus returnedThreadStatus = ThreadManagerStatus::Success;
 			{
 				Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 				if (!lock.Acquired())
-					return ThreadManagerStatus::UnsupportedArchitecture;
-#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
-				const BOOLEAN interruptPreempted = CurrentThread == nullptr &&
-					nextThread->State == KernelThreadState::Ready && nextThread->InterruptPreempted;
-#else
-				const BOOLEAN interruptPreempted = FALSE;
-#endif
-				if ((!interruptPreempted && CurrentThread != nextThread) ||
-					(nextThread->State != KernelThreadState::Ready &&
-						nextThread->State != KernelThreadState::Blocked &&
-						nextThread->State != KernelThreadState::ExitRequested))
 				{
-					CurrentThread = nullptr;
-#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
-					nextThread->InterruptPreempted = FALSE;
-#endif
-					nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
-					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
-					IsSchedulerRunning = FALSE;
-					return ThreadManagerStatus::ContextFailure;
+					returnedThreadStatus = ThreadManagerStatus::UnsupportedArchitecture;
 				}
-				CurrentThread = nullptr;
-				if (nextThread->State == KernelThreadState::ExitRequested)
+				else
 				{
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
-					if (nextThread->InterruptPreempted)
-					{
-						nextThread->InterruptPreempted = FALSE;
-						nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
-						nextThread->State = KernelThreadState::Faulted;
-						WakeJoiner(*nextThread);
-						IsSchedulerRunning = FALSE;
-						return ThreadManagerStatus::ContextFailure;
-					}
+					const BOOLEAN interruptPreempted = CurrentThread == nullptr &&
+						nextThread->State == KernelThreadState::Ready && nextThread->InterruptPreempted;
+#else
+					const BOOLEAN interruptPreempted = FALSE;
 #endif
-					if (nextThread->WaitingForId != 0)
+					if ((!interruptPreempted && CurrentThread != nextThread) ||
+						(nextThread->State != KernelThreadState::Ready &&
+							nextThread->State != KernelThreadState::Blocked &&
+							nextThread->State != KernelThreadState::ExitRequested))
 					{
-						KernelThread* target = FindThread(nextThread->WaitingForId);
-						if (target != nullptr && target->JoinerId == nextThread->Id)
-							target->JoinerId = 0;
-						nextThread->WaitingForId = 0;
-					}
-					stackToFree = nextThread->Stack;
-					processReferenceToRelease = nextThread->OwningProcessId;
-					if (stackToFree == nullptr)
-					{
+#if defined(_DEBUG)
+						nextThread->FaultPoint = KernelThreadInformation::FaultPointForTesting::InvalidReturnedState;
+						nextThread->StateBeforeFault = nextThread->State;
+						nextThread->CurrentThreadMatched = CurrentThread == nextThread;
+						nextThread->WasInterruptPreempted = interruptPreempted;
+#endif
+						CurrentThread = nullptr;
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+						nextThread->InterruptPreempted = FALSE;
+#endif
 						nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
 						nextThread->State = KernelThreadState::Faulted;
 						WakeJoiner(*nextThread);
 						IsSchedulerRunning = FALSE;
-						return ThreadManagerStatus::ContextFailure;
+						returnedThreadStatus = ThreadManagerStatus::ContextFailure;
 					}
-					nextThread->State = KernelThreadState::Reaping;
+					CurrentThread = nullptr;
+					if (nextThread->State == KernelThreadState::ExitRequested)
+					{
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+						if (nextThread->InterruptPreempted)
+						{
+#if defined(_DEBUG)
+							nextThread->FaultPoint = KernelThreadInformation::FaultPointForTesting::PreemptedThreadExit;
+							nextThread->StateBeforeFault = nextThread->State;
+							nextThread->CurrentThreadMatched = CurrentThread == nextThread;
+							nextThread->WasInterruptPreempted = TRUE;
+#endif
+							nextThread->InterruptPreempted = FALSE;
+							nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
+							nextThread->State = KernelThreadState::Faulted;
+							WakeJoiner(*nextThread);
+							IsSchedulerRunning = FALSE;
+							returnedThreadStatus = ThreadManagerStatus::ContextFailure;
+						}
+#endif
+						else
+						{
+							if (nextThread->WaitingForId != 0)
+							{
+								KernelThread* target = FindThread(nextThread->WaitingForId);
+								if (target != nullptr && target->JoinerId == nextThread->Id)
+									target->JoinerId = 0;
+								nextThread->WaitingForId = 0;
+							}
+							stackToFree = nextThread->Stack;
+							processReferenceToRelease = nextThread->OwningProcessId;
+							if (stackToFree == nullptr)
+							{
+								nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
+								nextThread->State = KernelThreadState::Faulted;
+								WakeJoiner(*nextThread);
+								IsSchedulerRunning = FALSE;
+								returnedThreadStatus = ThreadManagerStatus::ContextFailure;
+							}
+							else
+								nextThread->State = KernelThreadState::Reaping;
+						}
+					}
 				}
 			}
+#if defined(KERNEL_ARCH_ARM64)
+			if (CpuArchitecture::RestoreInterrupts(schedulerInterruptState) !=
+				CpuArchitectureStatus::Success)
+				return ThreadManagerStatus::UnsupportedArchitecture;
+#endif
+			if (returnedThreadStatus != ThreadManagerStatus::Success)
+				return returnedThreadStatus;
 
 			if (stackToFree != nullptr)
 			{
@@ -1621,9 +1653,48 @@ namespace Kernel::System::Processes
 			return ThreadManagerStatus::InvalidThread;
 		information->Id = thread->Id;
 		information->State = thread->State;
+		information->FaultStatus = thread->FaultStatus;
+#if defined(_DEBUG)
+		information->FaultPoint = thread->FaultPoint;
+		information->StateBeforeFault = thread->StateBeforeFault;
+		information->CurrentThreadMatched = thread->CurrentThreadMatched;
+		information->WasInterruptPreempted = thread->WasInterruptPreempted;
+#endif
 		return ThreadManagerStatus::Success;
 #endif
 	}
+
+#if defined(_DEBUG)
+	ThreadManagerStatus ThreadManager::GetFaultedThreadForTesting(KernelThreadInformation* information)
+	{
+		if (information == nullptr)
+			return ThreadManagerStatus::InvalidParameters;
+#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		return ThreadManagerStatus::UnsupportedArchitecture;
+#else
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+		if (!lock.Acquired())
+			return ThreadManagerStatus::UnsupportedArchitecture;
+		if (!IsInitialized)
+			return ThreadManagerStatus::NotInitialized;
+		for (const KernelThread& thread : Threads)
+		{
+			if (thread.State == KernelThreadState::Faulted)
+			{
+				information->Id = thread.Id;
+				information->State = thread.State;
+				information->FaultStatus = thread.FaultStatus;
+				information->FaultPoint = thread.FaultPoint;
+				information->StateBeforeFault = thread.StateBeforeFault;
+				information->CurrentThreadMatched = thread.CurrentThreadMatched;
+				information->WasInterruptPreempted = thread.WasInterruptPreempted;
+				return ThreadManagerStatus::Success;
+			}
+		}
+		return ThreadManagerStatus::InvalidThread;
+#endif
+	}
+#endif
 
 	ThreadManagerStatus ThreadManager::Release(KernelThreadId threadId)
 	{

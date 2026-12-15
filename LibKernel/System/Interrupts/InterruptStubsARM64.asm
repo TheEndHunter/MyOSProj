@@ -510,6 +510,11 @@ Arm64SetIccPriorityMask
     ISB
     RET
 
+    EXPORT Arm64ReadIccCtlrEl1
+Arm64ReadIccCtlrEl1
+    MRS     X0, ICC_CTLR_EL1
+    RET
+
     EXPORT Arm64EnableIccGroup1
 Arm64EnableIccGroup1
     MOV     X0, #1

@@ -1510,7 +1510,7 @@
         "S01"
       ],
       "wave": 4,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S04"
@@ -1524,13 +1524,15 @@
       "architectureStatus": {
         "x64": {
           "implementation": "IMPLEMENTED",
-          "build": "PARTIAL",
-          "runtime": "PASS"
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native x64 Debug/Release builds pass. Current-source QEMU TCG/q35 profiles pass: max 163 PASS/2 expected SKIP/0 FAIL (20261215-162549-534-max-312cf5a2), qemu64 159/6/0 (20261215-162603-651-qemu64-6ca61913). Source revision cf9b7fdf1d972720b37606ff4dd3be476ec403e8; source-diff SHA-256 B2BD99F795EFF2A3610297B7D2CA5D211A0FA3273B77B0037AEB8AEFE8C94EB6; Kernel.bin SHA-256 BB2088F7ABE2AA298561EBA4E380CA91EA1BB6D20AD301A1AFF251178F372B94; BOOTX64.efi SHA-256 78C119A825352DEB8831FAABA9C8502E6339F9BC575A93F862A18C55E1C30C9D."
         },
         "ARM64": {
           "implementation": "IMPLEMENTED",
-          "build": "NOT_ASSESSED",
-          "runtime": "PARTIAL"
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "Native ARM64 Debug/Release builds pass. Eight current-source QEMU TCG/QemuRunner runs on one cortex-a710 pass: each GICv2/GICv3 baseline 126 PASS/1 expected SKIP/0 FAIL and each no-framebuffer 125/1/0, two runs per profile. IDs, commands and earlier failure history are recorded in Tasks/S04-kernel-work-queues.md. Source revision cf9b7fdf1d972720b37606ff4dd3be476ec403e8; source-diff SHA-256 B2BD99F795EFF2A3610297B7D2CA5D211A0FA3273B77B0037AEB8AEFE8C94EB6; Kernel.bin SHA-256 69545F1B966716CAF8DAF9EDD7254D066D758FE26613E8207681B952AE47F7BF; BOOTAA64.efi SHA-256 8319F3F31AA2A0269E87EB3B04E328B27A15713E35C3459468E47E457597A22A; harness SHA-256 06A58C2032D4736B3C5293E2D8401E3E431DA7A57B97C038C8840B5B535488AB. Single-CPU QEMU only; no physical/SMP claim."
         }
       },
       "parityGaps": []
@@ -1949,9 +1951,9 @@
           "implementation": "PARTIAL",
           "build": "PASS",
           "runtime": "PARTIAL",
-          "evidenceNote": "Current-source ARM64 Debug/Release builds pass. Eight independent QEMU TCG boots (two each for GICv2/v3 baseline/no-framebuffer) pass cooperative switching, stack quiescence/release, timer preemption and exception FP/SIMD/PSTATE diagnostics with identical source and image hashes per run. Historical GICv3 no-framebuffer capture 20261214-191512-264-4592ac87 failed two thread diagnostics and logged ELR=0; its passing retry used identical harness, source, Kernel.bin and EFI hashes, so no changed-script fix explains the retry. Eight current repeats pass, but the original failure cause/resolution remain unknown. ARM64 deferred-reschedule and scheduler-context state-preservation coverage remains incomplete.",
+          "evidenceNote": "Native ARM64 Debug/Release builds pass. Eight current-source QEMU TCG boots pass, two per GICv2/GICv3 baseline/no-framebuffer profile, with identical source and artifact hashes; cooperative, timer-preemption, separate Q0-Q31/FPCR/FPSR/DAIF/callee-saved/stack-alignment context checks, deferred-reschedule checks and exception-frame tests pass. Current source revision cf9b7fdf1d972720b37606ff4dd3be476ec403e8, source-diff SHA-256 B2BD99F795EFF2A3610297B7D2CA5D211A0FA3273B77B0037AEB8AEFE8C94EB6, Kernel.bin SHA-256 69545F1B966716CAF8DAF9EDD7254D066D758FE26613E8207681B952AE47F7BF, BOOTAA64.efi SHA-256 8319F3F31AA2A0269E87EB3B04E328B27A15713E35C3459468E47E457597A22A. Earlier returned-state, capacity-scheduler and timeout failures remain separately documented. The historical ELR=0 and vector 0x4/ESR 0x8600000F observations lack recoverable complete exception evidence; no common root cause is inferred. S07 remains partial.",
           "evidenceRef": {
-            "commit": "3b3eaafb361f5fc4666dc44cd9298fb3d8c470a6",
+            "commit": "cf9b7fdf1d972720b37606ff4dd3be476ec403e8",
             "document": "Tasks/S07-arm64-scheduler-runtime-validation.md",
             "type": "CURRENT_SOURCE_RUN"
           }
@@ -1967,11 +1969,11 @@
       "parityGaps": [
         {
           "architecture": "ARM64",
-          "feature": "Equivalent scheduler runtime coverage",
-          "status": "UNVALIDATED",
+          "feature": "Historical ARM64 scheduler exception findings",
+          "status": "BLOCKED",
           "followUpTask": "S07",
-          "acceptanceCriteria": "Resolve the retained thread-stack/cooperative failure; run ARM64 deferred-reschedule and scheduler-context DAIF/FPCR/FPSR/Q-register preservation checks; complete S07 acceptance.",
-          "reason": "The original GICv3 no-framebuffer capture failed two scheduler diagnostics and faulted at ELR=0; later retry and eight current-source repeats pass, but cause/resolution are unknown and ARM64 deferred/context-switch state coverage is incomplete."
+          "acceptanceCriteria": "Recover the historical ELR=0 and vector 0x4/ESR 0x8600000F captures if available; independently document their failed predicates and complete exception state or record a verified unavailability blocker; establish separate causes or a proven common cause; retain current repeated same-hash runtime passes and complete S07 acceptance before promotion.",
+          "reason": "The historical F02/F01 and serial-input capture directories are absent from the local KernelRegression store (checked 2026-12-15); the available notes preserve failed predicates but no complete original exception frames. A retained I05 expected lower-guard vector-4 capture has ESR=0x96000047 and FAR equal to its trigger, not the user-reported ESR=0x8600000F, so it does not identify that incident. The ELR=0 scheduler failure and user-reported vector-4 exception remain independently unattributed; root-cause acceptance is blocked despite repeated passing current-source profiles."
         }
       ]
     },
@@ -6606,14 +6608,74 @@
       "parityGaps": []
     },
     {
-      "id": "SER07",
-      "title": "Core external interrupt routing",
-      "file": "Tasks/SER07-core-external-interrupt-routing.md",
+      "id": "I09",
+      "title": "ARM GIC revision and capability coverage audit",
+      "file": "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md",
       "prerequisites": ["I02", "I05"],
+      "wave": 8,
+      "status": "VERIFIED",
+      "kind": "new",
+      "source_documents": ["Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md", "LibKernel/System/Interrupts/InterruptArchitecture.h", "LibKernel/System/Interrupts/InterruptArchitecture.cpp", "LibKernel/System/Interrupts/InterruptDispatcher.cpp", "LibKernel/System/Boot/AcpiMadt.cpp", "LibKernel/System/Boot/DeviceTree.cpp"],
+      "parityRequired": true,
+      "architectureScope": "architecture_planning",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED", "evidenceNote": "ARM64 GIC planning only; x64 APIC code is unaffected and no x64 behavior is claimed."},
+        "ARM64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED", "evidenceNote": "Design-only audit of current source against Arm IHI 0069 Rev H and official GIC materials. It records existing GICv2/v3-family behavior and the implementation gaps routed to I10-I13; no code, build, or runtime claims."}
+      },
+      "parityRelatedTasks": ["I02", "I05", "I10", "I11", "I12", "I13", "SER07"],
+      "parityScopeNote": "ARM64 GIC architecture planning only. The shared external-routing contract remains unimplemented and is not verified by this audit.",
+      "parityGaps": []
+    },
+    {
+      "id": "I10",
+      "title": "GICv3.1 and GICv4 physical interrupt capability support",
+      "file": "Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md",
+      "prerequisites": ["I02", "I05", "I09"],
+      "wave": 8,
+      "status": "VERIFICATION_REQUIRED",
+      "kind": "new",
+      "source_documents": ["Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md", "LibKernel/System/Interrupts/InterruptArchitecture.h", "LibKernel/System/Interrupts/InterruptArchitecture.cpp", "LibKernel/System/Interrupts/InterruptDispatcher.cpp", "LibKernel/System/Interrupts/InterruptStubsARM64.asm", "Kernel/Diagnostics/ExceptionDispatchDiagnostics.cpp", "Tests/run-kernel-regression.ps1", "LibKernel/System/Boot/AcpiMadt.cpp", "LibKernel/System/Boot/DeviceTree.cpp"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+      "ARM64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "PARTIAL", "evidenceNote": "Source revision cf9b7fdf1d972720b37606ff4dd3be476ec403e8; source diff SHA-256 58D88998C9AEB002FD5183C61F47FC4DD4035E49CA3CBE42015DF481941BAA36. x64/ARM64 Debug/Release solution builds passed. x64 max/qemu64 and ARM64 GICv2/GICv3 baseline/no-framebuffer captures passed. GICv4 baseline/no-framebuffer runs failed before GIC selection: ARM64 virtual-memory initialization returned UnsupportedHardware status 3; the failing guard is not identified. Live GICv4 and EPPI/ESPI support remain unverified. See the I10 task record and %LOCALAPPDATA%\\MyOSProj\\KernelRegression\\I10-current-source-20261215."}
+      },
+      "parityRelatedTasks": ["I02", "I05", "I09", "SER07"],
+      "parityScopeNote": "ARM64 GICv3-family physical-interrupt backend only. GICv2 remains supported; GICv4 virtual delivery, LPIs/ITS, and GICv5 are separate optional work. This task is a prerequisite for the shared SER07 routing checkpoint.",
+      "parityGaps": []
+    },
+    {
+      "id": "I11",
+      "title": "GICv5 backend separation and firmware plan",
+      "file": "Tasks/I11-gicv5-backend-separation-and-firmware-plan.md",
+      "prerequisites": ["I09"],
       "wave": 8,
       "status": "NOT_STARTED",
       "kind": "new",
-      "source_documents": ["Tasks/SER07-core-external-interrupt-routing.md", "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md", "LibKernel/System/Interrupts/InterruptArchitecture.h"],
+      "source_documents": ["Tasks/I11-gicv5-backend-separation-and-firmware-plan.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md"],
+      "parityRequired": true,
+      "architectureScope": "architecture_planning",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["I09", "I10"],
+      "parityScopeNote": "Future ARM64 GICv5 planning only. GICv5 is a separate backend and does not gate the existing GICv2/GICv3-family physical-routing work.",
+      "parityGaps": []
+    },
+    {
+      "id": "SER07",
+      "title": "Core external interrupt routing",
+      "file": "Tasks/SER07-core-external-interrupt-routing.md",
+      "prerequisites": ["I02", "I05", "I10"],
+      "wave": 8,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/SER07-core-external-interrupt-routing.md", "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md", "Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md", "LibKernel/System/Interrupts/InterruptArchitecture.h"],
       "parityRequired": true,
       "architectureScope": "hardware_conditional",
       "requiredArchitectures": ["x64", "ARM64"],
@@ -6621,8 +6683,48 @@
         "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"},
         "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
       },
-      "parityRelatedTasks": ["I02", "I05", "I08", "SER08", "SER09"],
-      "parityScopeNote": "Minimum architecture-specific external-source routing foundation only. I08 remains responsible for resource-owner handles, capabilities, PCI routing and safe teardown.",
+      "parityRelatedTasks": ["I02", "I05", "I08", "I10", "SER08", "SER09"],
+      "parityScopeNote": "Minimum architecture-specific external-source routing foundation only, using the validated GICv2/GICv3-family physical capabilities from I10. I08 remains responsible for resource-owner handles, capabilities, PCI routing and safe teardown; optional GIC virtualization and ITS support are not prerequisites.",
+      "parityGaps": []
+    },
+    {
+      "id": "I12",
+      "title": "ARM64 GIC LPI and ITS delivery",
+      "file": "Tasks/I12-arm64-gic-lpi-and-its-delivery.md",
+      "prerequisites": ["I02", "I09", "I10"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/I12-arm64-gic-lpi-and-its-delivery.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md", "LibKernel/System/Interrupts/InterruptArchitecture.cpp"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["I09", "I10", "I08"],
+      "parityScopeNote": "Optional ARM64 LPI/ITS delivery for platforms that expose the required capabilities. Basic physical SPI routing and SER07 must not depend on this task.",
+      "parityGaps": []
+    },
+    {
+      "id": "I13",
+      "title": "ARM64 GIC virtual interrupt delivery",
+      "file": "Tasks/I13-arm64-gic-virtual-interrupt-delivery.md",
+      "prerequisites": ["I05", "I09", "I10"],
+      "wave": 9,
+      "status": "NOT_STARTED",
+      "kind": "new",
+      "source_documents": ["Tasks/I13-arm64-gic-virtual-interrupt-delivery.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md"],
+      "parityRequired": true,
+      "architectureScope": "paired_backend",
+      "requiredArchitectures": ["ARM64"],
+      "architectureStatus": {
+        "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
+        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED"}
+      },
+      "parityRelatedTasks": ["I05", "I09", "I10"],
+      "parityScopeNote": "Optional ARM64 virtual interrupt delivery. GICv4 physical interrupts and SER07 must not require virtualization interfaces or virtual interrupt support.",
       "parityGaps": []
     },
     {

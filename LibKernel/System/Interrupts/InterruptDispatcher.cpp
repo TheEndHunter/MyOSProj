@@ -506,8 +506,10 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 			if (InterruptArchitecture::ReadPendingInterrupt(&interruptId, &acknowledgeToken) !=
 				InterruptArchitectureStatus::Success)
 				PanicUnhandledArm64Interrupt(0xFFFFFFFF);
-			if (interruptId >= 1020)
+			if (IsGicSpecialInterruptId(interruptId))
 				return;
+			if (!IsValidGicPhysicalInterruptId(interruptId))
+				PanicUnhandledArm64Interrupt(interruptId);
 
 			InterruptStatus status = InterruptStatus::Success;
 			InterruptSourceDescriptor source{};

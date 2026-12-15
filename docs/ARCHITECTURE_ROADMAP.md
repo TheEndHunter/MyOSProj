@@ -247,6 +247,17 @@ For each agent give only `AGENT_CONTRACT.md`, one file under `Tasks/`, and its n
 - Native x64 and ARM64 Debug/Release builds pass. Final x64 `max` x3 runs each pass 113/1/0 and `qemu64` x3 each pass 110/4/0. ARM64 GICv2/v3 baseline/no-framebuffer pass 50/0/0 and 49/0/0 per GIC version. Exact IDs, hashes, retained historical failures and hardware limits are in [I02 task evidence](Tasks/I02-source-aware-irq-acknowledgment.md).
 - Runtime is single-CPU QEMU TCG. External-device level IRQ delivery, ARM64 AHCI, physical hardware and SMP are not claimed. P09 is a proposed processor inventory/topology task only; P06 consumes its verified inventory before startup/SMP work. No P09 implementation or concurrent scheduling began.
 
+## I09 — ARM GIC revision and capability coverage audit (VERIFIED architecture planning; 2026-12-15)
+
+- The audit established the GICv2/v3/v4 revision scope and follow-up boundaries. I10 now adds capability discovery, full-width INTID validation, checked extended-register access, source priority policy, and DS-aware affinity setup to the ARM64 backend. This does not itself establish GICv4 runtime support or live EPPI/ESPI operation.
+- I12 and I13 separately track optional LPI/ITS and virtual-delivery work; I11 treats GICv5 as a future independent backend. None of these optional extensions is required for basic physical SPI delivery. See [I09](Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md) and [I10](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md).
+
+## I10 — GICv3.1/GICv4 physical interrupt capability support (PARTIAL; 2026-12-15)
+
+- x64 Debug/Release and ARM64 Debug/Release native builds pass. x64 max/qemu64 and ARM64 GICv2/GICv3 baseline/no-framebuffer captures pass; exact artifact hashes, commands and retained captures are in the [I10 task record](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md).
+- The first GICv3 runtime attempt exposed the DS=1 case: ARE_NS is RES0, so affinity setup now selects ARE for the single security state and ARE_NS only when DS=0. Final GICv3 baseline/no-framebuffer runs pass.
+- GICv4 baseline/no-framebuffer QEMU runs fail before GIC initialization: virtual-memory setup reports `UnsupportedHardware` status 3, and the expected GIC-selection diagnostic is absent. The failing VMM guard is not identified in serial output; no GICv4 runtime, timer, storage, serial, EPPI or ESPI success is claimed. I10 remains incomplete and continues to gate SER07.
+
 ## S11 — x64 extended-state preservation diagnostics (VERIFIED x64 scope; 2026-12-11)
 
 - Ordinary ABI, cooperative switching and asynchronous timer preemption now use separate contracts. Volatile FP/SIMD state is not asserted across ordinary C++ calls; controlled assembly workloads validate enabled x87/SSE/MXCSR/AVX state, while new-thread state isolation uses a bounded handshake that keeps one thread's seeded xstate live until its peer checks the initial state.

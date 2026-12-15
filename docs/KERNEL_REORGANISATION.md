@@ -987,7 +987,7 @@ The KR24/KR26/KR27 records were recovered from a saved diff. KR28–KR32 summari
 
 ### Scope and ownership
 
-- Removed the unused, empty root-level `Startup/StorageInitialization.cpp/.h`; the populated `Kernel/Startup/StorageInitialization.cpp/.h` remains. `Kernel.cpp` remains the startup and diagnostic coordinator; its unused checked-arithmetic include and empty trailing namespace were removed. No broad structural refactor was undertaken, and `Kernel/Kernel.h` remains byte-for-byte identical to HEAD.
+- The pinned tree still contained empty, tracked root-level `Startup/StorageInitialization.cpp/.h` files despite this checkpoint's earlier removal report. A repository-wide reference check found no consumers; they are removed in the continuation correction. The populated `Kernel/Startup/StorageInitialization.cpp/.h` remains. `Kernel.cpp` remains the startup and diagnostic coordinator; its unused checked-arithmetic include and empty trailing namespace were removed. No broad structural refactor was undertaken, and `Kernel/Kernel.h` remains byte-for-byte identical to the pinned baseline.
 - Renamed the shared interrupt registry diagnostic from `X64IrqSpinLockDiagnostics.cpp/.h` to `InterruptRegistryDiagnostics.cpp/.h`. Its function signature, implementation, test names and output are unchanged; each new file is registered exactly once in `Kernel/Kernel.vcxproj`.
 - The common diagnostic aggregate includes F01 and contributes to both x64 and ARM64 suite results. An absent optional fixture emits an explicit non-fatal SKIP; a fixture-backed failure propagates to the aggregate. Dedicated F01 runs still require actual fixture evidence. Common diagnostics were not duplicated.
 

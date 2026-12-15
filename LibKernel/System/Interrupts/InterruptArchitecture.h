@@ -30,6 +30,34 @@ namespace Kernel::System::Interrupts
 		ArmGicV3
 	};
 
+	struct Arm64GicCapabilities
+	{
+		UINT8 ArchitectureRevision = 0;
+		BOOLEAN SecurityExtensionsEnabled = FALSE;
+		UINT8 PhysicalPriorityBits = 0;
+		UINT32 StandardSpiLimitExclusive = 32;
+		UINT32 ExtendedPpiLimitExclusive = 0;
+		UINT32 ExtendedSpiLimitExclusive = 0;
+		BOOLEAN ExtendedPpiAdvertised = FALSE;
+		BOOLEAN ExtendedSpiAdvertised = FALSE;
+		BOOLEAN ExtendedPpiAccessible = FALSE;
+		BOOLEAN ExtendedSpiAccessible = FALSE;
+		BOOLEAN SystemRegisterInterfaceEnabled = FALSE;
+		BOOLEAN NonSecureGroup1Enabled = FALSE;
+	};
+
+	constexpr BOOLEAN IsGicSpecialInterruptId(UINT32 interruptId)
+	{
+		return interruptId >= 1020 && interruptId <= 1023;
+	}
+
+	constexpr BOOLEAN IsValidGicPhysicalInterruptId(UINT32 interruptId)
+	{
+		return interruptId < 1020 ||
+			(interruptId >= 1056 && interruptId <= 1119) ||
+			(interruptId >= 4096 && interruptId <= 5119);
+	}
+
 	enum class InterruptTriggerMode : UINT8
 	{
 	Edge,
@@ -143,6 +171,8 @@ namespace Kernel::System::Interrupts
 			const Kernel::System::Boot::BootInformation* bootInformation = nullptr);
 		static InterruptArchitectureStatus GetPciMsiMessage(UINT8 vector, UINT64* messageAddress, UINT32* messageData);
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
+		static InterruptArchitectureStatus GetArm64GicCapabilities(Arm64GicCapabilities* capabilities);
+		static InterruptArchitectureStatus IsInterruptSourceSupported(UINT32 interruptId);
 		static VOID EnableInterrupts();
 		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0, UINT32 acknowledgeToken = 0);
 		static BOOLEAN IsInterruptInService(UINT32 vector);
