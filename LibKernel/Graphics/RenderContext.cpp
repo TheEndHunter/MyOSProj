@@ -59,7 +59,7 @@ namespace Kernel::Graphics
 			return nullptr;
 		}
 
-		context->_monitor = MonitorContext(bootInformation);
+		context->_monitor.Initialize(bootInformation);
 		if (!context->_monitor.IsInitialized())
 		{
 			delete context;

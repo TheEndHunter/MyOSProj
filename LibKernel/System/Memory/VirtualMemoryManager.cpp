@@ -20,8 +20,11 @@ namespace
 	constexpr UINT64 PageTablePresent = 1ull << 0;
 	constexpr UINT64 PageTableWritable = 1ull << 1;
 	constexpr UINT64 PageTableUser = 1ull << 2;
+	constexpr UINT64 PageTableWriteThrough = 1ull << 3;
+	constexpr UINT64 PageTableCacheDisable = 1ull << 4;
 	constexpr UINT64 PageTableOwnedUserPage = 1ull << 9;
 	constexpr UINT64 PageTableLarge = 1ull << 7;
+	constexpr UINT64 PageTablePat4K = 1ull << 7;
 	constexpr UINT64 PageTableNoExecute = 1ull << 63;
 	constexpr UINT64 Cr4FiveLevelPaging = 1ull << 12;
 	constexpr UINT64 Cr4ProcessContextIdentifiers = 1ull << 17;
@@ -31,6 +34,7 @@ namespace
 	constexpr UINT64 EferLongModeActive = 1ull << 10;
 	constexpr UINT64 EferNoExecuteEnable = 1ull << 11;
 	constexpr UINT64 CpuidNoExecute = 1u << 20;
+	constexpr UINT64 CpuidPageAttributeTable = 1u << 16;
 	constexpr UINT64 MinimumPhysicalAddressBits = 32;
 	constexpr UINT64 MaximumPhysicalAddressBits = 52;
 	constexpr UINT64 Pml4EntrySpan = 1ull << 39;
@@ -59,6 +63,8 @@ namespace
 	UINT64 KernelRangeArenaBase = 0;
 	UINT64 KernelRootPhysicalAddress = 0;
 	UINT64 PhysicalAddressMask = 0;
+	UINT8 UncacheableMemoryTypeIndex = 0;
+	BOOLEAN HasUncacheableMemoryType = FALSE;
 	UINT8 UserPml4Index = 0;
 	UINT64 NextAddressSpaceGeneration = 1;
 	BOOLEAN IsInitialized = FALSE;
@@ -689,6 +695,21 @@ namespace Kernel::Memory
 			return VirtualMemoryStatus::UnsupportedHardware;
 
 		PhysicalAddressMask = ((1ull << physicalAddressBits) - 1) & 0x000FFFFFFFFFF000ull;
+		HasUncacheableMemoryType = FALSE;
+		__cpuid(registers, 1);
+		if ((static_cast<UINT32>(registers[3]) & CpuidPageAttributeTable) != 0)
+		{
+			const UINT64 pat = __readmsr(0x277);
+			for (UINT8 index = 0; index < 8; ++index)
+			{
+				if (((pat >> (index * 8)) & 0xFFu) == 0)
+				{
+					UncacheableMemoryTypeIndex = index;
+					HasUncacheableMemoryType = TRUE;
+					break;
+				}
+			}
+		}
 		const UINT64 bootRoot = bootInformation->PageTableRoot;
 		if ((bootRoot & PageOffsetMask) != 0 || (bootRoot & ~PhysicalAddressMask) != 0 ||
 			( __readcr3() & PhysicalAddressMask) != bootRoot)
@@ -1260,7 +1281,7 @@ namespace Kernel::Memory
 	}
 
 	VirtualMemoryStatus VirtualMemoryManager::MapKernelPage(KernelVirtualRange& range, UINTN pageIndex,
-		UINT64 physicalAddress, PagePermissions permissions)
+		UINT64 physicalAddress, PagePermissions permissions, KernelPageMemoryType memoryType)
 	{
 #if defined(KERNEL_ARCH_X64)
 		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
@@ -1273,8 +1294,11 @@ namespace Kernel::Memory
 
 		const UINT8 permissionBits = static_cast<UINT8>(permissions);
 		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable);
-		if ((permissionBits & ~SupportedPermissionBits) != 0)
+		if ((permissionBits & ~SupportedPermissionBits) != 0 ||
+			(memoryType != KernelPageMemoryType::Normal && memoryType != KernelPageMemoryType::Device))
 			return VirtualMemoryStatus::InvalidParameters;
+		if (memoryType == KernelPageMemoryType::Device && !HasUncacheableMemoryType)
+			return VirtualMemoryStatus::UnsupportedHardware;
 
 		KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
 		const UINT64 bitmapMask = 1ull << (pageIndex % 64);
@@ -1294,6 +1318,12 @@ namespace Kernel::Memory
 		UINT64 entry = physicalAddress | PageTablePresent | PageTableNoExecute;
 		if ((permissionBits & static_cast<UINT8>(PagePermissions::Writable)) != 0)
 			entry |= PageTableWritable;
+		if (memoryType == KernelPageMemoryType::Device)
+		{
+			if ((UncacheableMemoryTypeIndex & 1) != 0) entry |= PageTableWriteThrough;
+			if ((UncacheableMemoryTypeIndex & 2) != 0) entry |= PageTableCacheDisable;
+			if ((UncacheableMemoryTypeIndex & 4) != 0) entry |= PageTablePat4K;
+		}
 		*pageEntry = entry;
 		bitmapWord |= bitmapMask;
 		__invlpg(reinterpret_cast<VOID_PTR>(static_cast<UINTN>(virtualAddress)));
@@ -1303,6 +1333,7 @@ namespace Kernel::Memory
 		(void)pageIndex;
 		(void)physicalAddress;
 		(void)permissions;
+		(void)memoryType;
 		return VirtualMemoryStatus::UnsupportedArchitecture;
 #endif
 	}

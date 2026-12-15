@@ -122,6 +122,13 @@ namespace
 		const InterruptControllerType controller = InterruptArchitecture::GetControllerType();
 		if (controller == InterruptControllerType::Unknown)
 			return FALSE;
+		const BOOLEAN isGicController = controller == InterruptControllerType::ArmGicV2 ||
+			controller == InterruptControllerType::ArmGicV3 ||
+			controller == InterruptControllerType::ArmGicV3_1 ||
+			controller == InterruptControllerType::ArmGicV4 ||
+			controller == InterruptControllerType::ArmGicV5;
+		const InterruptDeliveryType diagnosticDelivery = isGicController
+			? InterruptDeliveryType::GicSpi : InterruptDeliveryType::Msi;
 
 		InterruptSourceDescriptor edgeSource{};
 		edgeSource.Controller = controller;
@@ -131,8 +138,7 @@ namespace
 		edgeSource.Maskable = TRUE;
 		edgeSource.AffinityMask = 1;
 		edgeSource.DeviceOwner = 0xA57;
-		edgeSource.Delivery = controller == InterruptControllerType::Apic
-			? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
+		edgeSource.Delivery = diagnosticDelivery;
 
 		const InterruptStatus firstRegistration = InterruptDispatcher::RegisterSourceHandler(
 			&edgeSource, &ExceptionDispatchDiagnosticHandler, nullptr);
@@ -185,8 +191,7 @@ namespace
 			source.Maskable = TRUE;
 			source.AffinityMask = 1;
 			source.DeviceOwner = 0xA580 + index;
-			source.Delivery = controller == InterruptControllerType::Apic
-				? InterruptDeliveryType::Msi : InterruptDeliveryType::GicSpi;
+			source.Delivery = diagnosticDelivery;
 			const auto status = InterruptDispatcher::RegisterSourceHandler(&source,
 				&ExceptionDispatchDiagnosticHandler, nullptr);
 			if (status == InterruptStatus::NoVectorAvailable)
@@ -417,6 +422,21 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	gicCapabilitiesPassed = VerifyArm64GicCapabilities();
 	KTest::WriteResult(console, u8"ARM64 GIC discovered revision and physical source capabilities",
 		gicCapabilitiesPassed ? u8"PASS" : u8"FAIL");
+	Kernel::System::Interrupts::Arm64GicCapabilities capabilities{};
+	const BOOLEAN hasGicCapabilities = Kernel::System::Interrupts::InterruptArchitecture::
+		GetArm64GicCapabilities(&capabilities) ==
+		Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	if (hasGicCapabilities && capabilities.FirmwareReportedVersion == 4)
+	{
+		const BOOLEAN gicV4PhysicalPathPassed = gicCapabilitiesPassed &&
+			capabilities.ArchitectureRevision == 4 &&
+			Kernel::System::Interrupts::InterruptArchitecture::GetControllerType() ==
+			Kernel::System::Interrupts::InterruptControllerType::ArmGicV3 &&
+			capabilities.SystemRegisterInterfaceEnabled && capabilities.NonSecureGroup1Enabled;
+		KTest::WriteResult(console, u8"ARM64 GICv4 firmware and physical revision evidence",
+			gicV4PhysicalPathPassed ? u8"PASS" : u8"FAIL");
+		gicCapabilitiesPassed = gicV4PhysicalPathPassed;
+	}
 #endif
 
 	BOOLEAN breakpointPassed = FALSE;

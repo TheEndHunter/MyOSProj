@@ -25,14 +25,23 @@ namespace Kernel::System::Interrupts
 	enum class InterruptControllerType : UINT8
 	{
 		Unknown,
-		Apic,
+		LApic,
+		XApic,
+		X2Apic,
 		ArmGicV2,
-		ArmGicV3
+		ArmGicV3,
+		ArmGicV3_1,
+		ArmGicV4,
+		ArmGicV5,
+		NVIC,
+		VIC,
+		Virtual,
 	};
 
 	struct Arm64GicCapabilities
 	{
 		UINT8 ArchitectureRevision = 0;
+		UINT8 FirmwareReportedVersion = 0;
 		BOOLEAN SecurityExtensionsEnabled = FALSE;
 		UINT8 PhysicalPriorityBits = 0;
 		UINT32 StandardSpiLimitExclusive = 32;

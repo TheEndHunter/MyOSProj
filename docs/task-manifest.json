@@ -6635,13 +6635,18 @@
       "wave": 8,
       "status": "VERIFICATION_REQUIRED",
       "kind": "new",
-      "source_documents": ["Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md", "LibKernel/System/Interrupts/InterruptArchitecture.h", "LibKernel/System/Interrupts/InterruptArchitecture.cpp", "LibKernel/System/Interrupts/InterruptDispatcher.cpp", "LibKernel/System/Interrupts/InterruptStubsARM64.asm", "Kernel/Diagnostics/ExceptionDispatchDiagnostics.cpp", "Tests/run-kernel-regression.ps1", "LibKernel/System/Boot/AcpiMadt.cpp", "LibKernel/System/Boot/DeviceTree.cpp"],
+      "source_documents": ["Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md", "Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md", "LibKernel/System/Interrupts/InterruptArchitecture.h", "LibKernel/System/Interrupts/InterruptArchitecture.cpp", "LibKernel/System/Interrupts/InterruptDispatcher.cpp", "LibKernel/System/Interrupts/InterruptStubsARM64.asm", "Kernel/Diagnostics/ExceptionDispatchDiagnostics.cpp", "Tests/run-kernel-regression.ps1", "LibKernel/System/Boot/AcpiMadt.cpp", "LibKernel/System/Boot/AcpiMadt.h", "LibKernel/System/Boot/DeviceTree.cpp", "LibKernel/System/Memory/VirtualMemoryManager.cpp"],
       "parityRequired": true,
       "architectureScope": "paired_backend",
       "requiredArchitectures": ["ARM64"],
       "architectureStatus": {
         "x64": {"implementation": "NOT_REQUIRED_FOR_TASK", "build": "NOT_REQUIRED", "runtime": "NOT_REQUIRED"},
-      "ARM64": {"implementation": "IMPLEMENTED", "build": "PASS", "runtime": "PARTIAL", "evidenceNote": "Source revision cf9b7fdf1d972720b37606ff4dd3be476ec403e8; source diff SHA-256 58D88998C9AEB002FD5183C61F47FC4DD4035E49CA3CBE42015DF481941BAA36. x64/ARM64 Debug/Release solution builds passed. x64 max/qemu64 and ARM64 GICv2/GICv3 baseline/no-framebuffer captures passed. GICv4 baseline/no-framebuffer runs failed before GIC selection: ARM64 virtual-memory initialization returned UnsupportedHardware status 3; the failing guard is not identified. Live GICv4 and EPPI/ESPI support remain unverified. See the I10 task record and %LOCALAPPDATA%\\MyOSProj\\KernelRegression\\I10-current-source-20261215."}
+        "ARM64": {
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PARTIAL",
+          "evidenceNote": "Current-source revision 9bcd6a82fa33d5599ff3b4f9e14bd5d95281be61; kernel/boot source diff SHA-256 90B95DC1D00D450F68EE280C6EEDE52378ED5651A39882358A950C2B39808CB5; regression harness SHA-256 AA91D39A17572BB0022A58A5F375FD1C74E800071956D482E906207399F1DD38. x64/ARM64 Debug/Release native builds and regression harness self-tests passed. QEMU 11.1.0/TCG runtime: x64 max 164/2/0, qemu64 160/6/0; ARM64 GICv2 baseline/no-framebuffer 128/1/0 and 127/1/0; GICv3 128/1/0 and 127/1/0; GICv4 129/1/0 and 128/1/0 (PASS/SKIP/FAIL). GICv4 diagnostics confirmed ACPI revision 4, distributor ArchRev 4, the shared GICv3-compatible physical path, and timer PPI operation. Post-fix x64 max/qemu64 passes include address-space mapping diagnostics. Current captures, commands, results, and image hashes are in %LOCALAPPDATA%\\MyOSProj\\KernelRegression\\I10-current-source-20261215-post-fix; earlier failing captures remain in I10-current-source-20261215-revision-aware. External-SPI delivery, live EPPI/ESPI, and GICv4 virtual delivery remain unverified; runtime status stays PARTIAL. See the I10 task record for per-profile capture identifiers and artifact hashes."
+        }
       },
       "parityRelatedTasks": ["I02", "I05", "I09", "SER07"],
       "parityScopeNote": "ARM64 GICv3-family physical-interrupt backend only. GICv2 remains supported; GICv4 virtual delivery, LPIs/ITS, and GICv5 are separate optional work. This task is a prerequisite for the shared SER07 routing checkpoint.",

@@ -14,7 +14,9 @@ namespace Kernel::IO::Pci
 		NoHostBridge,
 		NoDevices,
 		BufferTooSmall,
-		InvalidAddress
+		InvalidAddress,
+		UnsupportedHardware,
+		MappingFailure
 	};
 
 	struct PciEcamRegion
@@ -57,7 +59,7 @@ namespace Kernel::IO::Pci
 			UINTN deviceCapacity,
 			UINTN* deviceCount);
 
-		// ECAM configuration accesses require the discovered physical aperture to be identity-mapped.
+		// ECAM accesses are mapped as device memory for each bounded configuration window.
 		static PciEcamStatus ReadConfig32(
 			const PciEcamRegion& region,
 			UINT8 bus,

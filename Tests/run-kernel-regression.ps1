@@ -1368,7 +1368,12 @@ function Invoke-Arm64RegressionCapture {
             '[M03] ARM64 lower-guard address=')
     }
     else {
-        @($arm64RequiredDiagnostics) + @("[KTEST] ARM64 GICv$GicVersion backend selected: PASS")
+        $selectedBackendVersion = if ($GicVersion -eq '4') { '3' } else { $GicVersion }
+        $diagnostics = @($arm64RequiredDiagnostics) + @("[KTEST] ARM64 GICv$selectedBackendVersion backend selected: PASS")
+        if ($GicVersion -eq '4') {
+            $diagnostics += '[KTEST] ARM64 GICv4 firmware and physical revision evidence: PASS'
+        }
+        $diagnostics
     }
     if ($IncludeVirtioTestImage -and $null -eq $ExpectedFatalRegex) {
         $requiredDiagnostics += $f01Arm64RequiredDiagnostics
@@ -1414,8 +1419,12 @@ function Invoke-Arm64RegressionCapture {
             $profileErrors += 'Resolved QEMU command did not attach the F01 image read-only.'
         }
     }
-    if ($serialText -notmatch "(?m)^\[ARM64 GIC\] selected GICv$GicVersion backend via (?:FDT|ACPI MADT)\s*$") {
-        $profileErrors += "ARM64 serial output does not prove that the configured GICv$GicVersion backend was selected."
+    $selectedBackendVersion = if ($GicVersion -eq '4') { '3' } else { $GicVersion }
+    if ($serialText -notmatch "(?m)^\[ARM64 GIC\] selected GICv$selectedBackendVersion backend via (?:FDT|ACPI MADT)\s*$") {
+        $profileErrors += "ARM64 serial output does not prove that the configured GICv$GicVersion physical path was selected."
+    }
+    if ($GicVersion -eq '4' -and $serialText -notmatch '(?m)^\[ARM64 GIC\] ACPI MADT declares GICv4; using shared GICv3 physical path\s*$') {
+        $profileErrors += 'ARM64 serial output does not prove that ACPI declares GICv4 and the shared physical path is selected.'
     }
     $guardFatalCapturePassed = $null
     if ($null -ne $ExpectedFatalRegex) {

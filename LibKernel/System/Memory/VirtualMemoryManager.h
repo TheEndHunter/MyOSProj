@@ -37,6 +37,12 @@ namespace Kernel::Memory
 		Executable = 1u << 1
 	};
 
+	enum class KernelPageMemoryType : UINT8
+	{
+		Normal,
+		Device
+	};
+
 	// The reservation owns virtual addresses only; physical-page ownership stays with the caller.
 	class KernelVirtualRange
 	{
@@ -210,7 +216,8 @@ namespace Kernel::Memory
 		static VirtualMemoryStatus ReserveKernelVirtualRange(UINTN usablePageCount,
 			KernelVirtualRange& range);
 		static VirtualMemoryStatus MapKernelPage(KernelVirtualRange& range, UINTN pageIndex,
-			UINT64 physicalAddress, PagePermissions permissions);
+			UINT64 physicalAddress, PagePermissions permissions,
+			KernelPageMemoryType memoryType = KernelPageMemoryType::Normal);
 		static VirtualMemoryStatus UnmapKernelPage(KernelVirtualRange& range, UINTN pageIndex);
 		static VirtualMemoryStatus ReleaseKernelVirtualRange(KernelVirtualRange& range);
 		static VirtualMemoryStatus SwitchAddressSpace(const AddressSpace& addressSpace);

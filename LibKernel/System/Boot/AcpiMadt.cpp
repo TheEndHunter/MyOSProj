@@ -207,7 +207,7 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicRegion(
 				(baseAddress & (GicDistributorSize - 1)) != 0 ||
 				GicDistributorSize > maximumAddress - baseAddress)
 				return AcpiMadtStatus::InvalidTable;
-			candidate.Version = gicVersion == 2 ? AcpiGicVersion::V2 : AcpiGicVersion::V3;
+			candidate.Version = static_cast<AcpiGicVersion>(gicVersion);
 			candidate.DistributorBase = baseAddress;
 			candidate.DistributorSize = GicDistributorSize;
 			foundDistributor = TRUE;
@@ -251,7 +251,7 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicRegion(
 
 	if (!foundDistributor ||
 		(candidate.Version == AcpiGicVersion::V2 && !foundCpuInterface) ||
-		(candidate.Version == AcpiGicVersion::V3 && !foundRedistributor))
+		(candidate.Version != AcpiGicVersion::V2 && !foundRedistributor))
 		return AcpiMadtStatus::NotFound;
 	*region = candidate;
 	return AcpiMadtStatus::Success;
@@ -266,7 +266,7 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
 	const AcpiMadtStatus status = FindAcpiGicRegion(bootInformation, &candidate);
 	if (status != AcpiMadtStatus::Success)
 		return status;
-	if (candidate.Version != AcpiGicVersion::V3)
+	if (candidate.Version == AcpiGicVersion::V2)
 		return AcpiMadtStatus::NotFound;
 	*region = { candidate.DistributorBase, candidate.DistributorSize,
 		candidate.RedistributorBase, candidate.RedistributorSize };

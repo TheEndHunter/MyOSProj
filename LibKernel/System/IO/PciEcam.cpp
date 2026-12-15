@@ -1,5 +1,6 @@
 #include <System/IO/PciEcam.h>
 #include <System/Boot/DeviceTree.h>
+#include <System/Memory/VirtualMemoryManager.h>
 
 namespace
 {
@@ -8,6 +9,14 @@ namespace
 	constexpr UINTN McfgEntrySize = 16;
 	constexpr UINTN MaximumAcpiTableSize = 16 * 1024 * 1024;
 	constexpr UINTN MaximumEcamRegions = 32;
+	constexpr UINTN EcamPagesPerBus = 256;
+	constexpr UINT64 EcamBusSize = 1ull << 20;
+	constexpr UINT64 EcamPageOffsetMask = Kernel::Memory::VirtualMemoryPageSize - 1;
+	using Kernel::Memory::KernelPageMemoryType;
+	using Kernel::Memory::KernelVirtualRange;
+	using Kernel::Memory::PagePermissions;
+	using Kernel::Memory::VirtualMemoryManager;
+	using Kernel::Memory::VirtualMemoryStatus;
 
 	UINT16 ReadLittleEndian16(const UINT8* bytes)
 	{
@@ -144,6 +153,224 @@ namespace
 		const UINT32 rsdtAddress = ReadLittleEndian32(rsdp + 16);
 		return FindMcfgInRoot(rsdtAddress, FALSE, regions, capacity, count);
 	}
+
+	Kernel::IO::Pci::PciEcamStatus CalculateConfigAddress(
+		const Kernel::IO::Pci::PciEcamRegion& region,
+		UINT8 bus,
+		UINT8 device,
+		UINT8 function,
+		UINT16 offset,
+		UINT64* physicalAddress)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		if (physicalAddress == nullptr || region.BaseAddress == 0 ||
+			(region.BaseAddress & (EcamBusSize - 1)) != 0 || device >= 32 || function >= 8 ||
+			(offset & 3) != 0 || offset > 4092 || bus < region.StartBus || bus > region.EndBus)
+			return PciEcamStatus::InvalidParameters;
+
+		const UINT64 busOffset = static_cast<UINT64>(bus - region.StartBus) << 20;
+		const UINT64 deviceOffset = static_cast<UINT64>(device) << 15;
+		const UINT64 functionOffset = static_cast<UINT64>(function) << 12;
+		const UINT64 configOffset = busOffset + deviceOffset + functionOffset + offset;
+		if (configOffset > region.Size || sizeof(UINT32) > region.Size - configOffset ||
+			region.BaseAddress > static_cast<UINT64>(-1) - configOffset ||
+			region.BaseAddress + configOffset > static_cast<UINT64>(static_cast<UINTN>(-1)))
+			return PciEcamStatus::InvalidAddress;
+
+		*physicalAddress = region.BaseAddress + configOffset;
+		return PciEcamStatus::Success;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus MapConfigPage(
+		KernelVirtualRange& range,
+		UINTN pageIndex,
+		UINT64 physicalAddress)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		const VirtualMemoryStatus status = VirtualMemoryManager::MapKernelPage(range, pageIndex,
+			physicalAddress & ~EcamPageOffsetMask, PagePermissions::Writable, KernelPageMemoryType::Device);
+		if (status == VirtualMemoryStatus::Success)
+			return PciEcamStatus::Success;
+		return status == VirtualMemoryStatus::UnsupportedHardware
+			? PciEcamStatus::UnsupportedHardware : PciEcamStatus::MappingFailure;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus ReadMappedConfig32(
+		const KernelVirtualRange& range,
+		UINTN pageIndex,
+		UINT16 offset,
+		UINT32* value)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		if (value == nullptr || !range.IsValid() || pageIndex >= range.GetUsablePageCount() ||
+			(offset & 3) != 0 || offset > 4092)
+			return PciEcamStatus::InvalidParameters;
+
+		const UINT64 virtualAddress = range.GetUsableBaseAddress() +
+			static_cast<UINT64>(pageIndex) * Kernel::Memory::VirtualMemoryPageSize + offset;
+		*value = *reinterpret_cast<volatile const UINT32*>(static_cast<UINTN>(virtualAddress));
+		return PciEcamStatus::Success;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus MapFunctionPage(
+		const Kernel::IO::Pci::PciEcamRegion& region,
+		KernelVirtualRange& range,
+		UINT8 bus,
+		UINT8 device,
+		UINT8 function,
+		UINTN pageIndex)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		UINT64 physicalAddress = 0;
+		const PciEcamStatus addressStatus = CalculateConfigAddress(
+			region, bus, device, function, 0, &physicalAddress);
+		return addressStatus == PciEcamStatus::Success
+			? MapConfigPage(range, pageIndex, physicalAddress) : addressStatus;
+	}
+
+	void SetMappedPage(UINT64* mappedPages, UINTN pageIndex)
+	{
+		mappedPages[pageIndex / 64] |= 1ull << (pageIndex % 64);
+	}
+
+	BOOLEAN IsMappedPage(const UINT64* mappedPages, UINTN pageIndex)
+	{
+		return (mappedPages[pageIndex / 64] & (1ull << (pageIndex % 64))) != 0;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus UnmapConfigPages(KernelVirtualRange& range, UINT64* mappedPages)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		PciEcamStatus status = PciEcamStatus::Success;
+		for (UINTN pageIndex = EcamPagesPerBus; pageIndex != 0; --pageIndex)
+		{
+			const UINTN currentIndex = pageIndex - 1;
+			if (!IsMappedPage(mappedPages, currentIndex))
+				continue;
+			if (VirtualMemoryManager::UnmapKernelPage(range, currentIndex) != VirtualMemoryStatus::Success)
+				status = PciEcamStatus::MappingFailure;
+			else
+				mappedPages[currentIndex / 64] &= ~(1ull << (currentIndex % 64));
+		}
+		return status;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus EnumerateBus(
+		const Kernel::IO::Pci::PciEcamRegion& region,
+		UINT8 bus,
+		KernelVirtualRange& range,
+		Kernel::IO::Pci::PciDeviceIdentity* devices,
+		UINTN deviceCapacity,
+		UINTN* deviceCount)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		UINT64 mappedPages[EcamPagesPerBus / 64]{};
+		PciEcamStatus status = PciEcamStatus::Success;
+		for (UINT8 slot = 0; slot < 32 && status == PciEcamStatus::Success; ++slot)
+		{
+			const UINTN functionZeroPage = static_cast<UINTN>(slot) * 8;
+			status = MapFunctionPage(region, range, bus, slot, 0, functionZeroPage);
+			if (status != PciEcamStatus::Success)
+				break;
+			SetMappedPage(mappedPages, functionZeroPage);
+
+			UINT32 functionZeroId = 0;
+			status = ReadMappedConfig32(range, functionZeroPage, 0, &functionZeroId);
+			if (status != PciEcamStatus::Success || static_cast<UINT16>(functionZeroId) == 0xFFFF)
+				continue;
+
+			UINT32 functionZeroHeader = 0;
+			status = ReadMappedConfig32(range, functionZeroPage, 0x0C, &functionZeroHeader);
+			if (status != PciEcamStatus::Success)
+				break;
+			const UINT8 functionLimit = (static_cast<UINT8>(functionZeroHeader >> 16) & 0x80) != 0 ? 8 : 1;
+			for (UINT8 function = 0; function < functionLimit && status == PciEcamStatus::Success; ++function)
+			{
+				const UINTN functionPage = functionZeroPage + function;
+				UINT32 id = functionZeroId;
+				UINT32 header = functionZeroHeader;
+				if (function != 0)
+				{
+					status = MapFunctionPage(region, range, bus, slot, function, functionPage);
+					if (status != PciEcamStatus::Success)
+						break;
+					SetMappedPage(mappedPages, functionPage);
+					status = ReadMappedConfig32(range, functionPage, 0, &id);
+					if (status != PciEcamStatus::Success || static_cast<UINT16>(id) == 0xFFFF)
+						continue;
+					status = ReadMappedConfig32(range, functionPage, 0x0C, &header);
+					if (status != PciEcamStatus::Success)
+						break;
+				}
+
+				UINT32 classInfo = 0;
+				status = ReadMappedConfig32(range, functionPage, 0x08, &classInfo);
+				if (status != PciEcamStatus::Success)
+					break;
+				if (*deviceCount >= deviceCapacity)
+				{
+					status = PciEcamStatus::BufferTooSmall;
+					break;
+				}
+				devices[*deviceCount] = {
+					region.Segment,
+					bus,
+					slot,
+					function,
+					static_cast<UINT16>(id),
+					static_cast<UINT16>(id >> 16),
+					static_cast<UINT8>(classInfo),
+					static_cast<UINT8>(classInfo >> 8),
+					static_cast<UINT8>(classInfo >> 16),
+					static_cast<UINT8>(classInfo >> 24),
+					static_cast<UINT8>(header >> 16)
+				};
+				++*deviceCount;
+			}
+		}
+
+		const PciEcamStatus cleanupStatus = UnmapConfigPages(range, mappedPages);
+		return cleanupStatus == PciEcamStatus::Success ? status : cleanupStatus;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus AccessConfig32(
+		const Kernel::IO::Pci::PciEcamRegion& region,
+		UINT8 bus,
+		UINT8 device,
+		UINT8 function,
+		UINT16 offset,
+		UINT32* readValue,
+		UINT32 writeValue,
+		BOOLEAN write)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		if (!write && readValue == nullptr)
+			return PciEcamStatus::InvalidParameters;
+		UINT64 physicalAddress = 0;
+		PciEcamStatus status = CalculateConfigAddress(region, bus, device, function, offset, &physicalAddress);
+		if (status != PciEcamStatus::Success)
+			return status;
+		KernelVirtualRange range;
+		if (VirtualMemoryManager::ReserveKernelVirtualRange(1, range) != VirtualMemoryStatus::Success)
+			return PciEcamStatus::MappingFailure;
+
+		status = MapConfigPage(range, 0, physicalAddress);
+		const BOOLEAN mapped = status == PciEcamStatus::Success;
+		if (mapped)
+		{
+			const UINT64 virtualAddress = range.GetUsableBaseAddress() + (physicalAddress & EcamPageOffsetMask);
+			if (write)
+				*reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(virtualAddress)) = writeValue;
+			else
+				*readValue = *reinterpret_cast<volatile const UINT32*>(static_cast<UINTN>(virtualAddress));
+		}
+
+		if (mapped && VirtualMemoryManager::UnmapKernelPage(range, 0) != VirtualMemoryStatus::Success)
+			status = PciEcamStatus::MappingFailure;
+		if (range.IsValid() && VirtualMemoryManager::ReleaseKernelVirtualRange(range) != VirtualMemoryStatus::Success)
+			status = PciEcamStatus::MappingFailure;
+		return status;
+	}
 }
 
 namespace Kernel::IO::Pci
@@ -192,20 +419,7 @@ namespace Kernel::IO::Pci
 		UINT16 offset,
 		UINT32* value)
 	{
-		if (value == nullptr || device >= 32 || function >= 8 || (offset & 3) != 0 || offset > 4092 ||
-			bus < region.StartBus || bus > region.EndBus)
-			return PciEcamStatus::InvalidParameters;
-
-		const UINT64 busOffset = static_cast<UINT64>(bus - region.StartBus) << 20;
-		const UINT64 deviceOffset = static_cast<UINT64>(device) << 15;
-		const UINT64 functionOffset = static_cast<UINT64>(function) << 12;
-		const UINT64 configOffset = busOffset + deviceOffset + functionOffset + offset;
-		if (configOffset > region.Size || sizeof(UINT32) > region.Size - configOffset || region.BaseAddress > static_cast<UINT64>(static_cast<UINTN>(-1)) - configOffset)
-			return PciEcamStatus::InvalidAddress;
-
-		const auto* address = reinterpret_cast<volatile const UINT32*>(static_cast<UINTN>(region.BaseAddress + configOffset));
-		*value = *address;
-		return PciEcamStatus::Success;
+		return AccessConfig32(region, bus, device, function, offset, value, 0, FALSE);
 	}
 
 	PciEcamStatus PciEcam::WriteConfig32(
@@ -216,15 +430,7 @@ namespace Kernel::IO::Pci
 		UINT16 offset,
 		UINT32 value)
 	{
-		if (device >= 32 || function >= 8 || (offset & 3) != 0 || offset > 4092 || bus < region.StartBus || bus > region.EndBus)
-			return PciEcamStatus::InvalidParameters;
-		const UINT64 configOffset = (static_cast<UINT64>(bus - region.StartBus) << 20) |
-			(static_cast<UINT64>(device) << 15) | (static_cast<UINT64>(function) << 12) | offset;
-		if (configOffset > region.Size || sizeof(UINT32) > region.Size - configOffset || region.BaseAddress > static_cast<UINT64>(static_cast<UINTN>(-1)) - configOffset)
-			return PciEcamStatus::InvalidAddress;
-		auto* address = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(region.BaseAddress + configOffset));
-		*address = value;
-		return PciEcamStatus::Success;
+		return AccessConfig32(region, bus, device, function, offset, nullptr, value, TRUE);
 	}
 
 	PciEcamStatus PciEcam::EnumerateDevices(
@@ -242,53 +448,28 @@ namespace Kernel::IO::Pci
 		for (UINTN regionIndex = 0; regionIndex < regionCount; ++regionIndex)
 		{
 			const PciEcamRegion& region = regions[regionIndex];
-			if (region.StartBus > region.EndBus || region.Size < (static_cast<UINT64>(region.EndBus - region.StartBus + 1) << 20))
+			if (region.StartBus > region.EndBus || region.BaseAddress == 0 ||
+				(region.BaseAddress & (EcamBusSize - 1)) != 0 ||
+				region.Size < (static_cast<UINT64>(region.EndBus - region.StartBus + 1) << 20))
 				return PciEcamStatus::InvalidAddress;
+
+			KernelVirtualRange range;
+			if (VirtualMemoryManager::ReserveKernelVirtualRange(EcamPagesPerBus, range) !=
+				VirtualMemoryStatus::Success)
+				return PciEcamStatus::MappingFailure;
+			PciEcamStatus status = PciEcamStatus::Success;
 			for (UINT16 bus = region.StartBus; bus <= region.EndBus; ++bus)
 			{
-				for (UINT8 slot = 0; slot < 32; ++slot)
-				{
-					UINT32 functionZeroId = 0;
-					PciEcamStatus status = ReadConfig32(region, static_cast<UINT8>(bus), slot, 0, 0, &functionZeroId);
-					if (status != PciEcamStatus::Success) return status;
-					if (static_cast<UINT16>(functionZeroId) == 0xFFFF) continue;
-					UINT32 functionZeroHeader = 0;
-					status = ReadConfig32(region, static_cast<UINT8>(bus), slot, 0, 0x0C, &functionZeroHeader);
-					if (status != PciEcamStatus::Success) return status;
-					const UINT8 functionLimit = (static_cast<UINT8>(functionZeroHeader >> 16) & 0x80) != 0 ? 8 : 1;
-					for (UINT8 function = 0; function < functionLimit; ++function)
-					{
-						UINT32 id = functionZeroId;
-						UINT32 header = functionZeroHeader;
-						UINT32 classInfo = 0;
-						if (function != 0)
-						{
-							status = ReadConfig32(region, static_cast<UINT8>(bus), slot, function, 0, &id);
-							if (status != PciEcamStatus::Success) return status;
-							if (static_cast<UINT16>(id) == 0xFFFF) continue;
-							status = ReadConfig32(region, static_cast<UINT8>(bus), slot, function, 0x0C, &header);
-							if (status != PciEcamStatus::Success) return status;
-						}
-						status = ReadConfig32(region, static_cast<UINT8>(bus), slot, function, 0x08, &classInfo);
-						if (status != PciEcamStatus::Success) return status;
-						if (*deviceCount >= deviceCapacity) return PciEcamStatus::BufferTooSmall;
-						devices[*deviceCount] = {
-							region.Segment,
-							static_cast<UINT8>(bus),
-							slot,
-							function,
-							static_cast<UINT16>(id),
-							static_cast<UINT16>(id >> 16),
-							static_cast<UINT8>(classInfo),
-							static_cast<UINT8>(classInfo >> 8),
-							static_cast<UINT8>(classInfo >> 16),
-							static_cast<UINT8>(classInfo >> 24),
-							static_cast<UINT8>(header >> 16)
-						};
-						++*deviceCount;
-					}
-				}
+				status = EnumerateBus(region, static_cast<UINT8>(bus), range, devices,
+					deviceCapacity, deviceCount);
+				if (status != PciEcamStatus::Success)
+					break;
 			}
+			if (range.IsValid() && VirtualMemoryManager::ReleaseKernelVirtualRange(range) !=
+				VirtualMemoryStatus::Success)
+				status = PciEcamStatus::MappingFailure;
+			if (status != PciEcamStatus::Success)
+				return status;
 		}
 		return *deviceCount == 0 ? PciEcamStatus::NoDevices : PciEcamStatus::Success;
 	}

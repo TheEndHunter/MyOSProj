@@ -183,8 +183,8 @@ This document records implementation status for kernel execution and stack-lifec
 
 ## I10 - GICv3.1/GICv4 physical interrupt capability support - PARTIAL (2026-12-15)
 
-- Native x64 and ARM64 Debug/Release solution builds pass. x64 max/qemu64 and ARM64 GICv2/GICv3 baseline/no-framebuffer runtime profiles pass. Final ARM64 GICv3 runs confirm the DS-aware affinity-routing fix.
-- GICv4 baseline/no-framebuffer QEMU runs fail before GIC initialization: ARM64 virtual-memory initialization returns `UnsupportedHardware` (status 3), the expected GIC-selection diagnostic is absent, and no lower-level reason is recorded. EPPI/ESPI live operation and GICv4 physical interrupt runtime remain unverified; I10 is not closed and SER07 remains gated.
+- Native x64 and ARM64 Debug/Release solution builds pass. x64 max/qemu64 and ARM64 GICv2/GICv3/GICv4 baseline/no-framebuffer runtime profiles pass. Final ARM64 GICv3 runs confirm the DS-aware affinity-routing fix; GICv4 profiles identify ACPI revision 4 and pass the physical timer/common diagnostics through the shared GICv3-compatible backend.
+- The x64 max/qemu64 rerun also verifies the supervisor-only kernel mappings restored in new address spaces. GICv4 QEMU profiles use `virtualization=on`, but no virtual interrupt delivery is implemented or claimed. Live EPPI/ESPI and external-SPI delivery remain unverified; I10 is PARTIAL and SER07 remains gated.
 
 ## x64 extended-state preservation diagnostics (S11) - VERIFIED x64 scope (2026-12-11)
 

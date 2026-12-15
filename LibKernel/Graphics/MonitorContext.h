@@ -11,6 +11,7 @@ namespace Kernel::Graphics
 	public:
 		MonitorContext();
 		explicit MonitorContext(const Kernel::System::Boot::BootInformation* bootInformation);
+		BOOLEAN Initialize(const Kernel::System::Boot::BootInformation* bootInformation);
 
 		BOOLEAN IsInitialized() const;
 		BOOLEAN SetMode(UINT32 modeNumber);

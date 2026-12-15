@@ -31,6 +31,7 @@ namespace
 	constexpr UINT64 PageAccessUser = 1ull << 6;
 	constexpr UINT64 PageAccessReadOnly = 1ull << 7;
 	constexpr UINT64 PageShareabilityInner = 3ull << 8;
+	constexpr UINT64 PageShareabilityOuter = 2ull << 8;
 	constexpr UINT64 PageAccessFlag = 1ull << 10;
 	constexpr UINT64 PageNotGlobal = 1ull << 11;
 	constexpr UINT64 PagePrivilegedExecuteNever = 1ull << 53;
@@ -78,6 +79,8 @@ namespace
 	UINTN KernelRangeLevel1Index = EntriesPerTable;
 	UINT64 KernelRangeArenaBase = 0;
 	UINT8 NormalMemoryAttributeIndex = 0;
+	UINT8 DeviceMemoryAttributeIndex = 0;
+	BOOLEAN HasDeviceMemoryAttribute = FALSE;
 	UINT64 NextAddressSpaceGeneration = 1;
 	BOOLEAN IsInitialized = FALSE;
 
@@ -611,17 +614,33 @@ namespace Kernel::Memory
 
 		const UINT64 mair = VmmArm64ReadMair();
 		BOOLEAN foundNormalMemoryAttribute = FALSE;
+		BOOLEAN foundDeviceNgnRnE = FALSE;
+		BOOLEAN foundDeviceNgnRE = FALSE;
+		UINT8 deviceNgnREIndex = 0;
 		for (UINT8 index = 0; index < 8; ++index)
 		{
-			if (((mair >> (index * 8)) & 0xFFu) == 0xFFu)
+			const UINT8 attribute = static_cast<UINT8>((mair >> (index * 8)) & 0xFFu);
+			if (attribute == 0xFFu && !foundNormalMemoryAttribute)
 			{
 				NormalMemoryAttributeIndex = index;
 				foundNormalMemoryAttribute = TRUE;
-				break;
+			}
+			if (attribute == 0x00u && !foundDeviceNgnRnE)
+			{
+				DeviceMemoryAttributeIndex = index;
+				foundDeviceNgnRnE = TRUE;
+			}
+			else if (attribute == 0x04u && !foundDeviceNgnRE)
+			{
+				deviceNgnREIndex = index;
+				foundDeviceNgnRE = TRUE;
 			}
 		}
 		if (!foundNormalMemoryAttribute)
 			return VirtualMemoryStatus::UnsupportedHardware;
+		HasDeviceMemoryAttribute = foundDeviceNgnRnE || foundDeviceNgnRE;
+		if (!foundDeviceNgnRnE && foundDeviceNgnRE)
+			DeviceMemoryAttributeIndex = deviceNgnREIndex;
 
 		const UINT64 bootRoot = VmmArm64ReadTtbr0() & PhysicalAddressMask;
 		if (bootRoot == 0 || (bootRoot & PageOffsetMask) != 0 || (bootRoot & ~PhysicalAddressMask) != 0 ||
@@ -1279,7 +1298,7 @@ namespace Kernel::Memory
 	}
 
 	VirtualMemoryStatus VirtualMemoryManager::MapKernelPage(KernelVirtualRange& range, UINTN pageIndex,
-		UINT64 physicalAddress, PagePermissions permissions)
+		UINT64 physicalAddress, PagePermissions permissions, KernelPageMemoryType memoryType)
 	{
 		Kernel::System::Synchronization::ScopedLock lock(VirtualMemoryLock);
 		if (!IsInitialized)
@@ -1291,8 +1310,11 @@ namespace Kernel::Memory
 
 		const UINT8 permissionBits = static_cast<UINT8>(permissions);
 		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable);
-		if ((permissionBits & ~SupportedPermissionBits) != 0)
+		if ((permissionBits & ~SupportedPermissionBits) != 0 ||
+			(memoryType != KernelPageMemoryType::Normal && memoryType != KernelPageMemoryType::Device))
 			return VirtualMemoryStatus::InvalidParameters;
+		if (memoryType == KernelPageMemoryType::Device && !HasDeviceMemoryAttribute)
+			return VirtualMemoryStatus::UnsupportedHardware;
 
 		KernelRangeSlot& slot = KernelRangeSlots[range.SlotIndex];
 		const UINT64 bitmapMask = 1ull << (pageIndex % 64);
@@ -1308,9 +1330,13 @@ namespace Kernel::Memory
 		if ((*pageEntry & DescriptorValid) != 0)
 			return VirtualMemoryStatus::AddressAlreadyMapped;
 
-		UINT64 entry = physicalAddress | DescriptorTypeMask | PageShareabilityInner | PageAccessFlag |
+		const UINT64 shareability = memoryType == KernelPageMemoryType::Device
+			? PageShareabilityOuter : PageShareabilityInner;
+		const UINT8 attributeIndex = memoryType == KernelPageMemoryType::Device
+			? DeviceMemoryAttributeIndex : NormalMemoryAttributeIndex;
+		UINT64 entry = physicalAddress | DescriptorTypeMask | shareability | PageAccessFlag |
 			PagePrivilegedExecuteNever | PageUserExecuteNever |
-			(static_cast<UINT64>(NormalMemoryAttributeIndex) << 2);
+			(static_cast<UINT64>(attributeIndex) << 2);
 		if ((permissionBits & static_cast<UINT8>(PagePermissions::Writable)) == 0)
 			entry |= PageAccessReadOnly;
 		*pageEntry = entry;

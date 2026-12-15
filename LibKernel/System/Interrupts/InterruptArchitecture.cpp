@@ -258,6 +258,8 @@ namespace
 		UINT64 RedistributorBase;
 		UINT64 RedistributorSize;
 		const CHAR8* DiscoverySource;
+		Kernel::System::Boot::AcpiGicVersion FirmwareVersion =
+			Kernel::System::Boot::AcpiGicVersion::Unknown;
 	};
 
 	extern "C" UINT64 CDECL CpuReadArm64CounterFrequency();
@@ -747,7 +749,9 @@ namespace Kernel::System::Interrupts
 				? InterruptControllerType::ArmGicV2 : InterruptControllerType::ArmGicV3,
 				fdtRegion.DistributorBaseAddress, fdtRegion.DistributorSize,
 				fdtRegion.CpuInterfaceBaseAddress, fdtRegion.CpuInterfaceSize,
-				fdtRegion.RedistributorBaseAddress, fdtRegion.RedistributorSize, u8"FDT" };
+				fdtRegion.RedistributorBaseAddress, fdtRegion.RedistributorSize, u8"FDT",
+				fdtRegion.Version == Kernel::System::Boot::DeviceTreeGicVersion::V2
+					? Kernel::System::Boot::AcpiGicVersion::V2 : Kernel::System::Boot::AcpiGicVersion::V3 };
 			if (candidate.Type == InterruptControllerType::ArmGicV2)
 			{
 				gicV2Region = candidate;
@@ -765,7 +769,8 @@ namespace Kernel::System::Interrupts
 				? InterruptControllerType::ArmGicV2 : InterruptControllerType::ArmGicV3,
 				acpiRegion.DistributorBase, acpiRegion.DistributorSize,
 				acpiRegion.CpuInterfaceBase, acpiRegion.CpuInterfaceSize,
-				acpiRegion.RedistributorBase, acpiRegion.RedistributorSize, u8"ACPI MADT" };
+				acpiRegion.RedistributorBase, acpiRegion.RedistributorSize, u8"ACPI MADT",
+				acpiRegion.Version };
 			if (candidate.Type == InterruptControllerType::ArmGicV2)
 			{
 				if (!foundGicV2)
@@ -862,6 +867,8 @@ namespace Kernel::System::Interrupts
 			}
 			GicInterruptCount = distributorLineBlocks * 32;
 			GicCapabilities.ArchitectureRevision = 2;
+			GicCapabilities.FirmwareReportedVersion =
+				static_cast<UINT8>(selectedRegion.FirmwareVersion);
 			GicCapabilities.SecurityExtensionsEnabled = (distributorType & (1u << 10)) != 0;
 			GicCapabilities.StandardSpiLimitExclusive = GicInterruptCount <
 				GicStandardSpiLimitExclusive ? GicInterruptCount : GicStandardSpiLimitExclusive;
@@ -911,6 +918,8 @@ namespace Kernel::System::Interrupts
 				return InterruptArchitectureStatus::UnsupportedArchitecture;
 			}
 			GicCapabilities.ArchitectureRevision = static_cast<UINT8>(architectureRevision);
+			GicCapabilities.FirmwareReportedVersion =
+				static_cast<UINT8>(selectedRegion.FirmwareVersion);
 			GicCapabilities.SystemRegisterInterfaceEnabled = TRUE;
 			const UINT64 cpuInterfaceControl = Arm64ReadIccCtlrEl1();
 			GicCapabilities.PhysicalPriorityBits = static_cast<UINT8>(
@@ -1137,6 +1146,9 @@ namespace Kernel::System::Interrupts
 		WriteArm64GicInitializationDiagnostic(selectedMessage);
 		WriteArm64GicInitializationDiagnostic(selectedRegion.DiscoverySource);
 		WriteArm64GicInitializationDiagnostic(u8"\r\n");
+		if (selectedRegion.FirmwareVersion == Kernel::System::Boot::AcpiGicVersion::V4)
+			WriteArm64GicInitializationDiagnostic(
+				u8"[ARM64 GIC] ACPI MADT declares GICv4; using shared GICv3 physical path\r\n");
 		if (selectedRegion.DiscoverySource[0] == u8'A' && selectedRegion.Type == InterruptControllerType::ArmGicV3)
 			WriteArm64GicInitializationDiagnostic(u8"[ARM64 GIC] using ACPI MADT GICD/GICR\r\n");
 		Initialized = TRUE;
@@ -1701,7 +1713,8 @@ namespace Kernel::System::Interrupts
 	InterruptControllerType InterruptArchitecture::GetControllerType()
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
-		return Initialized ? InterruptControllerType::Apic : InterruptControllerType::Unknown;
+		return Initialized ? (X2Apic ? InterruptControllerType::X2Apic :
+			InterruptControllerType::XApic) : InterruptControllerType::Unknown;
 #elif defined(KERNEL_ARCH_ARM64)
 		return Initialized ? Arm64ControllerType : InterruptControllerType::Unknown;
 #else

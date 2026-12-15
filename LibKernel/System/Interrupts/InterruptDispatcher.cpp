@@ -31,6 +31,26 @@ namespace
 		BOOLEAN Removing = FALSE;
 	};
 
+	void ResetHandlerEntry(HandlerEntry& entry)
+	{
+		entry.Handler = nullptr;
+		entry.Context = nullptr;
+		entry.Source.Controller = Kernel::System::Interrupts::InterruptControllerType::Unknown;
+		entry.Source.HardwareId = 0;
+		entry.Source.Vector = 0;
+		entry.Source.Trigger = Kernel::System::Interrupts::InterruptTriggerMode::Edge;
+		entry.Source.Polarity = Kernel::System::Interrupts::InterruptPolarity::ActiveHigh;
+		entry.Source.Maskable = FALSE;
+		entry.Source.AffinityMask = 0;
+		entry.Source.DeviceOwner = 0;
+		entry.Source.Delivery = Kernel::System::Interrupts::InterruptDeliveryType::LegacyVector;
+		entry.Source.PrepareCompletion = nullptr;
+		entry.Source.CompletionContext = nullptr;
+		entry.HasSource = FALSE;
+		entry.ActiveInvocations = 0;
+		entry.Removing = FALSE;
+	}
+
 	HandlerEntry Handlers[Kernel::System::Interrupts::InterruptDispatcher::VectorCount]{};
 	BOOLEAN IsInitialized = FALSE;
 	Kernel::System::Synchronization::SpinLock HandlerLock;
@@ -131,7 +151,7 @@ namespace Kernel::System::Interrupts
 	{
 		if (IsInitialized) return InterruptStatus::AlreadyInitialized;
 		for (UINTN vector = 0; vector < VectorCount; ++vector)
-			Handlers[vector] = {};
+			ResetHandlerEntry(Handlers[vector]);
 		UnhandledHardwareInterruptCount = 0;
 		IsInitialized = TRUE;
 		return InterruptStatus::Success;
@@ -149,14 +169,16 @@ namespace Kernel::System::Interrupts
 		if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
 		if (Handlers[vector].Handler != nullptr || Handlers[vector].Removing)
 			return InterruptStatus::HandlerAlreadyRegistered;
-		InterruptSourceDescriptor source{};
-		source.Controller = InterruptArchitecture::GetControllerType();
-		source.HardwareId = static_cast<UINT32>(vector);
-		source.Vector = static_cast<UINT8>(vector);
-		source.Maskable = TRUE;
-		source.AffinityMask = 1;
-		source.Delivery = InterruptDeliveryType::LegacyVector;
-		Handlers[vector] = { handler, context, source, TRUE, 0, FALSE };
+		HandlerEntry& entry = Handlers[vector];
+		ResetHandlerEntry(entry);
+		entry.Handler = handler;
+		entry.Context = context;
+		entry.Source.Controller = InterruptArchitecture::GetControllerType();
+		entry.Source.HardwareId = static_cast<UINT32>(vector);
+		entry.Source.Vector = static_cast<UINT8>(vector);
+		entry.Source.Maskable = TRUE;
+		entry.Source.AffinityMask = 1;
+		entry.HasSource = TRUE;
 		return InterruptStatus::Success;
 	}
 
@@ -184,7 +206,22 @@ namespace Kernel::System::Interrupts
 			if (Handlers[vector].Handler != nullptr || Handlers[vector].Removing || IsReservedVector(vector))
 				continue;
 			source->Vector = static_cast<UINT8>(vector);
-			Handlers[vector] = { handler, context, *source, TRUE, 0, FALSE };
+			HandlerEntry& entry = Handlers[vector];
+			ResetHandlerEntry(entry);
+			entry.Handler = handler;
+			entry.Context = context;
+			entry.Source.Controller = source->Controller;
+			entry.Source.HardwareId = source->HardwareId;
+			entry.Source.Vector = source->Vector;
+			entry.Source.Trigger = source->Trigger;
+			entry.Source.Polarity = source->Polarity;
+			entry.Source.Maskable = source->Maskable;
+			entry.Source.AffinityMask = source->AffinityMask;
+			entry.Source.DeviceOwner = source->DeviceOwner;
+			entry.Source.Delivery = source->Delivery;
+			entry.Source.PrepareCompletion = source->PrepareCompletion;
+			entry.Source.CompletionContext = source->CompletionContext;
+			entry.HasSource = TRUE;
 			return InterruptStatus::Success;
 		}
 		return InterruptStatus::NoVectorAvailable;
@@ -216,7 +253,7 @@ namespace Kernel::System::Interrupts
 			HandlerEntry& entry = Handlers[vector];
 			if (entry.ActiveInvocations == 0)
 			{
-				entry = {};
+				ResetHandlerEntry(entry);
 				return InterruptStatus::Success;
 			}
 		}
@@ -376,7 +413,7 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 		BOOLEAN handlerSucceeded = TRUE;
 		if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
 		{
-			source.Controller = Kernel::System::Interrupts::InterruptControllerType::Apic;
+			source.Controller = Kernel::System::Interrupts::InterruptArchitecture::GetControllerType();
 			source.HardwareId = static_cast<UINT32>(vector);
 			source.Vector = static_cast<UINT8>(vector);
 			source.Maskable = TRUE;
