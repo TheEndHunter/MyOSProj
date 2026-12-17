@@ -743,7 +743,7 @@ namespace kernel
 				g_vfsDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 			BOOLEAN threadExtendedStatePassed = FALSE;
 			g_threadManagerDiagnosticsPassed = Kernel::System::Diagnostics::RunThreadManagerDiagnostics(
-				console, threadExtendedStatePassed);
+				console, diagnosticUserAddressBase, threadExtendedStatePassed);
 #if defined(KERNEL_ARCH_X64)
 			g_extendedStateDiagnosticsPassed = g_extendedStateDiagnosticsPassed && threadExtendedStatePassed;
 #endif

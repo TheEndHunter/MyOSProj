@@ -209,6 +209,50 @@ namespace Kernel::System::Processes
 		return ProcessStatus::Success;
 	}
 
+	ProcessStatus ProcessManager::ValidateUserThreadContext(ProcessId processId,
+		UINT64 instructionAddress, const Kernel::Memory::UserMemoryRange& userStackRange)
+	{
+		if (processId == 0 || instructionAddress == 0)
+			return ProcessStatus::InvalidParameters;
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		const ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+
+		const Kernel::Memory::AddressSpace& addressSpace = process->AddressSpace;
+		const UINT64 userAddressBase = addressSpace.GetUserAddressBase();
+		const UINT64 userAddressSize = addressSpace.GetUserAddressSize();
+		if (!addressSpace.IsInitialized() || instructionAddress < userAddressBase ||
+			instructionAddress - userAddressBase >= userAddressSize)
+			return ProcessStatus::InvalidParameters;
+
+		const Kernel::Memory::VirtualMemoryStatus stackStatus =
+			Kernel::Memory::VirtualMemoryManager::ValidateUserRange(
+				addressSpace, userStackRange, Kernel::Memory::PagePermissions::Writable);
+		if (stackStatus == Kernel::Memory::VirtualMemoryStatus::NotInitialized)
+			return ProcessStatus::NotInitialized;
+		if (stackStatus == Kernel::Memory::VirtualMemoryStatus::UnsupportedArchitecture)
+			return ProcessStatus::AddressSpaceFailure;
+		if (stackStatus != Kernel::Memory::VirtualMemoryStatus::Success)
+			return ProcessStatus::InvalidParameters;
+
+		Kernel::Memory::PagePermissions instructionPermissions = Kernel::Memory::PagePermissions::None;
+		const UINT64 instructionPage = instructionAddress &
+			~static_cast<UINT64>(Kernel::Memory::VirtualMemoryPageSize - 1);
+		const Kernel::Memory::VirtualMemoryStatus instructionStatus =
+			Kernel::Memory::VirtualMemoryManager::GetUserPagePermissions(
+				addressSpace, instructionPage, &instructionPermissions);
+		if (instructionStatus == Kernel::Memory::VirtualMemoryStatus::NotInitialized)
+			return ProcessStatus::NotInitialized;
+		if (instructionStatus != Kernel::Memory::VirtualMemoryStatus::Success ||
+			instructionPermissions != Kernel::Memory::PagePermissions::Executable)
+			return ProcessStatus::InvalidParameters;
+		return ProcessStatus::Success;
+	}
+
 	ProcessStatus ProcessManager::SwitchThreadAddressSpace(ProcessId processId)
 	{
 		if (processId == 0)
@@ -285,6 +329,50 @@ namespace Kernel::System::Processes
 			: securityStatus == SecurityStatus::Success
 				? TranslateMemoryStatus(*memoryStatus)
 				: ProcessStatus::SecurityFailure;
+	}
+
+	ProcessStatus ProcessManager::CommitUserRange(ProcessId processId, UINT64 baseAddress,
+		UINTN logicalSizeBytes, Kernel::Memory::PagePermissions permissions,
+		Kernel::Memory::UserMemoryRange& range, Kernel::Memory::VirtualMemoryStatus* memoryStatus)
+	{
+		if (memoryStatus == nullptr || processId == 0)
+			return ProcessStatus::InvalidParameters;
+		*memoryStatus = Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+
+		const SecurityStatus securityStatus = SecurityManager::CommitUserRange(processId,
+			process->AddressSpace, baseAddress, logicalSizeBytes, permissions, range, memoryStatus);
+		return securityStatus == SecurityStatus::PolicyDenied
+			? ProcessStatus::CapabilityDenied
+			: securityStatus == SecurityStatus::ClockUnavailable
+				? ProcessStatus::TimeUnavailable
+				: securityStatus == SecurityStatus::Success
+					? TranslateMemoryStatus(*memoryStatus)
+					: ProcessStatus::SecurityFailure;
+	}
+
+	ProcessStatus ProcessManager::DecommitUserRange(ProcessId processId,
+		Kernel::Memory::UserMemoryRange& range, Kernel::Memory::VirtualMemoryStatus* memoryStatus)
+	{
+		if (memoryStatus == nullptr || processId == 0)
+			return ProcessStatus::InvalidParameters;
+		*memoryStatus = Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+
+		Kernel::System::Synchronization::ScopedLock lock(ProcessLock);
+		if (!IsInitialized)
+			return ProcessStatus::NotInitialized;
+		ProcessEntry* process = FindProcess(processId);
+		if (process == nullptr)
+			return ProcessStatus::InvalidProcess;
+
+		*memoryStatus = Kernel::Memory::VirtualMemoryManager::DecommitUserRange(process->AddressSpace, range);
+		return TranslateMemoryStatus(*memoryStatus);
 	}
 
 	ProcessStatus ProcessManager::UnmapUserPage(ProcessId processId, UINT64 virtualAddress,

@@ -109,6 +109,11 @@ namespace Kernel::System::Processes
 		static ProcessStatus MapUserPage(ProcessId processId, UINT64 virtualAddress,
 			Kernel::Memory::UserPage&& page, Kernel::Memory::PagePermissions permissions,
 			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+		static ProcessStatus CommitUserRange(ProcessId processId, UINT64 baseAddress,
+			UINTN logicalSizeBytes, Kernel::Memory::PagePermissions permissions,
+			Kernel::Memory::UserMemoryRange& range, Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+		static ProcessStatus DecommitUserRange(ProcessId processId, Kernel::Memory::UserMemoryRange& range,
+			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 		static ProcessStatus UnmapUserPage(ProcessId processId, UINT64 virtualAddress,
 			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 		static ProcessStatus TranslateUserAddress(ProcessId processId, UINT64 virtualAddress,
@@ -120,6 +125,8 @@ namespace Kernel::System::Processes
 	private:
 		static ProcessStatus AcquireThreadReference(ProcessId processId);
 		static ProcessStatus ReleaseThreadReference(ProcessId processId);
+		static ProcessStatus ValidateUserThreadContext(ProcessId processId,
+			UINT64 instructionAddress, const Kernel::Memory::UserMemoryRange& userStackRange);
 		static ProcessStatus SwitchThreadAddressSpace(ProcessId processId);
 	};
 }

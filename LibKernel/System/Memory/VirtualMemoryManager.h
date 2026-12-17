@@ -203,6 +203,8 @@ namespace Kernel::Memory
 		static VirtualMemoryStatus UnmapUserPage(AddressSpace& addressSpace, UINT64 virtualAddress);
 		static VirtualMemoryStatus CommitUserRange(AddressSpace& addressSpace, UINT64 baseAddress,
 			UINTN logicalSizeBytes, PagePermissions permissions, UserMemoryRange& range);
+		static VirtualMemoryStatus ValidateUserRange(const AddressSpace& addressSpace,
+			const UserMemoryRange& range, PagePermissions permissions);
 		static VirtualMemoryStatus DecommitUserRange(AddressSpace& addressSpace, UserMemoryRange& range);
 		static VirtualMemoryStatus ProtectUserRange(AddressSpace& addressSpace, UserMemoryRange& range,
 			PagePermissions permissions);
@@ -294,6 +296,46 @@ namespace Kernel::Memory
 			if (mapStatus != VirtualMemoryStatus::Success)
 				return page.Release() == Status::Success ? mapStatus : VirtualMemoryStatus::AllocatorFailure;
 			++range.CommittedPageCount;
+		}
+		return VirtualMemoryStatus::Success;
+	}
+
+	inline VirtualMemoryStatus VirtualMemoryManager::ValidateUserRange(const AddressSpace& addressSpace,
+		const UserMemoryRange& range, PagePermissions permissions)
+	{
+		constexpr UINTN PageOffsetMask = VirtualMemoryPageSize - 1;
+		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable) |
+			static_cast<UINT8>(PagePermissions::Executable);
+		const UINT8 permissionBits = static_cast<UINT8>(permissions);
+		if (!IsValidUserAddressSpace(addressSpace) || !range.Valid ||
+			range.AddressSpaceGeneration != addressSpace.Generation || range.LogicalSizeBytes == 0 ||
+			range.LogicalSizeBytes > static_cast<UINTN>(-1) - PageOffsetMask ||
+			(permissionBits & ~SupportedPermissionBits) != 0 ||
+			(permissionBits & SupportedPermissionBits) == SupportedPermissionBits)
+			return VirtualMemoryStatus::InvalidParameters;
+
+		const UINTN roundedSizeBytes = (range.LogicalSizeBytes + PageOffsetMask) & ~PageOffsetMask;
+		if ((range.BaseAddress & PageOffsetMask) != 0 || range.BaseAddress == 0 ||
+			range.BaseAddress > ~static_cast<UINT64>(0) - roundedSizeBytes ||
+			range.RoundedSizeBytes != roundedSizeBytes ||
+			range.PageCount != roundedSizeBytes / VirtualMemoryPageSize ||
+			range.CommittedPageCount != range.PageCount || range.Permissions != permissions)
+			return VirtualMemoryStatus::InvalidParameters;
+		if (range.BaseAddress < addressSpace.UserAddressBase ||
+			range.BaseAddress - addressSpace.UserAddressBase >= addressSpace.UserAddressSize ||
+			roundedSizeBytes > addressSpace.UserAddressSize -
+				(range.BaseAddress - addressSpace.UserAddressBase))
+			return VirtualMemoryStatus::AddressOutOfRange;
+
+		for (UINTN pageIndex = 0; pageIndex < range.PageCount; ++pageIndex)
+		{
+			PagePermissions mappedPermissions = PagePermissions::None;
+			const VirtualMemoryStatus status = GetUserPagePermissions(addressSpace,
+				range.BaseAddress + pageIndex * VirtualMemoryPageSize, &mappedPermissions);
+			if (status != VirtualMemoryStatus::Success)
+				return status;
+			if (mappedPermissions != permissions)
+				return VirtualMemoryStatus::InvalidParameters;
 		}
 		return VirtualMemoryStatus::Success;
 	}

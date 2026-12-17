@@ -18,16 +18,24 @@ namespace
 	Kernel::System::Processes::ProcessId g_capabilityDiagnosticProcessId = 0;
 	UINT64 g_capabilityDiagnosticAddressA = 0;
 	UINT64 g_capabilityDiagnosticAddressC = 0;
+	UINT64 g_preparedContextSecondStackAddress = 0;
 
 	BOOLEAN DiagnosticCapabilityPolicy(Kernel::System::Processes::ProcessId processId,
 		const Kernel::System::Processes::CapabilityRequest& request, VOID_PTR)
 	{
-		return processId == g_capabilityDiagnosticProcessId &&
-			request.Type == Kernel::System::Processes::CapabilityType::MemoryMap &&
-			request.AccessMask == static_cast<UINT32>(
-				Kernel::System::Processes::MemoryMapAccess::Read) &&
-			(request.ResourceId == g_capabilityDiagnosticAddressA ||
-				request.ResourceId == g_capabilityDiagnosticAddressC);
+		using Kernel::System::Processes::CapabilityType;
+		using Kernel::System::Processes::MemoryMapAccess;
+		const UINT32 readAccess = static_cast<UINT32>(MemoryMapAccess::Read);
+		return request.Type == CapabilityType::MemoryMap &&
+			((processId == g_capabilityDiagnosticProcessId && request.AccessMask == readAccess &&
+				(request.ResourceId == g_capabilityDiagnosticAddressA ||
+					request.ResourceId == g_capabilityDiagnosticAddressC)) ||
+			(request.ResourceId == g_capabilityDiagnosticAddressA &&
+				request.AccessMask == (readAccess | static_cast<UINT32>(MemoryMapAccess::Execute))) ||
+			(request.ResourceId == g_capabilityDiagnosticAddressC &&
+				request.AccessMask == (readAccess | static_cast<UINT32>(MemoryMapAccess::Write))) ||
+			(request.ResourceId == g_preparedContextSecondStackAddress &&
+				request.AccessMask == (readAccess | static_cast<UINT32>(MemoryMapAccess::Write))));
 	}
 }
 
@@ -76,6 +84,7 @@ BOOLEAN RunCapabilityDiagnostics(Console& console, UINT64 userAddressBase)
 	g_capabilityDiagnosticProcessId = processId;
 	g_capabilityDiagnosticAddressA = requests[0].ResourceId;
 	g_capabilityDiagnosticAddressC = requests[2].ResourceId;
+	g_preparedContextSecondStackAddress = userAddressBase + 0x4000;
 	const BOOLEAN policyInstalled = SecurityManager::InstallCapabilityPolicy(
 		DiagnosticCapabilityPolicy, nullptr) == SecurityStatus::Success;
 	WriteResult(console, u8"scoped diagnostic authorization policy",

@@ -51,7 +51,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 5 | [L06 — PE imports/exports and ELF dynamic linking](Tasks/L06-pe-imports-exports-and-elf-dynamic-linking.md) | L04 | Verify |
 | 5 | [M06 — Executable publication and instruction cache sync](Tasks/M06-executable-publication-and-instruction-cache-sync.md) | M05 | Verify |
 | 5 | [S03 — Bounded deadline manager](Tasks/S03-bounded-deadline-manager.md) | S02 | Verify |
-| 5 | [S05 — User thread and scheduler context model](Tasks/S05-user-thread-and-scheduler-context-model.md) | M03, S02 | Verify |
+| 5 | [S05 — User thread and scheduler context model](Tasks/S05-user-thread-and-scheduler-context-model.md) | M03, S02 | VERIFIED (x64/ARM64 builds and current-source runtime validate process-owned prepared-context retention and rollback; user entry remains gated by U03) |
 | 5 | [S07 — ARM64 scheduler runtime validation](Tasks/S07-arm64-scheduler-runtime-validation.md) | S02, I05 | PARTIAL / VERIFICATION_REQUIRED (current repeated tests pass; historical exception findings unresolved) |
 | 5 | [S09 — Independent wall clock service](Tasks/S09-independent-wall-clock-service.md) | S02 | Verify |
 | 5 | [S10 — Repair intermittent x64 timer-preemption regression](Tasks/S10-repair-intermittent-x64-timer-preemption.md) | S01, M09 | VERIFIED (x64 Debug/Release; 10 qemu64 and 5 max captures pass) |

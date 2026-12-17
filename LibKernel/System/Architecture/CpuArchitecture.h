@@ -17,6 +17,15 @@ namespace Kernel::System::Architecture
 	};
 
 #if defined(KERNEL_ARCH_X64)
+	struct CpuUserReturnContextX64
+	{
+		UINT64 InstructionPointer = 0;
+		UINT64 StackPointer = 0;
+		UINT64 Rflags = 0;
+		UINT16 CodeSelector = 0;
+		UINT16 StackSelector = 0;
+	};
+
 	using CpuContextEntryX64 = void (*)(VOID_PTR argument);
 
 	struct alignas(64) CpuContextX64
@@ -57,6 +66,13 @@ namespace Kernel::System::Architecture
 #endif
 
 #if defined(KERNEL_ARCH_ARM64)
+	struct CpuUserReturnContextARM64
+	{
+		UINT64 ProgramCounter = 0;
+		UINT64 StackPointer = 0;
+		UINT64 Pstate = 0;
+	};
+
 	using CpuContextEntryARM64 = void (*)(VOID_PTR argument);
 
 	struct alignas(64) CpuContextARM64
@@ -114,11 +130,15 @@ namespace Kernel::System::Architecture
 		// Returns raw counter ticks and their frequency when the architecture can validate both.
 		static CpuArchitectureStatus ReadMonotonicCounter(UINT64* ticks, UINT64* frequencyHz);
 #if defined(KERNEL_ARCH_X64)
+		static CpuArchitectureStatus InitializeUserReturnContext(CpuUserReturnContextX64* context,
+			UINT64 instructionPointer, UINT64 stackPointer);
 		static CpuArchitectureStatus InitializeContext(CpuContextX64* context, VOID_PTR stack,
 			UINTN stackSize, CpuContextEntryX64 entry, VOID_PTR argument, CpuContextX64* returnContext);
 		static CpuArchitectureStatus SwitchContext(CpuContextX64* outgoing, const CpuContextX64* incoming);
 #endif
 #if defined(KERNEL_ARCH_ARM64)
+		static CpuArchitectureStatus InitializeUserReturnContext(CpuUserReturnContextARM64* context,
+			UINT64 programCounter, UINT64 stackPointer);
 		static CpuArchitectureStatus InitializeContext(CpuContextARM64* context, VOID_PTR stack,
 			UINTN stackSize, CpuContextEntryARM64 entry, VOID_PTR argument, CpuContextARM64* returnContext);
 		static CpuArchitectureStatus SwitchContext(CpuContextARM64* outgoing, const CpuContextARM64* incoming);

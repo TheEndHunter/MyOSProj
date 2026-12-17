@@ -1895,7 +1895,7 @@
         "S02"
       ],
       "wave": 5,
-      "status": "VERIFICATION_REQUIRED",
+      "status": "VERIFIED",
       "kind": "base",
       "source_documents": [
         "Managed Runtime Interfaces/ALL-TASKS.md#S05"
@@ -1908,14 +1908,26 @@
       ],
       "architectureStatus": {
         "x64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "HEAD b1d14ec5fdac146864cd42d8254aeac56301cf73; x64 Debug/Release Kernel builds and harness self-test pass. Current-source QEMU TCG: max 178 PASS/2 SKIP (1 unsupported CPU capability, 1 optional F01)/0 FAIL; qemu64 174/6 (5 unsupported CPU capabilities, 1 optional F01)/0. Both captures pass capability-checked process user-range, prepared-context ownership, injected allocation/context rollback, join, identity and entry-disabled diagnostics. Source-diff SHA-256 93DB150E394994CF8E4D2C9EE06DA56DC8B95009FDEE35BFF2A799373D1CDC41; x64 Debug Kernel.bin/BOOTX64.efi SHA-256 B8EB8CEF464A6E1545163132E80E14A37DE594CF8E5664947A34451DC0244FCF/F198437FB6A5969338504649F506A8689263A31D83CF01CAB69D61197E30B4C5; harness SHA-256 C4D06439320693B6F586BC9829B971C26E249D253EC55ACF6FD460D0B333A210. See S05 task evidence for run IDs and limitations.",
+          "evidenceRef": {
+            "commit": "b1d14ec5fdac146864cd42d8254aeac56301cf73",
+            "document": "Tasks/S05-user-thread-and-scheduler-context-model.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         },
         "ARM64": {
-          "implementation": "NOT_ASSESSED",
-          "build": "NOT_ASSESSED",
-          "runtime": "NOT_ASSESSED"
+          "implementation": "IMPLEMENTED",
+          "build": "PASS",
+          "runtime": "PASS",
+          "evidenceNote": "HEAD b1d14ec5fdac146864cd42d8254aeac56301cf73; ARM64 Debug/Release Kernel builds and harness self-test pass. Current-source QemuRunner TCG one-core GICv2 baseline/no-framebuffer 142/1/0 and 141/1/0, GICv3 142/1/0 and 141/1/0, GICv4 143/1/0 and 142/1/0 (PASS/SKIP/FAIL); each single skip is the unattached optional F01 fixture, with zero unsupported skips or failures. All captures pass capability-checked user-range, prepared-context ownership, injected allocation/context rollback, join, identity and entry-disabled diagnostics. Source-diff SHA-256 93DB150E394994CF8E4D2C9EE06DA56DC8B95009FDEE35BFF2A799373D1CDC41; ARM64 Debug Kernel.bin/BOOTAA64.efi SHA-256 49311204F8DC4632F14FE631A0B04D8E8870ABC0A30AE8302474CA7A5A5C3952/544257B0EEA411287BAA527B4EEA4475A3ADF705EF678671D3AD447B51506492; harness SHA-256 C4D06439320693B6F586BC9829B971C26E249D253EC55ACF6FD460D0B333A210. See S05 task evidence for run IDs and limitations.",
+          "evidenceRef": {
+            "commit": "b1d14ec5fdac146864cd42d8254aeac56301cf73",
+            "document": "Tasks/S05-user-thread-and-scheduler-context-model.md",
+            "type": "CURRENT_SOURCE_RUN"
+          }
         }
       },
       "parityScopeNote": "Common thread/context contract, separate native context layout and optional state; no user execution until native entry gates are satisfied.",

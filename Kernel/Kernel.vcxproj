@@ -212,6 +212,7 @@
     <ClCompile Include="Diagnostics\ExtendedStateDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\FilesystemDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\FreestandingRuntimeDiagnostics.cpp" />
+    <ClCompile Include="Diagnostics\GraphicsDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\StorageDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\X64CpuDiagnostics.cpp" />
     <ClCompile Include="Diagnostics\ExceptionDispatchDiagnostics.cpp" />
@@ -259,6 +260,7 @@
     <ClInclude Include="Diagnostics\ExtendedStateDiagnostics.h" />
     <ClInclude Include="Diagnostics\FilesystemDiagnostics.h" />
     <ClInclude Include="Diagnostics\FreestandingRuntimeDiagnostics.h" />
+    <ClInclude Include="Diagnostics\GraphicsDiagnostics.h" />
     <ClInclude Include="Diagnostics\StorageDiagnostics.h" />
     <ClInclude Include="Diagnostics\X64CpuDiagnostics.h" />
     <ClInclude Include="Diagnostics\ExceptionDispatchDiagnostics.h" />

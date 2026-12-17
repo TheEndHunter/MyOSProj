@@ -133,9 +133,18 @@ $commonParityDiagnostics = @(
     '[KTEST] VFS offset reads, seeking and EOF handling: PASS',
     '[KTEST] VFS diagnostics: PASS',
     '[KTEST] thread manager cooperative create, yield, and reap: PASS',
+    '[KTEST] kernel callbacks retain kernel execution classification: PASS',
     '[KTEST] event wait and scheduler wakeup: PASS',
     '[KTEST] thread join waits for target completion: PASS',
+    '[KTEST] thread join wakes multiple waiters and prevents premature reclamation: PASS',
     '[KTEST] process-bound thread identity and address-space restore: PASS',
+    '[KTEST] invalid user context addresses, stack ownership, and process identity are rejected: PASS',
+    '[KTEST] process user-range commit requires exact requested and granted page capabilities: PASS',
+    '[KTEST] prepared user context retains and releases process and stack ownership: PASS',
+    '[KTEST] prepared user context stack allocation failure rolls back ownership: PASS',
+    '[KTEST] prepared user context initialization failure releases retained stack and process: PASS',
+    '[KTEST] prepared user contexts remain non-runnable until U03: PASS',
+    '[KTEST] native user return metadata is aligned and privilege state is kernel-sanitized: PASS',
     '[KTEST] failed stack allocation rolls back thread and process ownership: PASS',
     '[KTEST] failed thread context initialization rolls back cleanly: PASS',
     '[KTEST] thread registry capacity exhaustion and repeated reclamation: PASS',
@@ -1520,6 +1529,7 @@ function Invoke-Arm64RegressionCapture {
         ExpectedFatalObserved = $report.ExpectedFatalObserved
         GuardFatalCapturePassed = $guardFatalCapturePassed
         MissingRequiredDiagnostics = $report.MissingRequiredDiagnostics
+        FailureMessage = $failureMessage
         TimeoutSeconds = $TimeoutSeconds
         ExitCode = if ($process.HasExited) { $process.ExitCode } else { $null }
         RunDirectory = $runDirectory

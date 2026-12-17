@@ -1,5 +1,8 @@
 #include <System\Architecture\CpuArchitecture.h>
 #include <System\Synchronization\Preemption.h>
+#if defined(KERNEL_ARCH_X64)
+#include <System\MemoryManagement\GDT\GDT.h>
+#endif
 
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 #include <intrin.h>
@@ -231,6 +234,19 @@ namespace Kernel::System::Architecture
 	}
 
 #if defined(KERNEL_ARCH_X64)
+	CpuArchitectureStatus CpuArchitecture::InitializeUserReturnContext(CpuUserReturnContextX64* context,
+		UINT64 instructionPointer, UINT64 stackPointer)
+	{
+		if (context == nullptr || instructionPointer == 0 || stackPointer == 0 ||
+			(stackPointer & 0xF) != 0)
+			return CpuArchitectureStatus::InvalidParameters;
+
+		*context = { instructionPointer, stackPointer, 0x2,
+			Kernel::System::MemoryManagement::GDT::UserCodeSelector,
+			Kernel::System::MemoryManagement::GDT::UserDataSelector };
+		return CpuArchitectureStatus::Success;
+	}
+
 	CpuArchitectureStatus CpuArchitecture::InitializeContext(CpuContextX64* context, VOID_PTR stack,
 		UINTN stackSize, CpuContextEntryX64 entry, VOID_PTR argument, CpuContextX64* returnContext)
 	{
@@ -295,6 +311,18 @@ namespace Kernel::System::Architecture
 #endif
 
 #if defined(KERNEL_ARCH_ARM64)
+	CpuArchitectureStatus CpuArchitecture::InitializeUserReturnContext(CpuUserReturnContextARM64* context,
+		UINT64 programCounter, UINT64 stackPointer)
+	{
+		if (context == nullptr || programCounter == 0 || (programCounter & 0x3) != 0 ||
+			stackPointer == 0 || (stackPointer & 0xF) != 0)
+			return CpuArchitectureStatus::InvalidParameters;
+
+		constexpr UINT64 El0tWithDaifMasked = 0x3C0;
+		*context = { programCounter, stackPointer, El0tWithDaifMasked };
+		return CpuArchitectureStatus::Success;
+	}
+
 	CpuArchitectureStatus CpuArchitecture::InitializeContext(CpuContextARM64* context, VOID_PTR stack,
 		UINTN stackSize, CpuContextEntryARM64 entry, VOID_PTR argument, CpuContextARM64* returnContext)
 	{

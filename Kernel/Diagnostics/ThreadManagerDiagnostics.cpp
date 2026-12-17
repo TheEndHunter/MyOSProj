@@ -5,6 +5,7 @@
 #include <System/Architecture/CpuArchitecture.h>
 #include <System/Memory/VirtualMemoryManager.h>
 #include <System/Processes/ProcessManager.h>
+#include <System/Processes/SecurityManager.h>
 #include <System/Processes/ThreadManager.h>
 #include <System/Synchronization/KernelWorkQueue.h>
 #include <System/Synchronization/Preemption.h>
@@ -106,6 +107,69 @@ namespace
 		state->QueryStatus = Kernel::System::Processes::ThreadManager::GetCurrentProcessId(
 			&state->ActualProcessId);
 		state->ActiveRoot = Kernel::Memory::VirtualMemoryManager::GetCurrentPageTableRoot();
+	}
+
+	struct MultiJoinDiagnosticState
+	{
+		Kernel::System::Processes::KernelThreadId TargetId = 0;
+		Kernel::System::Processes::KernelThreadId WaiterIds[2]{};
+		Kernel::System::Processes::ThreadManagerStatus JoinStatus[2]
+		{
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState,
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState
+		};
+		Kernel::System::Processes::ThreadManagerStatus TargetReleaseStatus[2]
+		{
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState,
+			Kernel::System::Processes::ThreadManagerStatus::InvalidState
+		};
+		BOOLEAN BothWaitersBlocked = FALSE;
+	};
+
+	struct MultiJoinWaiterArgument
+	{
+		MultiJoinDiagnosticState* State = nullptr;
+		UINTN WaiterIndex = 0;
+	};
+
+	void MultiJoinWaiterDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* waiter = static_cast<MultiJoinWaiterArgument*>(argument);
+		if (waiter == nullptr || waiter->State == nullptr || waiter->WaiterIndex >= 2)
+			return;
+		auto& state = *waiter->State;
+		const UINTN index = waiter->WaiterIndex;
+		state.JoinStatus[index] = Kernel::System::Processes::ThreadManager::Join(state.TargetId);
+		if (state.JoinStatus[index] == Kernel::System::Processes::ThreadManagerStatus::Success)
+			state.TargetReleaseStatus[index] = Kernel::System::Processes::ThreadManager::Release(state.TargetId);
+	}
+
+	void MultiJoinTargetDiagnosticEntry(VOID_PTR argument)
+	{
+		auto* state = static_cast<MultiJoinDiagnosticState*>(argument);
+		if (state == nullptr)
+			return;
+		for (UINTN attempt = 0; attempt < Kernel::System::Processes::ThreadManager::MaximumThreadCount * 4;
+			++attempt)
+		{
+			BOOLEAN bothBlocked = TRUE;
+			for (const Kernel::System::Processes::KernelThreadId waiterId : state->WaiterIds)
+			{
+				Kernel::System::Processes::KernelThreadInformation information{};
+				if (waiterId == 0 || Kernel::System::Processes::ThreadManager::GetInformation(
+					waiterId, &information) != Kernel::System::Processes::ThreadManagerStatus::Success ||
+					information.State != Kernel::System::Processes::KernelThreadState::Blocked)
+					bothBlocked = FALSE;
+			}
+			if (bothBlocked)
+			{
+				state->BothWaitersBlocked = TRUE;
+				return;
+			}
+			if (Kernel::System::Processes::ThreadManager::Yield() !=
+				Kernel::System::Processes::ThreadManagerStatus::Success)
+				return;
+		}
 	}
 
 	constexpr UINTN WorkQueueGateCount = 2;
@@ -920,7 +984,7 @@ namespace
 			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.FaultStatus));
 			WriteDiagnosticText(console, u8" fault-point/prestate/current-match/async=");
 			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.FaultPoint));
-			WriteDiagnosticText(console, u8"/");
+		 WriteDiagnosticText(console, u8"/");
 			WriteDiagnosticHex64(console, static_cast<UINT64>(faultedThreadInfo.StateBeforeFault));
 			WriteDiagnosticText(console, u8"/");
 			WriteDiagnosticHex64(console, faultedThreadInfo.CurrentThreadMatched ? 1 : 0);
@@ -1015,7 +1079,8 @@ namespace
 	}
 }
 
-BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedStatePassed)
+BOOLEAN RunThreadManagerDiagnostics(Console& console, UINT64 userAddressBase,
+	BOOLEAN& threadExtendedStatePassed)
 {
 	using namespace Kernel::System::Processes;
 	using Kernel::System::Processes::ThreadManager;
@@ -1034,6 +1099,13 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 	const ThreadManagerStatus secondCreateStatus = firstCreateStatus == ThreadManagerStatus::Success
 		? ThreadManager::CreateKernelThread(&CooperativeThreadDiagnosticEntry, &secondState, &secondId)
 		: firstCreateStatus;
+	KernelThreadInformation firstPreRunInformation{};
+	const ThreadManagerStatus firstPreRunInformationStatus = firstId != 0
+		? ThreadManager::GetInformation(firstId, &firstPreRunInformation) : firstCreateStatus;
+	const BOOLEAN kernelCallbackClassified = firstPreRunInformationStatus == ThreadManagerStatus::Success &&
+		firstPreRunInformation.ExecutionClass == ThreadExecutionClass::KernelCallback;
+	WriteResult(console, u8"kernel callbacks retain kernel execution classification",
+		kernelCallbackClassified ? u8"PASS" : u8"FAIL");
 	BOOLEAN guardedStacksPassed = TRUE;
 #if defined(KERNEL_ARCH_X64)
 	KernelThreadStackBoundsForTesting stackBounds[2]{};
@@ -1119,7 +1191,7 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 		ThreadManagerStatus::InvalidState;
 	const ThreadManagerStatus secondRelease = secondTerminated ? ThreadManager::Release(secondId) :
 		ThreadManagerStatus::InvalidState;
-	const BOOLEAN yieldPassed = guardedStacksPassed && stacksReleased && schedulerStackGuarded &&
+	const BOOLEAN yieldPassed = kernelCallbackClassified && guardedStacksPassed && stacksReleased && schedulerStackGuarded &&
 		firstCreateStatus == ThreadManagerStatus::Success && secondCreateStatus == ThreadManagerStatus::Success &&
 		runStatus == ThreadManagerStatus::Success && firstTerminated && secondTerminated &&
 		firstState.EntryCount == 1 && firstState.ResumeCount == 1 && secondState.EntryCount == 1 &&
@@ -1174,7 +1246,7 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 		? ThreadManager::Run() : signalerCreate;
 	KernelThreadInformation waiterInfo[2]{}, signalerInfo{};
 	const ThreadManagerStatus waiterInfoStatus = waiterIds[0] ? ThreadManager::GetInformation(waiterIds[0], &waiterInfo[0]) : waiterCreate;
-	const ThreadManagerStatus secondWaiterInfoStatus = waiterIds[1] ? ThreadManager::GetInformation(waiterIds[1], &waiterInfo[1]) : secondWaiterCreate;
+	const ThreadManagerStatus secondWaiterInfoStatus = waiterIds[1] ? ThreadManager::GetInformation(waiterIds[1], &waiterInfo[1]) : secondCreateStatus;
 	const ThreadManagerStatus signalerInfoStatus = signalerId ? ThreadManager::GetInformation(signalerId, &signalerInfo) : signalerCreate;
 	const BOOLEAN waitersDone = waiterInfoStatus == ThreadManagerStatus::Success && waiterInfo[0].State == KernelThreadState::Terminated &&
 		secondWaiterInfoStatus == ThreadManagerStatus::Success && waiterInfo[1].State == KernelThreadState::Terminated;
@@ -1207,32 +1279,114 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 		preSignaledRelease == ThreadManagerStatus::Success;
 	WriteResult(console, u8"event wait and scheduler wakeup", eventPassed ? u8"PASS" : u8"FAIL");
 
-	struct JoinState { KernelThreadId TargetId = 0; ThreadManagerStatus JoinStatus = ThreadManagerStatus::InvalidState;
-		ThreadManagerStatus YieldStatus = ThreadManagerStatus::InvalidState; UINTN TargetCount = 0; UINTN JoinCount = 0; };
-	const auto targetEntry = [](VOID_PTR argument) { auto* state = static_cast<JoinState*>(argument);
-		if (state) { state->YieldStatus = ThreadManager::Yield(); ++state->TargetCount; } };
-	const auto joinerEntry = [](VOID_PTR argument) { auto* state = static_cast<JoinState*>(argument);
-		if (state && state->TargetId != 0) { state->JoinStatus = ThreadManager::Join(state->TargetId);
-			if (state->JoinStatus == ThreadManagerStatus::Success) ++state->JoinCount; } };
-	JoinState joinState{};
-	KernelThreadId joinerId = 0, targetId = 0;
-	const ThreadManagerStatus joinerCreate = ThreadManager::CreateKernelThread(joinerEntry, &joinState, &joinerId);
-	const ThreadManagerStatus targetCreate = joinerCreate == ThreadManagerStatus::Success
-		? ThreadManager::CreateKernelThread(targetEntry, &joinState, &targetId) : joinerCreate;
+	struct JoinState
+	{
+		KernelThreadId TargetId = 0;
+		ThreadManagerStatus JoinStatus = ThreadManagerStatus::InvalidState;
+		ThreadManagerStatus YieldStatus = ThreadManagerStatus::InvalidState;
+		UINTN TargetCount = 0;
+		UINTN JoinCount = 0;
+	};
+	const auto targetEntry = [](VOID_PTR argument)
+	{
+		auto* state = static_cast<JoinState*>(argument);
+		if (state != nullptr)
+		{
+			state->YieldStatus = ThreadManager::Yield();
+			++state->TargetCount;
+		}
+	};
+	const auto joinerEntry = [](VOID_PTR argument)
+	{
+		auto* state = static_cast<JoinState*>(argument);
+		if (state != nullptr && state->TargetId != 0)
+		{
+			state->JoinStatus = ThreadManager::Join(state->TargetId);
+			if (state->JoinStatus == ThreadManagerStatus::Success)
+				++state->JoinCount;
+		}
+	};
+	JoinState singleJoinState{};
+	KernelThreadId joinerId = 0;
+	KernelThreadId singleTargetId = 0;
+	const ThreadManagerStatus joinerCreate = ThreadManager::CreateKernelThread(
+		joinerEntry, &singleJoinState, &joinerId);
+	const ThreadManagerStatus singleTargetCreate = joinerCreate == ThreadManagerStatus::Success
+		? ThreadManager::CreateKernelThread(targetEntry, &singleJoinState, &singleTargetId) : joinerCreate;
+	singleJoinState.TargetId = singleTargetId;
+	const ThreadManagerStatus singleJoinRun = joinerCreate == ThreadManagerStatus::Success
+		? ThreadManager::Run() : joinerCreate;
+	KernelThreadInformation joinerInfo{};
+	KernelThreadInformation singleTargetInfo{};
+	const ThreadManagerStatus joinerInfoStatus = joinerId != 0
+		? ThreadManager::GetInformation(joinerId, &joinerInfo) : joinerCreate;
+	const ThreadManagerStatus singleTargetInfoStatus = singleTargetId != 0
+		? ThreadManager::GetInformation(singleTargetId, &singleTargetInfo) : singleTargetCreate;
+	const BOOLEAN joinerDone = joinerInfoStatus == ThreadManagerStatus::Success &&
+		joinerInfo.State == KernelThreadState::Terminated;
+	const BOOLEAN singleTargetDone = singleTargetInfoStatus == ThreadManagerStatus::Success &&
+		singleTargetInfo.State == KernelThreadState::Terminated;
+	const ThreadManagerStatus joinerRelease = joinerDone
+		? ThreadManager::Release(joinerId) : ThreadManagerStatus::InvalidState;
+	const ThreadManagerStatus singleTargetRelease = singleTargetDone
+		? ThreadManager::Release(singleTargetId) : ThreadManagerStatus::InvalidState;
+	const BOOLEAN singleJoinPassed = joinerCreate == ThreadManagerStatus::Success &&
+		singleTargetCreate == ThreadManagerStatus::Success && singleJoinRun == ThreadManagerStatus::Success &&
+		joinerDone && singleTargetDone && singleJoinState.YieldStatus == ThreadManagerStatus::Success &&
+		singleJoinState.JoinStatus == ThreadManagerStatus::Success && singleJoinState.TargetCount == 1 &&
+		singleJoinState.JoinCount == 1 && joinerRelease == ThreadManagerStatus::Success &&
+		singleTargetRelease == ThreadManagerStatus::Success;
+	WriteResult(console, u8"thread join waits for target completion",
+		singleJoinPassed ? u8"PASS" : u8"FAIL");
+
+	MultiJoinDiagnosticState joinState{};
+	KernelThreadId targetId = 0;
+	const ThreadManagerStatus targetCreate = ThreadManager::CreateKernelThread(
+		&MultiJoinTargetDiagnosticEntry, &joinState, &targetId);
 	joinState.TargetId = targetId;
-	const ThreadManagerStatus joinRun = joinerCreate == ThreadManagerStatus::Success ? ThreadManager::Run() : joinerCreate;
-	KernelThreadInformation joinerInfo{}, targetInfo{};
-	const ThreadManagerStatus joinerInfoStatus = joinerId ? ThreadManager::GetInformation(joinerId, &joinerInfo) : joinerCreate;
-	const ThreadManagerStatus targetInfoStatus = targetId ? ThreadManager::GetInformation(targetId, &targetInfo) : targetCreate;
-	const BOOLEAN joinerDone = joinerInfoStatus == ThreadManagerStatus::Success && joinerInfo.State == KernelThreadState::Terminated;
-	const BOOLEAN targetDone = targetInfoStatus == ThreadManagerStatus::Success && targetInfo.State == KernelThreadState::Terminated;
-	const ThreadManagerStatus joinerRelease = joinerDone ? ThreadManager::Release(joinerId) : ThreadManagerStatus::InvalidState;
-	const ThreadManagerStatus targetRelease = targetDone ? ThreadManager::Release(targetId) : ThreadManagerStatus::InvalidState;
-	const BOOLEAN joinPassed = joinerCreate == ThreadManagerStatus::Success && targetCreate == ThreadManagerStatus::Success &&
-		joinRun == ThreadManagerStatus::Success && joinerDone && targetDone && joinState.YieldStatus == ThreadManagerStatus::Success &&
-		joinState.JoinStatus == ThreadManagerStatus::Success && joinState.TargetCount == 1 && joinState.JoinCount == 1 &&
-		joinerRelease == ThreadManagerStatus::Success && targetRelease == ThreadManagerStatus::Success;
-	WriteResult(console, u8"thread join waits for target completion", joinPassed ? u8"PASS" : u8"FAIL");
+	MultiJoinWaiterArgument joinArguments[2] = { { &joinState, 0 }, { &joinState, 1 } };
+	const ThreadManagerStatus firstJoinerCreate = targetCreate == ThreadManagerStatus::Success
+		? ThreadManager::CreateKernelThread(&MultiJoinWaiterDiagnosticEntry, &joinArguments[0],
+			&joinState.WaiterIds[0]) : targetCreate;
+	const ThreadManagerStatus secondJoinerCreate = firstJoinerCreate == ThreadManagerStatus::Success
+		? ThreadManager::CreateKernelThread(&MultiJoinWaiterDiagnosticEntry, &joinArguments[1],
+			&joinState.WaiterIds[1]) : firstJoinerCreate;
+	const ThreadManagerStatus joinRun = secondJoinerCreate == ThreadManagerStatus::Success
+		? ThreadManager::Run() : secondJoinerCreate;
+	KernelThreadInformation joinerInformation[2]{};
+	BOOLEAN joinersDone = TRUE;
+	for (UINTN index = 0; index < 2; ++index)
+	{
+		const ThreadManagerStatus informationStatus = joinState.WaiterIds[index] != 0
+			? ThreadManager::GetInformation(joinState.WaiterIds[index], &joinerInformation[index])
+			: ThreadManagerStatus::InvalidThread;
+		joinersDone = joinersDone && informationStatus == ThreadManagerStatus::Success &&
+			joinerInformation[index].State == KernelThreadState::Terminated;
+	}
+	KernelThreadInformation targetInformation{};
+	const ThreadManagerStatus targetInformationStatus = targetId != 0
+		? ThreadManager::GetInformation(targetId, &targetInformation) : targetCreate;
+	const BOOLEAN targetReclaimedByJoiner = targetInformationStatus == ThreadManagerStatus::InvalidThread;
+	if (targetInformationStatus == ThreadManagerStatus::Success &&
+		targetInformation.State == KernelThreadState::Terminated)
+		ThreadManager::Release(targetId);
+	BOOLEAN joinersReleased = joinersDone;
+	for (const KernelThreadId waiterId : joinState.WaiterIds)
+		joinersReleased = waiterId != 0 && ThreadManager::Release(waiterId) == ThreadManagerStatus::Success &&
+			joinersReleased;
+	const BOOLEAN onePrematureReleaseRejected =
+		(joinState.TargetReleaseStatus[0] == ThreadManagerStatus::InvalidState &&
+			joinState.TargetReleaseStatus[1] == ThreadManagerStatus::Success) ||
+		(joinState.TargetReleaseStatus[1] == ThreadManagerStatus::InvalidState &&
+			joinState.TargetReleaseStatus[0] == ThreadManagerStatus::Success);
+	const BOOLEAN joinPassed = targetCreate == ThreadManagerStatus::Success &&
+		firstJoinerCreate == ThreadManagerStatus::Success && secondJoinerCreate == ThreadManagerStatus::Success &&
+		joinRun == ThreadManagerStatus::Success && joinState.BothWaitersBlocked && joinersDone &&
+		joinState.JoinStatus[0] == ThreadManagerStatus::Success &&
+		joinState.JoinStatus[1] == ThreadManagerStatus::Success && onePrematureReleaseRejected &&
+		targetReclaimedByJoiner && joinersReleased;
+	WriteResult(console, u8"thread join wakes multiple waiters and prevents premature reclamation",
+		joinPassed ? u8"PASS" : u8"FAIL");
 
 	const ProcessCreateRequest processRequest = { ProcessEnvironment::UserMode, SyscallAbi::NativeMyOS,
 		0, 0x4D4F5341524D3634ULL, nullptr, 0 };
@@ -1267,6 +1421,317 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 		processThreadRelease == ThreadManagerStatus::Success && processDestroy == ProcessStatus::Success;
 	WriteResult(console, u8"process-bound thread identity and address-space restore",
 		processThreadPassed ? u8"PASS" : u8"FAIL");
+
+	const UINT64 userContextInstructionAddress = userAddressBase + 0x1000;
+	const UINT64 userContextStackAddress = userAddressBase + 0x3000;
+	const UINT64 userContextSecondStackAddress = userContextStackAddress + Kernel::Memory::VirtualMemoryPageSize;
+	const UINT32 userContextReadAccess = static_cast<UINT32>(MemoryMapAccess::Read);
+	const CapabilityRequest userContextRequests[] = {
+		{ CapabilityType::MemoryMap, userContextInstructionAddress,
+			userContextReadAccess | static_cast<UINT32>(MemoryMapAccess::Execute) },
+		{ CapabilityType::MemoryMap, userContextStackAddress,
+			userContextReadAccess | static_cast<UINT32>(MemoryMapAccess::Write) },
+		{ CapabilityType::MemoryMap, userContextSecondStackAddress,
+			userContextReadAccess | static_cast<UINT32>(MemoryMapAccess::Write) }
+	};
+	Kernel::System::Time::MonotonicClockReading userContextClock{};
+	UINT64 userContextGrantExpiryTicks = 0;
+	const BOOLEAN userContextClockAvailable = Kernel::System::Time::KernelClock::ReadMonotonicClock(
+		&userContextClock) == Kernel::System::Time::MonotonicClockStatus::Success &&
+		Kernel::System::Time::KernelClock::ComputeDeadlineTicks(userContextClock, 60000,
+			&userContextGrantExpiryTicks) == Kernel::System::Time::MonotonicClockStatus::Success;
+	BOOLEAN ungrantedContextRangeDenied = FALSE;
+	BOOLEAN partiallyGrantedContextRangeDenied = FALSE;
+	auto createUserContextProcess = [&](ProcessId& processId,
+		Kernel::Memory::UserMemoryRange& userStackRange,
+		Kernel::Memory::VirtualMemoryStatus& memoryStatus, BOOLEAN& instructionMapped) -> BOOLEAN
+	{
+		const ProcessCreateRequest request = { ProcessEnvironment::UserMode, SyscallAbi::NativeMyOS,
+			0, 0x5330355543545801ULL, userContextRequests,
+			sizeof(userContextRequests) / sizeof(userContextRequests[0]) };
+		if (ProcessManager::Create(request, &processId) != ProcessStatus::Success)
+			return FALSE;
+
+		const ProcessStatus ungrantedCommitStatus = ProcessManager::CommitUserRange(processId,
+			userContextStackAddress, Kernel::Memory::VirtualMemoryPageSize * 2,
+			Kernel::Memory::PagePermissions::Writable, userStackRange, &memoryStatus);
+		ungrantedContextRangeDenied = ungrantedCommitStatus == ProcessStatus::CapabilityDenied &&
+			!userStackRange.IsValid();
+		if (!userContextClockAvailable || !ungrantedContextRangeDenied)
+			return FALSE;
+
+		for (UINTN index = 0; index < 2; ++index)
+		{
+			CapabilityGrantId grantId = 0;
+			if (SecurityManager::GrantCapability(processId, userContextRequests[index], userContextGrantExpiryTicks,
+				&grantId) != SecurityStatus::Success || grantId == 0)
+				return FALSE;
+		}
+		const ProcessStatus partialGrantCommitStatus = ProcessManager::CommitUserRange(processId,
+			userContextStackAddress, Kernel::Memory::VirtualMemoryPageSize * 2,
+			Kernel::Memory::PagePermissions::Writable, userStackRange, &memoryStatus);
+		partiallyGrantedContextRangeDenied = partialGrantCommitStatus == ProcessStatus::CapabilityDenied &&
+			!userStackRange.IsValid();
+		if (!partiallyGrantedContextRangeDenied)
+			return FALSE;
+		CapabilityGrantId secondStackGrantId = 0;
+		if (SecurityManager::GrantCapability(processId, userContextRequests[2], userContextGrantExpiryTicks,
+			&secondStackGrantId) != SecurityStatus::Success || secondStackGrantId == 0)
+			return FALSE;
+
+		Kernel::Memory::UserPage instructionPage;
+		if (Kernel::Memory::PageAllocator::AllocateUserPage(instructionPage) !=
+			Kernel::Memory::Status::Success)
+			return FALSE;
+		const ProcessStatus instructionMapStatus = ProcessManager::MapUserPage(processId,
+			userContextInstructionAddress, static_cast<Kernel::Memory::UserPage&&>(instructionPage),
+			Kernel::Memory::PagePermissions::Executable, &memoryStatus);
+		if (instructionMapStatus != ProcessStatus::Success ||
+			memoryStatus != Kernel::Memory::VirtualMemoryStatus::Success)
+		{
+			if (instructionPage.IsValid() && instructionPage.Release() != Kernel::Memory::Status::Success)
+				return FALSE;
+			return FALSE;
+		}
+		instructionMapped = TRUE;
+
+		const ProcessStatus stackCommitStatus = ProcessManager::CommitUserRange(processId,
+			userContextStackAddress, Kernel::Memory::VirtualMemoryPageSize * 2,
+			Kernel::Memory::PagePermissions::Writable, userStackRange, &memoryStatus);
+		return stackCommitStatus == ProcessStatus::Success &&
+			memoryStatus == Kernel::Memory::VirtualMemoryStatus::Success && userStackRange.IsValid();
+	};
+	auto cleanupUserContextProcess = [&](ProcessId processId,
+		Kernel::Memory::UserMemoryRange& userStackRange, BOOLEAN instructionMapped) -> BOOLEAN
+	{
+		Kernel::Memory::VirtualMemoryStatus memoryStatus = Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+		BOOLEAN stackDecommitted = !userStackRange.IsValid();
+		if (userStackRange.IsValid())
+		{
+			const ProcessStatus status = ProcessManager::DecommitUserRange(processId, userStackRange,
+				&memoryStatus);
+			stackDecommitted = status == ProcessStatus::Success &&
+				memoryStatus == Kernel::Memory::VirtualMemoryStatus::Success && !userStackRange.IsValid();
+		}
+		BOOLEAN instructionUnmapped = !instructionMapped;
+		if (instructionMapped)
+		{
+			const ProcessStatus status = ProcessManager::UnmapUserPage(processId,
+				userContextInstructionAddress, &memoryStatus);
+			instructionUnmapped = status == ProcessStatus::Success &&
+				memoryStatus == Kernel::Memory::VirtualMemoryStatus::Success;
+		}
+		const ProcessStatus destroyStatus = ProcessManager::Destroy(processId);
+		return stackDecommitted && instructionUnmapped && destroyStatus == ProcessStatus::Success;
+	};
+
+	ProcessId preparedContextProcessId = 0;
+	Kernel::Memory::UserMemoryRange preparedContextStackRange;
+	BOOLEAN preparedContextInstructionMapped = FALSE;
+	Kernel::Memory::VirtualMemoryStatus preparedContextMemoryStatus =
+		Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+	const BOOLEAN preparedContextSetup = userAddressBase != 0 && createUserContextProcess(
+		preparedContextProcessId, preparedContextStackRange, preparedContextMemoryStatus,
+		preparedContextInstructionMapped);
+	PreparedUserThreadContext preparedUserContext{};
+	const ThreadManagerStatus prepareUserContextStatus = preparedContextSetup
+		? ThreadManager::PrepareUserThreadContext(preparedContextProcessId, userContextInstructionAddress,
+		preparedContextStackRange, userContextSecondStackAddress + Kernel::Memory::VirtualMemoryPageSize,
+			&preparedUserContext)
+		: ThreadManagerStatus::InvalidState;
+	const BOOLEAN preparedOwnershipRetained = prepareUserContextStatus == ThreadManagerStatus::Success &&
+		preparedUserContext.IsPrepared() &&
+		preparedUserContext.GetOwningProcessId() == preparedContextProcessId &&
+		preparedUserContext.GetUserInstructionAddress() == userContextInstructionAddress &&
+		preparedUserContext.GetUserStackBaseAddress() == userContextStackAddress &&
+		preparedUserContext.GetUserStackSizeBytes() == Kernel::Memory::VirtualMemoryPageSize * 2 &&
+		preparedUserContext.GetInitialUserStackPointer() ==
+			userContextSecondStackAddress + Kernel::Memory::VirtualMemoryPageSize &&
+		preparedUserContext.HasKernelExecutionStackResourcesForTesting() &&
+		preparedUserContext.GetKernelStackExecutionContextReferencesForTesting() == 1 &&
+		preparedUserContext.HasRetainedProcessReferenceForTesting();
+	const ProcessStatus destroyPreparedContextProcessStatus = preparedContextSetup &&
+		preparedUserContext.IsPrepared()
+			? ProcessManager::Destroy(preparedContextProcessId) : ProcessStatus::InvalidProcess;
+	const ThreadManagerStatus preparedContextStartStatus = preparedUserContext.IsPrepared()
+		? ThreadManager::StartUserThreadContext(preparedUserContext) : ThreadManagerStatus::InvalidState;
+	const ThreadManagerStatus preparedContextReleaseStatus = preparedUserContext.IsPrepared()
+		? ThreadManager::ReleasePreparedUserThreadContext(preparedUserContext)
+		: ThreadManagerStatus::InvalidState;
+	const BOOLEAN preparedOwnershipReleased = preparedContextReleaseStatus == ThreadManagerStatus::Success &&
+		!preparedUserContext.IsPrepared() && !preparedUserContext.HasKernelExecutionStackResourcesForTesting() &&
+		preparedUserContext.GetKernelStackExecutionContextReferencesForTesting() == 0 &&
+		!preparedUserContext.HasRetainedProcessReferenceForTesting();
+	const BOOLEAN preparedContextCleanup = preparedContextProcessId != 0 && cleanupUserContextProcess(
+		preparedContextProcessId, preparedContextStackRange, preparedContextInstructionMapped);
+	const BOOLEAN preparedContextPassed = ungrantedContextRangeDenied && preparedOwnershipRetained &&
+		destroyPreparedContextProcessStatus == ProcessStatus::ProcessHasThreads &&
+		preparedContextStartStatus == ThreadManagerStatus::InvalidExecutionContext &&
+		preparedOwnershipReleased && preparedContextCleanup;
+	WriteResult(console, u8"prepared user context retains and releases process and stack ownership",
+		preparedContextPassed ? u8"PASS" : u8"FAIL");
+	WriteResult(console, u8"prepared user contexts remain non-runnable until U03",
+		preparedContextStartStatus == ThreadManagerStatus::InvalidExecutionContext ? u8"PASS" : u8"FAIL");
+
+	ProcessId allocationFailureProcessId = 0;
+	Kernel::Memory::UserMemoryRange allocationFailureStackRange;
+	BOOLEAN allocationFailureInstructionMapped = FALSE;
+	Kernel::Memory::VirtualMemoryStatus allocationFailureMemoryStatus =
+		Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+	const BOOLEAN allocationFailureSetup = createUserContextProcess(allocationFailureProcessId,
+		allocationFailureStackRange, allocationFailureMemoryStatus, allocationFailureInstructionMapped);
+	const ThreadManagerStatus allocationFailureArmed = allocationFailureSetup
+		? ThreadManager::FailNextStackAllocationForTesting() : ThreadManagerStatus::InvalidState;
+	PreparedUserThreadContext allocationFailureContext{};
+	const ThreadManagerStatus allocationFailurePrepareStatus = allocationFailureArmed ==
+		ThreadManagerStatus::Success
+		? ThreadManager::PrepareUserThreadContext(allocationFailureProcessId, userContextInstructionAddress,
+			allocationFailureStackRange, userContextSecondStackAddress + Kernel::Memory::VirtualMemoryPageSize,
+			&allocationFailureContext)
+		: allocationFailureArmed;
+	const BOOLEAN allocationFailureResourcesReleased =
+		!allocationFailureContext.IsPrepared() &&
+		!allocationFailureContext.HasKernelExecutionStackResourcesForTesting() &&
+		allocationFailureContext.GetKernelStackExecutionContextReferencesForTesting() == 0 &&
+		!allocationFailureContext.HasRetainedProcessReferenceForTesting();
+	const BOOLEAN allocationFailureCleanup = allocationFailureProcessId != 0 && cleanupUserContextProcess(
+		allocationFailureProcessId, allocationFailureStackRange, allocationFailureInstructionMapped);
+	const BOOLEAN preparedContextAllocationRollbackPassed = allocationFailureSetup &&
+		allocationFailureArmed == ThreadManagerStatus::Success &&
+		allocationFailurePrepareStatus == ThreadManagerStatus::OutOfMemory &&
+		allocationFailureResourcesReleased && allocationFailureCleanup;
+	WriteResult(console, u8"prepared user context stack allocation failure rolls back ownership",
+		preparedContextAllocationRollbackPassed ? u8"PASS" : u8"FAIL");
+
+	ProcessId contextFailureProcessId = 0;
+	Kernel::Memory::UserMemoryRange contextFailureStackRange;
+	BOOLEAN contextFailureInstructionMapped = FALSE;
+	Kernel::Memory::VirtualMemoryStatus contextFailureMemoryStatus =
+		Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+	const BOOLEAN contextFailureSetup = createUserContextProcess(contextFailureProcessId,
+		contextFailureStackRange, contextFailureMemoryStatus, contextFailureInstructionMapped);
+	const ThreadManagerStatus preparedContextFailureArmed = contextFailureSetup
+		? ThreadManager::FailNextContextInitializationForTesting() : ThreadManagerStatus::InvalidState;
+	PreparedUserThreadContext contextFailureContext{};
+	const ThreadManagerStatus contextFailurePrepareStatus = preparedContextFailureArmed ==
+		ThreadManagerStatus::Success
+		? ThreadManager::PrepareUserThreadContext(contextFailureProcessId, userContextInstructionAddress,
+			contextFailureStackRange, userContextSecondStackAddress + Kernel::Memory::VirtualMemoryPageSize,
+			&contextFailureContext)
+		: preparedContextFailureArmed;
+	const BOOLEAN contextFailureResourcesReleased = !contextFailureContext.IsPrepared() &&
+		!contextFailureContext.HasKernelExecutionStackResourcesForTesting() &&
+		contextFailureContext.GetKernelStackExecutionContextReferencesForTesting() == 0 &&
+		!contextFailureContext.HasRetainedProcessReferenceForTesting();
+	const BOOLEAN contextFailureCleanup = contextFailureProcessId != 0 && cleanupUserContextProcess(
+		contextFailureProcessId, contextFailureStackRange, contextFailureInstructionMapped);
+	const BOOLEAN preparedContextInitializationRollbackPassed = contextFailureSetup &&
+		preparedContextFailureArmed == ThreadManagerStatus::Success &&
+		contextFailurePrepareStatus == ThreadManagerStatus::ContextFailure &&
+		contextFailureResourcesReleased && contextFailureCleanup;
+	WriteResult(console, u8"process user-range commit requires exact requested and granted page capabilities",
+		ungrantedContextRangeDenied && partiallyGrantedContextRangeDenied && preparedContextSetup &&
+		allocationFailureSetup && contextFailureSetup
+			? u8"PASS" : u8"FAIL");
+	WriteResult(console, u8"prepared user context initialization failure releases retained stack and process",
+		preparedContextInitializationRollbackPassed ? u8"PASS" : u8"FAIL");
+
+	const ProcessCreateRequest userContextProcessRequest = { ProcessEnvironment::UserMode,
+		SyscallAbi::NativeMyOS, 0, 0x5330355543545802ULL, nullptr, 0 };
+	ProcessId userContextProcessId = 0;
+	const ProcessStatus userContextProcessCreate = ProcessManager::Create(
+		userContextProcessRequest, &userContextProcessId);
+	Kernel::Memory::AddressSpace foreignStackAddressSpace;
+	const Kernel::Memory::VirtualMemoryStatus foreignAddressSpaceStatus =
+		Kernel::Memory::VirtualMemoryManager::CreateAddressSpace(foreignStackAddressSpace);
+	Kernel::Memory::UserMemoryRange foreignUserStackRange;
+	const UINT64 foreignStackBase = foreignStackAddressSpace.GetUserAddressBase();
+	const Kernel::Memory::VirtualMemoryStatus foreignStackCommitStatus =
+		foreignAddressSpaceStatus == Kernel::Memory::VirtualMemoryStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::CommitUserRange(foreignStackAddressSpace,
+				foreignStackBase, Kernel::Memory::VirtualMemoryPageSize,
+				Kernel::Memory::PagePermissions::Writable, foreignUserStackRange)
+			: Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+	PreparedUserThreadContext rejectedUserContext{};
+	const ThreadManagerStatus kernelInstructionStatus = userContextProcessCreate == ProcessStatus::Success &&
+		foreignStackCommitStatus == Kernel::Memory::VirtualMemoryStatus::Success
+		? ThreadManager::PrepareUserThreadContext(userContextProcessId, ~static_cast<UINT64>(0),
+			foreignUserStackRange, foreignStackBase + Kernel::Memory::VirtualMemoryPageSize,
+			&rejectedUserContext) : ThreadManagerStatus::InvalidState;
+	const ThreadManagerStatus foreignStackOwnerStatus = kernelInstructionStatus ==
+		ThreadManagerStatus::InvalidExecutionContext
+		? ThreadManager::PrepareUserThreadContext(userContextProcessId, foreignStackBase,
+			foreignUserStackRange, foreignStackBase + Kernel::Memory::VirtualMemoryPageSize,
+			&rejectedUserContext) : kernelInstructionStatus;
+	Kernel::Memory::UserMemoryRange invalidUserStackRange;
+	const ThreadManagerStatus invalidUserStackStatus = foreignStackOwnerStatus ==
+		ThreadManagerStatus::InvalidExecutionContext
+		? ThreadManager::PrepareUserThreadContext(userContextProcessId, foreignStackBase,
+			invalidUserStackRange, 0, &rejectedUserContext) : foreignStackOwnerStatus;
+	const ThreadManagerStatus invalidUserProcessStatus = ThreadManager::PrepareUserThreadContext(0,
+		foreignStackBase, foreignUserStackRange, foreignStackBase + Kernel::Memory::VirtualMemoryPageSize,
+		&rejectedUserContext);
+	const ThreadManagerStatus disabledUserStartStatus = ThreadManager::StartUserThreadContext(rejectedUserContext);
+	WriteResult(console, u8"prepared user contexts remain non-runnable until U03",
+		disabledUserStartStatus == ThreadManagerStatus::InvalidExecutionContext ? u8"PASS" : u8"FAIL");
+	const ThreadManagerStatus emptyUserContextReleaseStatus =
+		ThreadManager::ReleasePreparedUserThreadContext(rejectedUserContext);
+	const ProcessStatus userContextProcessDestroy = userContextProcessCreate == ProcessStatus::Success
+		? ProcessManager::Destroy(userContextProcessId) : userContextProcessCreate;
+	const Kernel::Memory::VirtualMemoryStatus foreignStackDecommitStatus = foreignUserStackRange.IsValid()
+		? Kernel::Memory::VirtualMemoryManager::DecommitUserRange(foreignStackAddressSpace,
+			foreignUserStackRange) : Kernel::Memory::VirtualMemoryStatus::InvalidParameters;
+	const Kernel::Memory::VirtualMemoryStatus foreignAddressSpaceDestroyStatus =
+		foreignStackAddressSpace.IsInitialized() && foreignStackDecommitStatus ==
+			Kernel::Memory::VirtualMemoryStatus::Success
+			? Kernel::Memory::VirtualMemoryManager::DestroyAddressSpace(foreignStackAddressSpace)
+			: foreignStackDecommitStatus;
+	const BOOLEAN invalidUserContextPassed = userContextProcessCreate == ProcessStatus::Success &&
+		foreignAddressSpaceStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+		foreignStackCommitStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+		kernelInstructionStatus == ThreadManagerStatus::InvalidExecutionContext &&
+		foreignStackOwnerStatus == ThreadManagerStatus::InvalidExecutionContext &&
+		invalidUserStackStatus == ThreadManagerStatus::InvalidExecutionContext &&
+		invalidUserProcessStatus == ThreadManagerStatus::InvalidProcess &&
+		disabledUserStartStatus == ThreadManagerStatus::InvalidExecutionContext &&
+		emptyUserContextReleaseStatus == ThreadManagerStatus::InvalidState &&
+		!rejectedUserContext.IsPrepared() && rejectedUserContext.GetOwningProcessId() == 0 &&
+		rejectedUserContext.GetExecutionClass() == ThreadExecutionClass::Unclassified &&
+		userContextProcessDestroy == ProcessStatus::Success &&
+		foreignStackDecommitStatus == Kernel::Memory::VirtualMemoryStatus::Success &&
+		foreignAddressSpaceDestroyStatus == Kernel::Memory::VirtualMemoryStatus::Success;
+	WriteResult(console, u8"invalid user context addresses, stack ownership, and process identity are rejected",
+		invalidUserContextPassed ? u8"PASS" : u8"FAIL");
+
+	BOOLEAN nativeUserReturnStatePassed = FALSE;
+#if defined(KERNEL_ARCH_X64)
+	Kernel::System::Architecture::CpuUserReturnContextX64 nativeUserReturnContext{};
+	const auto nativeUserReturnStatus = Kernel::System::Architecture::CpuArchitecture::InitializeUserReturnContext(
+		&nativeUserReturnContext, 0x1000, 0x8000);
+	const auto invalidNativeUserReturnStatus =
+		Kernel::System::Architecture::CpuArchitecture::InitializeUserReturnContext(
+			&nativeUserReturnContext, 0x1000, 0x8001);
+	nativeUserReturnStatePassed = nativeUserReturnStatus ==
+		Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+		invalidNativeUserReturnStatus == Kernel::System::Architecture::CpuArchitectureStatus::InvalidParameters &&
+		nativeUserReturnContext.InstructionPointer == 0x1000 &&
+		nativeUserReturnContext.StackPointer == 0x8000 && nativeUserReturnContext.Rflags == 0x2 &&
+		nativeUserReturnContext.CodeSelector == 0x23 && nativeUserReturnContext.StackSelector == 0x1B;
+#elif defined(KERNEL_ARCH_ARM64)
+	Kernel::System::Architecture::CpuUserReturnContextARM64 nativeUserReturnContext{};
+	const auto nativeUserReturnStatus = Kernel::System::Architecture::CpuArchitecture::InitializeUserReturnContext(
+		&nativeUserReturnContext, 0x1000, 0x8000);
+	const auto invalidNativeUserReturnStatus =
+		Kernel::System::Architecture::CpuArchitecture::InitializeUserReturnContext(
+			&nativeUserReturnContext, 0x1002, 0x8000);
+	nativeUserReturnStatePassed = nativeUserReturnStatus ==
+		Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+		invalidNativeUserReturnStatus == Kernel::System::Architecture::CpuArchitectureStatus::InvalidParameters &&
+		nativeUserReturnContext.ProgramCounter == 0x1000 &&
+		nativeUserReturnContext.StackPointer == 0x8000 && nativeUserReturnContext.Pstate == 0x3C0;
+#endif
+	WriteResult(console, u8"native user return metadata is aligned and privilege state is kernel-sanitized",
+		nativeUserReturnStatePassed ? u8"PASS" : u8"FAIL");
 
 	const ThreadManagerStatus stackFailureArmed = ThreadManager::FailNextStackAllocationForTesting();
 	KernelThreadId failedStackId = 1;
@@ -1326,7 +1791,8 @@ BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedSta
 		capacityPassed ? u8"PASS" : u8"FAIL");
 	const BOOLEAN workQueuePassed = RunKernelWorkQueueDiagnostics(console);
 	return schedulerStackRollbackPassed && yieldPassed && eventPassed && joinPassed &&
-		processThreadPassed && stackFailurePassed && contextFailurePassed && capacityPassed && workQueuePassed;
+		processThreadPassed && invalidUserContextPassed && nativeUserReturnStatePassed &&
+		stackFailurePassed && contextFailurePassed && capacityPassed && workQueuePassed;
 }
 
 }

@@ -70,7 +70,8 @@ namespace
 #endif
 		KernelThreadId Id = 0;
 		ProcessId OwningProcessId = 0;
-		KernelThreadId JoinerId = 0;
+		Kernel::System::Processes::ThreadExecutionClass ExecutionClass =
+			Kernel::System::Processes::ThreadExecutionClass::Unclassified;
 		KernelThreadId WaitingForId = 0;
 		KernelEvent* WaitingForEvent = nullptr;
 		UINT64 WakeDeadlineTicks = 0;
@@ -169,17 +170,19 @@ namespace
 		SchedulerRunResult = Kernel::System::Processes::ThreadManager::Run();
 	}
 
-	void WakeJoiner(KernelThread& target)
+	void WakeJoiners(KernelThread& target)
 	{
-		if (target.JoinerId == 0)
-			return;
-		KernelThread* joiner = FindThread(target.JoinerId);
-		if (joiner != nullptr && joiner->State == KernelThreadState::Blocked &&
-			joiner->WaitingForId == target.Id)
+		BOOLEAN wokeJoiner = FALSE;
+		for (KernelThread& joiner : Threads)
 		{
-			joiner->State = KernelThreadState::Ready;
-			Kernel::System::Synchronization::Preemption::RequestReschedule();
+			if (joiner.State == KernelThreadState::Blocked && joiner.WaitingForId == target.Id)
+			{
+				joiner.State = KernelThreadState::Ready;
+				wokeJoiner = TRUE;
+			}
 		}
+		if (wokeJoiner)
+			Kernel::System::Synchronization::Preemption::RequestReschedule();
 	}
 
 	ThreadManagerStatus GetSchedulingStatus()
@@ -457,6 +460,7 @@ namespace Kernel::System::Processes
 			thread->Entry = entry;
 			thread->Argument = argument;
 			thread->OwningProcessId = processId;
+			thread->ExecutionClass = Kernel::System::Processes::ThreadExecutionClass::KernelCallback;
 			thread->State = KernelThreadState::Creating;
 #if defined(_DEBUG)
 			injectStackAllocationFailure = FailNextStackAllocation;
@@ -548,6 +552,181 @@ namespace Kernel::System::Processes
 			return ThreadManagerStatus::UnsupportedArchitecture;
 		thread->State = KernelThreadState::Ready;
 		*threadId = thread->Id;
+		return ThreadManagerStatus::Success;
+#endif
+	}
+
+	ThreadManagerStatus ThreadManager::PrepareUserThreadContext(ProcessId processId,
+		UINT64 userInstructionAddress, const Kernel::Memory::UserMemoryRange& userStackRange,
+		UINT64 initialUserStackPointer, PreparedUserThreadContext* context)
+	{
+		if (context == nullptr)
+			return ThreadManagerStatus::InvalidParameters;
+		if (processId == 0)
+			return ThreadManagerStatus::InvalidProcess;
+		if (context->Prepared || context->ProcessReferenceRetained ||
+			context->KernelExecutionStack.HasResources() || context->StackExecutionContextRetained)
+			return ThreadManagerStatus::InvalidState;
+#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)userInstructionAddress;
+		(void)userStackRange;
+		(void)initialUserStackPointer;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+#else
+		const UINT64 stackBaseAddress = userStackRange.GetBaseAddress();
+		const UINTN stackSizeBytes = userStackRange.GetLogicalSizeBytes();
+		if (userInstructionAddress == 0 || !userStackRange.IsValid() || stackSizeBytes == 0 ||
+			stackSizeBytes > ~static_cast<UINT64>(0) - stackBaseAddress ||
+			initialUserStackPointer <= stackBaseAddress ||
+			initialUserStackPointer > stackBaseAddress + stackSizeBytes ||
+			(initialUserStackPointer & 0xF) != 0)
+			return ThreadManagerStatus::InvalidExecutionContext;
+#if defined(KERNEL_ARCH_ARM64)
+		if ((userInstructionAddress & 0x3) != 0)
+			return ThreadManagerStatus::InvalidExecutionContext;
+#endif
+
+		const ThreadManagerStatus allocationStatus = GetAllocationStatus();
+		if (allocationStatus != ThreadManagerStatus::Success)
+			return allocationStatus;
+		BOOLEAN injectStackAllocationFailure = FALSE;
+		BOOLEAN injectContextInitializationFailure = FALSE;
+		{
+			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
+			if (!lock.Acquired())
+				return ThreadManagerStatus::UnsupportedArchitecture;
+			if (!IsInitialized)
+				return ThreadManagerStatus::NotInitialized;
+#if defined(_DEBUG)
+			injectStackAllocationFailure = FailNextStackAllocation;
+			FailNextStackAllocation = FALSE;
+			injectContextInitializationFailure = FailNextContextInitialization;
+			FailNextContextInitialization = FALSE;
+#endif
+		}
+
+		const ProcessStatus referenceStatus = ProcessManager::AcquireThreadReference(processId);
+		if (referenceStatus != ProcessStatus::Success)
+			return TranslateProcessStatus(referenceStatus);
+		context->OwningProcessId = processId;
+		context->ProcessReferenceRetained = TRUE;
+
+		const ProcessStatus validationStatus = ProcessManager::ValidateUserThreadContext(
+			processId, userInstructionAddress, userStackRange);
+		if (validationStatus != ProcessStatus::Success)
+		{
+			const ThreadManagerStatus result = validationStatus == ProcessStatus::InvalidProcess
+				? ThreadManagerStatus::InvalidProcess
+				: validationStatus == ProcessStatus::NotInitialized
+					? ThreadManagerStatus::NotInitialized
+					: validationStatus == ProcessStatus::InvalidParameters
+						? ThreadManagerStatus::InvalidExecutionContext
+						: validationStatus == ProcessStatus::AddressSpaceFailure
+							? ThreadManagerStatus::AddressSpaceFailure : ThreadManagerStatus::ProcessFailure;
+			const ThreadManagerStatus cleanupStatus = ReleasePreparedUserThreadContext(*context);
+			return cleanupStatus == ThreadManagerStatus::Success ? result : cleanupStatus;
+		}
+
+		const Kernel::Memory::KernelStackStatus stackStatus = injectStackAllocationFailure
+			? Kernel::Memory::KernelStackStatus::OutOfMemory
+			: context->KernelExecutionStack.Allocate(
+				KernelThreadStackPages * Kernel::Memory::VirtualMemoryPageSize, 16);
+		if (stackStatus != Kernel::Memory::KernelStackStatus::Success)
+		{
+			const ThreadManagerStatus result = TranslateKernelStackStatus(stackStatus);
+			const ThreadManagerStatus cleanupStatus = ReleasePreparedUserThreadContext(*context);
+			return cleanupStatus == ThreadManagerStatus::Success ? result : cleanupStatus;
+		}
+
+		const Kernel::Memory::KernelStackStatus retainStatus =
+			context->KernelExecutionStack.RetainForExecutionContext();
+		if (retainStatus != Kernel::Memory::KernelStackStatus::Success)
+		{
+			const ThreadManagerStatus result = TranslateKernelStackStatus(retainStatus);
+			const ThreadManagerStatus cleanupStatus = ReleasePreparedUserThreadContext(*context);
+			return cleanupStatus == ThreadManagerStatus::Success ? result : cleanupStatus;
+		}
+		context->StackExecutionContextRetained = TRUE;
+
+		Kernel::System::Architecture::CpuArchitectureStatus nativeContextStatus =
+			Kernel::System::Architecture::CpuArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64)
+		nativeContextStatus = injectContextInitializationFailure
+			? Kernel::System::Architecture::CpuArchitectureStatus::InvalidParameters
+			: CpuArchitecture::InitializeUserReturnContext(&context->NativeReturnContext,
+				userInstructionAddress, initialUserStackPointer);
+#elif defined(KERNEL_ARCH_ARM64)
+		nativeContextStatus = injectContextInitializationFailure
+			? Kernel::System::Architecture::CpuArchitectureStatus::InvalidParameters
+			: CpuArchitecture::InitializeUserReturnContext(&context->NativeReturnContext,
+				userInstructionAddress, initialUserStackPointer);
+#endif
+		if (nativeContextStatus != Kernel::System::Architecture::CpuArchitectureStatus::Success)
+		{
+			const ThreadManagerStatus result = nativeContextStatus ==
+				Kernel::System::Architecture::CpuArchitectureStatus::UnsupportedArchitecture
+					? ThreadManagerStatus::UnsupportedArchitecture : ThreadManagerStatus::ContextFailure;
+			const ThreadManagerStatus cleanupStatus = ReleasePreparedUserThreadContext(*context);
+			return cleanupStatus == ThreadManagerStatus::Success ? result : cleanupStatus;
+		}
+
+		context->UserInstructionAddress = userInstructionAddress;
+		context->UserStackBaseAddress = stackBaseAddress;
+		context->UserStackSizeBytes = stackSizeBytes;
+		context->InitialUserStackPointer = initialUserStackPointer;
+		context->Prepared = TRUE;
+		return ThreadManagerStatus::Success;
+#endif
+	}
+
+	ThreadManagerStatus ThreadManager::StartUserThreadContext(PreparedUserThreadContext& context)
+	{
+		(void)context;
+		return ThreadManagerStatus::InvalidExecutionContext;
+	}
+
+	ThreadManagerStatus ThreadManager::ReleasePreparedUserThreadContext(PreparedUserThreadContext& context)
+	{
+		const ThreadManagerStatus allocationStatus = GetAllocationStatus();
+		if (allocationStatus != ThreadManagerStatus::Success)
+			return allocationStatus;
+#if !defined(KERNEL_ARCH_X64) && !defined(KERNEL_ARCH_ARM64)
+		(void)context;
+		return ThreadManagerStatus::UnsupportedArchitecture;
+#else
+		if (!context.Prepared && !context.ProcessReferenceRetained &&
+			!context.KernelExecutionStack.HasResources() && !context.StackExecutionContextRetained)
+			return ThreadManagerStatus::InvalidState;
+		context.Prepared = FALSE;
+		if (context.StackExecutionContextRetained)
+		{
+			const Kernel::Memory::KernelStackStatus status =
+				context.KernelExecutionStack.ReleaseExecutionContextReference();
+			if (status != Kernel::Memory::KernelStackStatus::Success)
+				return TranslateKernelStackStatus(status);
+			context.StackExecutionContextRetained = FALSE;
+		}
+		if (context.KernelExecutionStack.HasResources())
+		{
+			const Kernel::Memory::KernelStackStatus status = context.KernelExecutionStack.Release();
+			if (status != Kernel::Memory::KernelStackStatus::Success)
+				return TranslateKernelStackStatus(status);
+		}
+		if (context.ProcessReferenceRetained)
+		{
+			const ProcessStatus status = ProcessManager::ReleaseThreadReference(context.OwningProcessId);
+			if (status != ProcessStatus::Success)
+				return TranslateProcessStatus(status);
+			context.ProcessReferenceRetained = FALSE;
+		}
+		context.OwningProcessId = 0;
+		context.UserInstructionAddress = 0;
+		context.UserStackBaseAddress = 0;
+		context.UserStackSizeBytes = 0;
+		context.InitialUserStackPointer = 0;
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+		context.NativeReturnContext = {};
+#endif
 		return ThreadManagerStatus::Success;
 #endif
 	}
@@ -803,10 +982,7 @@ namespace Kernel::System::Processes
 				{
 					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 					if (!lock.Acquired())
-					{
-						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 						return ThreadManagerStatus::UnsupportedArchitecture;
-					}
 					CurrentThread = nullptr;
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 					nextThread->InterruptPreempted = FALSE;
@@ -815,7 +991,7 @@ namespace Kernel::System::Processes
 						? ThreadManagerStatus::AddressSpaceFailure
 						: ThreadManagerStatus::KernelAddressSpaceFailure;
 					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
+					WakeJoiners(*nextThread);
 					IsSchedulerRunning = FALSE;
 				}
 				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
@@ -832,17 +1008,14 @@ namespace Kernel::System::Processes
 				{
 					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 					if (!lock.Acquired())
-					{
-						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 						return ThreadManagerStatus::UnsupportedArchitecture;
-					}
 					CurrentThread = nullptr;
 #if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 					nextThread->InterruptPreempted = FALSE;
 #endif
 					nextThread->FaultStatus = ThreadManagerStatus::KernelAddressSpaceFailure;
 					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
+					WakeJoiners(*nextThread);
 					IsSchedulerRunning = FALSE;
 				}
 				CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
@@ -853,10 +1026,7 @@ namespace Kernel::System::Processes
 				{
 					Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 					if (!lock.Acquired())
-					{
-						CpuArchitecture::RestoreInterrupts(schedulerInterruptState);
 						return ThreadManagerStatus::UnsupportedArchitecture;
-					}
 					if (CurrentThread == nextThread)
 						CurrentThread = nullptr;
 					if (nextThread->State == KernelThreadState::Running)
@@ -901,7 +1071,7 @@ namespace Kernel::System::Processes
 #endif
 						nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
 						nextThread->State = KernelThreadState::Faulted;
-						WakeJoiner(*nextThread);
+							WakeJoiners(*nextThread);
 						IsSchedulerRunning = FALSE;
 						returnedThreadStatus = ThreadManagerStatus::ContextFailure;
 					}
@@ -920,7 +1090,7 @@ namespace Kernel::System::Processes
 							nextThread->InterruptPreempted = FALSE;
 							nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
 							nextThread->State = KernelThreadState::Faulted;
-							WakeJoiner(*nextThread);
+						WakeJoiners(*nextThread);
 							IsSchedulerRunning = FALSE;
 							returnedThreadStatus = ThreadManagerStatus::ContextFailure;
 						}
@@ -928,19 +1098,14 @@ namespace Kernel::System::Processes
 						else
 						{
 							if (nextThread->WaitingForId != 0)
-							{
-								KernelThread* target = FindThread(nextThread->WaitingForId);
-								if (target != nullptr && target->JoinerId == nextThread->Id)
-									target->JoinerId = 0;
 								nextThread->WaitingForId = 0;
-							}
 							stackToFree = nextThread->Stack;
 							processReferenceToRelease = nextThread->OwningProcessId;
 							if (stackToFree == nullptr)
 							{
 								nextThread->FaultStatus = ThreadManagerStatus::ContextFailure;
 								nextThread->State = KernelThreadState::Faulted;
-								WakeJoiner(*nextThread);
+								WakeJoiners(*nextThread);
 								IsSchedulerRunning = FALSE;
 								returnedThreadStatus = ThreadManagerStatus::ContextFailure;
 							}
@@ -968,7 +1133,7 @@ namespace Kernel::System::Processes
 						return ThreadManagerStatus::UnsupportedArchitecture;
 					nextThread->FaultStatus = freeStatus;
 					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
+					WakeJoiners(*nextThread);
 					IsSchedulerRunning = FALSE;
 					return freeStatus;
 				}
@@ -983,14 +1148,14 @@ namespace Kernel::System::Processes
 					nextThread->Stack = nullptr;
 					nextThread->FaultStatus = ThreadManagerStatus::ProcessFailure;
 					nextThread->State = KernelThreadState::Faulted;
-					WakeJoiner(*nextThread);
+					WakeJoiners(*nextThread);
 					IsSchedulerRunning = FALSE;
 					return ThreadManagerStatus::ProcessFailure;
 				}
 				nextThread->Stack = nullptr;
 				nextThread->OwningProcessId = 0;
 				nextThread->State = KernelThreadState::Terminated;
-				WakeJoiner(*nextThread);
+				WakeJoiners(*nextThread);
 			}
 		}
 #endif
@@ -1549,8 +1714,6 @@ namespace Kernel::System::Processes
 				return ThreadManagerStatus::InvalidThread;
 			if (targetThread == CurrentThread)
 				return ThreadManagerStatus::InvalidState;
-			if (targetThread->JoinerId != 0)
-				return ThreadManagerStatus::InvalidState;
 			if (targetThread->State == KernelThreadState::Terminated)
 				return ThreadManagerStatus::Success;
 			if (targetThread->State == KernelThreadState::Faulted)
@@ -1558,7 +1721,7 @@ namespace Kernel::System::Processes
 			if (!IsSchedulerRunning || CurrentThread == nullptr ||
 				CurrentThread->State != KernelThreadState::Running ||
 				CurrentThread->WaitingForId != 0 || CurrentThread->WaitingForEvent != nullptr ||
-				targetThread->JoinerId != 0)
+				targetThread->State == KernelThreadState::Reaping)
 				return ThreadManagerStatus::InvalidState;
 			joiningThread = CurrentThread;
 			KernelThread* dependency = targetThread;
@@ -1572,7 +1735,6 @@ namespace Kernel::System::Processes
 				if (dependency == nullptr)
 					return ThreadManagerStatus::InvalidState;
 			}
-			targetThread->JoinerId = joiningThread->Id;
 			joiningThread->WaitingForId = targetThread->Id;
 			joiningThread->WakeDeadlineTicks = 0;
 			joiningThread->WakeStatus = ThreadManagerStatus::Success;
@@ -1587,8 +1749,6 @@ namespace Kernel::System::Processes
 			Kernel::System::Synchronization::ScopedIrqSpinLock lock(ThreadLock);
 			if (!lock.Acquired())
 				return ThreadManagerStatus::UnsupportedArchitecture;
-			if (targetThread->JoinerId == joiningThread->Id)
-				targetThread->JoinerId = 0;
 			joiningThread->WaitingForId = 0;
 			if (joiningThread->State == KernelThreadState::Blocked)
 				joiningThread->State = KernelThreadState::Running;
@@ -1603,9 +1763,8 @@ namespace Kernel::System::Processes
 		targetThread = FindThread(threadId);
 		if (targetThread == nullptr)
 			return ThreadManagerStatus::InvalidThread;
-		if (targetThread->JoinerId != joiningThread->Id || joiningThread->WaitingForId != threadId)
+		if (joiningThread->WaitingForId != threadId)
 			return ThreadManagerStatus::InvalidState;
-		targetThread->JoinerId = 0;
 		joiningThread->WaitingForId = 0;
 		if (targetThread->State == KernelThreadState::Terminated)
 			return ThreadManagerStatus::Success;
@@ -1653,6 +1812,7 @@ namespace Kernel::System::Processes
 			return ThreadManagerStatus::InvalidThread;
 		information->Id = thread->Id;
 		information->State = thread->State;
+		information->ExecutionClass = thread->ExecutionClass;
 		information->FaultStatus = thread->FaultStatus;
 #if defined(_DEBUG)
 		information->FaultPoint = thread->FaultPoint;
@@ -1718,7 +1878,16 @@ namespace Kernel::System::Processes
 			thread = FindThread(threadId);
 			if (thread == nullptr)
 				return ThreadManagerStatus::InvalidThread;
-			if (thread->JoinerId != 0 ||
+			BOOLEAN hasJoinWaiters = FALSE;
+			for (const KernelThread& candidate : Threads)
+			{
+				if (candidate.WaitingForId == threadId)
+				{
+					hasJoinWaiters = TRUE;
+					break;
+				}
+			}
+			if (hasJoinWaiters ||
 				(thread->State != KernelThreadState::Terminated && thread->State != KernelThreadState::Faulted) ||
 				(thread->State == KernelThreadState::Terminated && thread->Stack != nullptr))
 				return ThreadManagerStatus::InvalidState;
@@ -1727,12 +1896,7 @@ namespace Kernel::System::Processes
 				return ThreadManagerStatus::InvalidState;
 #endif
 			if (thread->WaitingForId != 0)
-			{
-				KernelThread* target = FindThread(thread->WaitingForId);
-				if (target != nullptr && target->JoinerId == thread->Id)
-					target->JoinerId = 0;
 				thread->WaitingForId = 0;
-			}
 			thread->WaitingForEvent = nullptr;
 			stack = thread->Stack;
 			processId = thread->OwningProcessId;
@@ -2039,6 +2203,7 @@ namespace Kernel::System::Processes
 			after.ContextNesting == before.ContextNesting &&
 			after.OriginalInterruptState == before.OriginalInterruptState && invalidTransitionsRejected;
 	}
+#endif
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 	ThreadManagerStatus ThreadManager::GetStackBoundsForTesting(KernelThreadId threadId,
@@ -2081,7 +2246,6 @@ namespace Kernel::System::Processes
 		*bounds = LastSchedulerStackBounds;
 		return ThreadManagerStatus::Success;
 	}
-#endif
 #endif
 #endif
 }

@@ -329,6 +329,71 @@ namespace Kernel::System::Processes
 		return SecurityStatus::PolicyDenied;
 	}
 
+	SecurityStatus SecurityManager::CommitUserRange(ProcessId processId,
+		Kernel::Memory::AddressSpace& addressSpace, UINT64 baseAddress, UINTN logicalSizeBytes,
+		Kernel::Memory::PagePermissions permissions, Kernel::Memory::UserMemoryRange& range,
+		Kernel::Memory::VirtualMemoryStatus* memoryStatus)
+	{
+		using Kernel::Memory::PagePermissions;
+		using Kernel::Memory::VirtualMemoryPageSize;
+		using Kernel::Memory::VirtualMemoryStatus;
+
+		if (processId == 0 || memoryStatus == nullptr)
+			return SecurityStatus::InvalidParameters;
+		*memoryStatus = VirtualMemoryStatus::InvalidParameters;
+
+		constexpr UINTN PageOffsetMask = VirtualMemoryPageSize - 1;
+		constexpr UINT8 SupportedPermissionBits = static_cast<UINT8>(PagePermissions::Writable) |
+			static_cast<UINT8>(PagePermissions::Executable);
+		const UINT8 permissionBits = static_cast<UINT8>(permissions);
+		if (!addressSpace.IsInitialized() || logicalSizeBytes == 0 ||
+			(baseAddress & PageOffsetMask) != 0 ||
+			logicalSizeBytes > static_cast<UINTN>(-1) - PageOffsetMask ||
+			(permissionBits & ~SupportedPermissionBits) != 0 ||
+			(permissionBits & SupportedPermissionBits) == SupportedPermissionBits)
+			return SecurityStatus::Success;
+
+		const UINTN roundedSizeBytes = (logicalSizeBytes + PageOffsetMask) & ~PageOffsetMask;
+		if (static_cast<UINT64>(roundedSizeBytes) > ~static_cast<UINT64>(0) - baseAddress)
+			return SecurityStatus::Success;
+		const UINT64 userAddressBase = addressSpace.GetUserAddressBase();
+		const UINT64 userAddressSize = addressSpace.GetUserAddressSize();
+		if (baseAddress < userAddressBase || baseAddress - userAddressBase >= userAddressSize ||
+			static_cast<UINT64>(roundedSizeBytes) > userAddressSize - (baseAddress - userAddressBase))
+		{
+			*memoryStatus = VirtualMemoryStatus::AddressOutOfRange;
+			return SecurityStatus::Success;
+		}
+
+		UINT32 requiredAccess = static_cast<UINT32>(Kernel::System::Processes::MemoryMapAccess::Read);
+		if ((permissionBits & static_cast<UINT8>(PagePermissions::Writable)) != 0)
+			requiredAccess |= static_cast<UINT32>(Kernel::System::Processes::MemoryMapAccess::Write);
+		if ((permissionBits & static_cast<UINT8>(PagePermissions::Executable)) != 0)
+			requiredAccess |= static_cast<UINT32>(Kernel::System::Processes::MemoryMapAccess::Execute);
+
+		Kernel::System::Synchronization::ScopedLock lock(SecurityLock);
+		if (!IsInitialized)
+			return SecurityStatus::NotInitialized;
+		SecurityContext* context = FindContext(processId);
+		if (context == nullptr)
+			return SecurityStatus::InvalidProcess;
+		UINT64 currentTicks = 0;
+		if (!ReadCurrentTicks(&currentTicks))
+			return SecurityStatus::ClockUnavailable;
+
+		const UINTN pageCount = roundedSizeBytes / VirtualMemoryPageSize;
+		for (UINTN pageIndex = 0; pageIndex < pageCount; ++pageIndex)
+		{
+			const UINT64 virtualAddress = baseAddress + pageIndex * VirtualMemoryPageSize;
+			if (!HasLiveGrant(*context, CapabilityType::MemoryMap, virtualAddress, requiredAccess, currentTicks))
+				return SecurityStatus::PolicyDenied;
+		}
+
+		*memoryStatus = Kernel::Memory::VirtualMemoryManager::CommitUserRange(addressSpace,
+			baseAddress, logicalSizeBytes, permissions, range);
+		return SecurityStatus::Success;
+	}
+
 	SecurityStatus SecurityManager::RevokeCapability(ProcessId processId, CapabilityGrantId grantId)
 	{
 		if (processId == 0 || grantId == 0)

@@ -6,6 +6,7 @@
 namespace Kernel::System::Diagnostics
 {
 #if defined(_DEBUG)
-	BOOLEAN RunThreadManagerDiagnostics(Console& console, BOOLEAN& threadExtendedStatePassed);
+	BOOLEAN RunThreadManagerDiagnostics(Console& console, UINT64 userAddressBase,
+		BOOLEAN& threadExtendedStatePassed);
 #endif
 }

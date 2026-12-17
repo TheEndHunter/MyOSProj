@@ -180,6 +180,17 @@ BOOLEAN RunUserMemoryRangeDiagnostics(Console& console)
 		: VirtualMemoryStatus::InvalidParameters;
 	const BOOLEAN committed = retryCommitStatus == VirtualMemoryStatus::Success &&
 		range.GetCommittedPageCount() == range.GetPageCount();
+	const BOOLEAN writableRangeValidated = committed && VirtualMemoryManager::ValidateUserRange(
+		addressSpace, range, PagePermissions::Writable) == VirtualMemoryStatus::Success;
+	AddressSpace foreignAddressSpace;
+	const VirtualMemoryStatus foreignAddressSpaceStatus = VirtualMemoryManager::CreateAddressSpace(
+		foreignAddressSpace);
+	const BOOLEAN foreignRangeRejected = foreignAddressSpaceStatus == VirtualMemoryStatus::Success &&
+		VirtualMemoryManager::ValidateUserRange(foreignAddressSpace, range,
+			PagePermissions::Writable) == VirtualMemoryStatus::InvalidParameters;
+	const VirtualMemoryStatus foreignAddressSpaceCleanupStatus = foreignAddressSpace.IsInitialized()
+		? VirtualMemoryManager::DestroyAddressSpace(foreignAddressSpace)
+		: VirtualMemoryStatus::Success;
 	UINT64 committedFirstPhysicalAddress = 0;
 	UINT64 committedSecondPhysicalAddress = 0;
 	const BOOLEAN bothPagesTranslated = committed &&
@@ -200,8 +211,12 @@ BOOLEAN RunUserMemoryRangeDiagnostics(Console& console)
 			baseAddress + VirtualMemoryPageSize, &secondPermissions) == VirtualMemoryStatus::Success &&
 		firstPermissions == PagePermissions::Writable && secondPermissions == PagePermissions::Writable;
 	WriteResult(console, u8"user memory commit zero-fills pages and records logical size",
-		committed && zeroFilled && writablePermissions && range.GetLogicalSizeBytes() == logicalSizeBytes &&
+		committed && writableRangeValidated && zeroFilled && writablePermissions &&
+		range.GetLogicalSizeBytes() == logicalSizeBytes &&
 		range.GetRoundedSizeBytes() == roundedSizeBytes ? u8"PASS" : u8"FAIL");
+	WriteResult(console, u8"user range validation enforces address-space ownership and committed permissions",
+		writableRangeValidated && foreignRangeRejected &&
+		foreignAddressSpaceCleanupStatus == VirtualMemoryStatus::Success ? u8"PASS" : u8"FAIL");
 
 	UserMemoryRange writeExecuteRange;
 	const VirtualMemoryStatus writeExecuteCommitStatus = VirtualMemoryManager::CommitUserRange(addressSpace,
@@ -237,6 +252,9 @@ BOOLEAN RunUserMemoryRangeDiagnostics(Console& console)
 		VirtualMemoryManager::GetUserPagePermissions(addressSpace,
 			baseAddress + VirtualMemoryPageSize, &secondPermissions) == VirtualMemoryStatus::Success &&
 		firstPermissions == PagePermissions::Executable && secondPermissions == PagePermissions::Executable;
+	const BOOLEAN staleWritablePermissionRejected = executablePermissions &&
+		VirtualMemoryManager::ValidateUserRange(addressSpace, range, PagePermissions::Writable) ==
+			VirtualMemoryStatus::InvalidParameters;
 	if (bothPagesTranslated)
 	{
 		*reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(committedFirstPhysicalAddress)) = 0xA5;
@@ -278,7 +296,9 @@ BOOLEAN RunUserMemoryRangeDiagnostics(Console& console)
 	const BOOLEAN cleanupPassed = destroyStatus == VirtualMemoryStatus::Success && !addressSpace.IsInitialized();
 	WriteResult(console, u8"user memory range test cleanup", cleanupPassed ? u8"PASS" : u8"FAIL");
 
-	return retryableFailurePassed && committed && zeroFilled && writablePermissions && writeExecuteRejected &&
+	return retryableFailurePassed && committed && writableRangeValidated && foreignRangeRejected &&
+		foreignAddressSpaceCleanupStatus == VirtualMemoryStatus::Success && zeroFilled && writablePermissions &&
+		writeExecuteRejected && staleWritablePermissionRejected &&
 		executablePermissions && decommitted && recommittedPagesMapped && recommitZeroFilled && cleanupPassed;
 }
 

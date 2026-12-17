@@ -44,5 +44,8 @@ namespace Kernel::System::Processes
 			UINT64 virtualAddress, Kernel::Memory::UserPage&& page,
 			Kernel::Memory::PagePermissions permissions,
 			Kernel::Memory::VirtualMemoryStatus* memoryStatus);
+		static SecurityStatus CommitUserRange(ProcessId processId, Kernel::Memory::AddressSpace& addressSpace,
+			UINT64 baseAddress, UINTN logicalSizeBytes, Kernel::Memory::PagePermissions permissions,
+			Kernel::Memory::UserMemoryRange& range, Kernel::Memory::VirtualMemoryStatus* memoryStatus);
 	};
 }

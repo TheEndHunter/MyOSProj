@@ -1,5 +1,6 @@
 #pragma once
 
+#include <System/Architecture/CpuArchitecture.h>
 #include <System/Processes/ProcessManager.h>
 #include <TypeDefs.h>
 
@@ -7,6 +8,13 @@ namespace Kernel::System::Processes
 {
 	using KernelThreadId = UINT64;
 	using KernelThreadEntry = void (*)(VOID_PTR argument);
+
+	enum class ThreadExecutionClass : UINT8
+	{
+		Unclassified,
+		KernelCallback,
+		UserContext
+	};
 
 	enum class KernelThreadState : UINT8
 	{
@@ -52,6 +60,7 @@ namespace Kernel::System::Processes
 	{
 		KernelThreadId Id = 0;
 		KernelThreadState State = KernelThreadState::Unused;
+		ThreadExecutionClass ExecutionClass = ThreadExecutionClass::Unclassified;
 		ThreadManagerStatus FaultStatus = ThreadManagerStatus::Success;
 #if defined(_DEBUG)
 		enum class FaultPointForTesting : UINT8
@@ -60,11 +69,57 @@ namespace Kernel::System::Processes
 			InvalidReturnedState,
 			PreemptedThreadExit
 		};
+
 		FaultPointForTesting FaultPoint = FaultPointForTesting::None;
 		KernelThreadState StateBeforeFault = KernelThreadState::Unused;
 		BOOLEAN CurrentThreadMatched = FALSE;
 		BOOLEAN WasInterruptPreempted = FALSE;
 #endif
+	};
+
+	class PreparedUserThreadContext
+	{
+		friend class ThreadManager;
+
+	public:
+		PreparedUserThreadContext() = default;
+		PreparedUserThreadContext(const PreparedUserThreadContext&) = delete;
+		PreparedUserThreadContext& operator=(const PreparedUserThreadContext&) = delete;
+
+		BOOLEAN IsPrepared() const { return Prepared; }
+		ThreadExecutionClass GetExecutionClass() const
+		{
+			return Prepared ? ThreadExecutionClass::UserContext : ThreadExecutionClass::Unclassified;
+		}
+		ProcessId GetOwningProcessId() const { return Prepared ? OwningProcessId : 0; }
+		UINT64 GetUserInstructionAddress() const { return Prepared ? UserInstructionAddress : 0; }
+		UINT64 GetUserStackBaseAddress() const { return Prepared ? UserStackBaseAddress : 0; }
+		UINTN GetUserStackSizeBytes() const { return Prepared ? UserStackSizeBytes : 0; }
+		UINT64 GetInitialUserStackPointer() const { return Prepared ? InitialUserStackPointer : 0; }
+#if defined(_DEBUG)
+		BOOLEAN HasKernelExecutionStackResourcesForTesting() const { return KernelExecutionStack.HasResources(); }
+		UINTN GetKernelStackExecutionContextReferencesForTesting() const
+		{
+			return KernelExecutionStack.GetExecutionContextReferenceCount();
+		}
+		BOOLEAN HasRetainedProcessReferenceForTesting() const { return ProcessReferenceRetained; }
+#endif
+
+	private:
+#if defined(KERNEL_ARCH_X64)
+		Kernel::System::Architecture::CpuUserReturnContextX64 NativeReturnContext{};
+#elif defined(KERNEL_ARCH_ARM64)
+		Kernel::System::Architecture::CpuUserReturnContextARM64 NativeReturnContext{};
+#endif
+		Kernel::Memory::KernelStack KernelExecutionStack;
+		ProcessId OwningProcessId = 0;
+		UINT64 UserInstructionAddress = 0;
+		UINT64 UserStackBaseAddress = 0;
+		UINTN UserStackSizeBytes = 0;
+		UINT64 InitialUserStackPointer = 0;
+		BOOLEAN ProcessReferenceRetained = FALSE;
+		BOOLEAN StackExecutionContextRetained = FALSE;
+		BOOLEAN Prepared = FALSE;
 	};
 
 #if defined(_DEBUG)
@@ -119,6 +174,12 @@ namespace Kernel::System::Processes
 		// Carries process identity to a privileged kernel callback; this neither creates user entry nor grants capabilities.
 		static ThreadManagerStatus CreateKernelThreadForProcess(ProcessId processId,
 			KernelThreadEntry entry, VOID_PTR argument, KernelThreadId* threadId);
+		// Prepares validated metadata only; StartUserThreadContext remains disabled until U03.
+		static ThreadManagerStatus PrepareUserThreadContext(ProcessId processId,
+			UINT64 userInstructionAddress, const Kernel::Memory::UserMemoryRange& userStackRange,
+			UINT64 initialUserStackPointer, PreparedUserThreadContext* context);
+		static ThreadManagerStatus StartUserThreadContext(PreparedUserThreadContext& context);
+		static ThreadManagerStatus ReleasePreparedUserThreadContext(PreparedUserThreadContext& context);
 		// Dispatches ready threads and idles while threads are blocked on x64 and ARM64.
 		static ThreadManagerStatus Run();
 		static ThreadManagerStatus Yield();
@@ -139,7 +200,7 @@ namespace Kernel::System::Processes
 		static void ScheduleFromInterrupt(VOID_PTR interruptFrame);
 #endif
 		static ThreadManagerStatus ResetEvent(KernelEvent& event);
-		// Blocks the current thread until its target completes; only one joiner is allowed.
+		// Blocks the current thread until its target completes; multiple waiters may join concurrently.
 		static ThreadManagerStatus Join(KernelThreadId threadId);
 		// Returns zero for kernel worker threads with no process association.
 		static ThreadManagerStatus GetCurrentProcessId(ProcessId* processId);
