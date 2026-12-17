@@ -13,14 +13,15 @@ Extend the existing ARM64 GICv3-family backend to discover and use supported GIC
 
 - [x] Represent architectural revision separately from discovered, mapped, accessible, and enabled feature capabilities. Validate ACPI/FDT descriptions and register-region lengths before access; unsupported capabilities return an explicit unsupported status.
 - [x] Preserve the full hardware INTID in `UINT32` controller/source paths and keep it distinct from software dispatch vectors. Validate each source class and reject reserved/special IDs 1020-1023, gaps, and IDs outside the implemented capability range.
-- [ ] Preserve SGIs, core-owned timer PPIs, and ordinary SPIs. EPPI 1056-1119 and ESPI 4096-5119 register-bank paths are implemented and capability-gated, but have no runtime evidence on the available emulator.
+- [x] Preserve SGIs, core-owned timer PPIs and ordinary SPIs. Current-source GICv2/v3/v4 captures verify self-SGI, timer PPI and PL011 SPI delivery, acknowledgment/completion, successful cleanup and polling restoration.
+- [ ] **I10-AC-EXTENDED-RANGE:** EPPI 1056-1119 and ESPI 4096-5119 register-bank paths remain implemented and capability-gated, but require synthetic register-bank/rollback coverage and live delivery evidence on a platform that advertises and exposes the ranges. An unsupported-hardware skip is not a pass.
 - [x] Discover distributor and redistributor feature fields needed for extended ranges. Validate firmware-described regions, frame size and stride, use BSP affinity, gate optional register access, and preserve the timer and source-aware acknowledgment paths.
 - [x] Establish a kernel-owned physical-source priority policy using discovered priority capabilities. The GICv3 runtime preserves timer behavior; arbitrary driver priorities are not exposed.
 - [x] Keep capability-specific security-state and CPU-interface constraints explicit. GICD_CTLR.DS selects ARE_NS when security extensions are enabled and ARE when DS=1; the latter avoids writing the RES0 ARE_NS bit. No LPI, ITS, or virtual-interface capability is inferred from the major revision.
 - [x] Keep GICv4 physical interrupt setup independent of GICv4 virtual-interrupt facilities. Current QEMU profiles identify ACPI GICv4 and hardware distributor revision 4, then pass the physical timer path through the shared GICv3-compatible backend. The emulator configuration enables virtualization, but no virtual interrupt delivery is implemented or claimed.
 - [x] Add boundary and capability diagnostics for INTID classes, reserved IDs, optional feature consistency, and preservation of GICv2/v3 behavior.
 - [x] Build all four x64/ARM64 Debug/Release configurations and run x64 max/qemu64 plus ARM64 GICv2/GICv3/GICv4 baseline/no-framebuffer profiles. Current GICv4 runs pass the ACPI-version, distributor-revision, timer, and common diagnostic checks.
-- [x] Keep I12 LPI/ITS, I13 virtual delivery, and I11 GICv5 separate. SER07 remains gated on I10 verification.
+- [x] Keep I12 LPI/ITS, I13 virtual delivery, and I11 GICv5 separate. I10 remains unverified while extended-range acceptance is outstanding; SER07 may use only the explicit standard-SPI implementation gate, and remains subject to its own activation and final-verification gates.
 
 ## Validation and status rules
 

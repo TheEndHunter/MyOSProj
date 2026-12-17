@@ -1,6 +1,6 @@
 # Master task index
 
-Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; the KR25 planning-only document is not an assignment. Each row is one task; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed.
+Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; the KR25 planning-only document is not an assignment. Each row is one task; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed. Prerequisites are strict `VERIFIED` task gates unless an existing edge has an explicit, architecture- and capability-scoped evidence gate. Passing implementation gates never enables production activation.
 
 **Immediate development priority:** SER01–SER06 and the shared `serial_phase1` gate are verified on x64 and ARM64. Continue with the next tasks only through their manifest prerequisites; Phase 2 interrupt reception and later console/user-service work remain separately gated.
 
@@ -107,7 +107,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 10 | [SER13 — Bounded kernel command dispatcher](Tasks/SER13-bounded-kernel-command-dispatcher.md) | SER11, SER12 | Not started |
 | 10 | [I12 — ARM64 GIC LPI and ITS delivery](Tasks/I12-arm64-gic-lpi-and-its-delivery.md) | I02, I09, I10 | Not started |
 | 10 | [I13 — ARM64 GIC virtual interrupt delivery](Tasks/I13-arm64-gic-virtual-interrupt-delivery.md) | I05, I09, I10 | Not started |
-| 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Not started |
+| 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Not started; prerequisite gates pass, implementation eligibility pending review, activation disabled |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
 | 11 | [H03 — Map, borrow and revoke shared memory](Tasks/H03-map-borrow-and-revoke-shared-memory.md) | H02, M05, O05 | Verify |
@@ -122,7 +122,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 12 | [D02 — Static module registry and service table](Tasks/D02-static-module-registry-and-service-table.md) | D01, O02, D12, D13 | Verify |
 | 12 | [H04 — Owner exit and explicit release recovery](Tasks/H04-owner-exit-and-explicit-release-recovery.md) | H03, S06 | Verify |
 | 12 | [H07 — Exclusive buffer ownership transfer](Tasks/H07-exclusive-buffer-ownership-transfer.md) | H03, O04 | Verify |
-| 12 | [I08 — Resource-owned IRQ registration and PCI routing](Tasks/I08-resource-owned-irq-registration-and-pci-routing.md) | I02, D10, D14 | Verify |
+| 12 | [I08 — Resource-owned IRQ registration and PCI routing](Tasks/I08-resource-owned-irq-registration-and-pci-routing.md) | I02, D10, D14, SER07 | Verify |
 | 12 | [L05 — Native executable process launch](Tasks/L05-native-executable-process-launch.md) | L04, U03, S06, U07 | Verify |
 | 12 | [P06 — ARM64 SMP and TLB backend](Tasks/P06-arm64-smp-and-tlb-backend.md) | B03, I05, S07, P03, P04, P09 | Verify |
 | 12 | [U05 — Kernel syscall service registration and ABI table](Tasks/U05-kernel-syscall-service-registration-and-abi-table.md) | U04, D10, U07 | Verify |

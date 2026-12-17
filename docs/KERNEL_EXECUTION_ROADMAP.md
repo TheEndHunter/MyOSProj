@@ -184,12 +184,13 @@ This document records implementation status for kernel execution and stack-lifec
 ## ARM GIC capability audit (I09) - VERIFIED design-only; SER07 gated on I10 (2026-12-15)
 
 - I09 established revision coverage and the separation between physical interrupts, optional LPI/ITS, virtual delivery, and future GICv5 work. I10 now adds capability-aware source operations, rejects reserved/special IDs 1020-1023, and selects ARE/ARE_NS from GICD_CTLR.DS. See [I09](Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md) and [I10](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md).
-- I10 is still the required ARM64 physical-GIC capability prerequisite for SER07. I11-I13 do not block basic physical routing.
+- I10 remains `VERIFICATION_REQUIRED`, but its exact ARM64 standard physical-interrupt capability passes the scoped SER07 implementation gate. I02 and I05 remain strict VERIFIED prerequisites. SER07 is eligible only pending review, is not started, and production activation is disabled. I11-I13 do not block basic physical routing.
 
 ## I10 - GICv3.1/GICv4 physical interrupt capability support - VERIFICATION_REQUIRED (2026-12-17)
 
 - Current source revision `3a561c8a314e7065b51f6813b1a9390ab892d689` passes all four x64/ARM64 Debug/Release builds and the regression harness self-test. QEMU/QemuRunner PASS/SKIP/FAIL: x64 max/qemu64 `178/2/0`, `174/6/0`; ARM64 GICv2 baseline/no-framebuffer `143/1/0`, `142/1/0`; GICv3 `143/1/0`, `142/1/0`; GICv4 `144/1/0`, `143/1/0`. See the [I10 task record](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md) for fingerprints, captures and artifact hashes.
 - Current ARM64 GICv2/v3/v4 captures verify self-SGI, timer PPI and firmware-described PL011 SPI INTID 33 delivery, full-token completion, successful-path cleanup and restored serial polling. EPPI/ESPI are not advertised or accessible in QEMU 11.1.0; live extended delivery remains platform-blocked, so I10 stays `VERIFICATION_REQUIRED` and SER07 remains gated. I11-I13 optional work remains separate.
+- The manifest discrepancy was confirmed against the prior canonical revision: HEAD `6d5e7c0` contained 136 records and 85 unique IDs, while `3a561c8` and the task index agree on 187. Restoring the canonical array removed 51 redundant/corrupted duplicate records, restored 102 omitted task IDs and returned R03 to shared x64/ARM64 scope; no task IDs were reassigned. I08's index prerequisites now match its manifest and task document. The validator and its 18 isolated fixture tests pass; the [synthetic GIC design](GIC_SYNTHETIC_TESTING_DESIGN.md) remains proposal-only, and neither its backend nor SER07 implementation was started.
 
 ## x64 extended-state preservation diagnostics (S11) - VERIFIED x64 scope (2026-12-11)
 
