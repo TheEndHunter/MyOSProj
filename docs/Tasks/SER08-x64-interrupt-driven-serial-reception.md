@@ -3,7 +3,7 @@
 **Baseline:** `c13670b06995bd59139f265214627e36dda03f87`
 
 **Prerequisites:** SER06, SER07  
-**Wave:** 9 | **Status:** NOT_STARTED  
+**Wave:** 11 | **Status:** NOT_STARTED
 **Architecture scope:** `paired_backend` (x64)
 
 ## Objective and scope

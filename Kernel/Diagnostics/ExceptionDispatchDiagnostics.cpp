@@ -426,6 +426,21 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	const BOOLEAN hasGicCapabilities = Kernel::System::Interrupts::InterruptArchitecture::
 		GetArm64GicCapabilities(&capabilities) ==
 		Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	if (hasGicCapabilities)
+	{
+		console.Write(capabilities.ExtendedPpiAdvertised
+			? u8"[ARM64 GIC] EPPI capability advertised\r\n"
+			: u8"[ARM64 GIC] EPPI capability not advertised\r\n");
+		console.Write(capabilities.ExtendedPpiAccessible
+			? u8"[ARM64 GIC] EPPI register range accessible\r\n"
+			: u8"[ARM64 GIC] EPPI register range not accessible\r\n");
+		console.Write(capabilities.ExtendedSpiAdvertised
+			? u8"[ARM64 GIC] ESPI capability advertised\r\n"
+			: u8"[ARM64 GIC] ESPI capability not advertised\r\n");
+		console.Write(capabilities.ExtendedSpiAccessible
+			? u8"[ARM64 GIC] ESPI register range accessible\r\n"
+			: u8"[ARM64 GIC] ESPI register range not accessible\r\n");
+	}
 	if (hasGicCapabilities && capabilities.FirmwareReportedVersion == 4)
 	{
 		const BOOLEAN gicV4PhysicalPathPassed = gicCapabilitiesPassed &&

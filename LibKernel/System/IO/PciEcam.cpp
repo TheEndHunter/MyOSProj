@@ -85,9 +85,13 @@ namespace
 
 			const UINT64 busCount = static_cast<UINT64>(endBus - startBus) + 1;
 			const UINT64 windowSize = busCount << 20;
-			if (base > static_cast<UINT64>(-1) - windowSize)
+			const UINT64 startBusOffset = static_cast<UINT64>(startBus) << 20;
+			if (base > static_cast<UINT64>(-1) - startBusOffset)
 				return Kernel::IO::Pci::PciEcamStatus::InvalidAcpiTable;
-			regions[*count] = { base, windowSize, segment, startBus, endBus };
+			const UINT64 firstBusBase = base + startBusOffset;
+			if (firstBusBase > static_cast<UINT64>(-1) - windowSize)
+				return Kernel::IO::Pci::PciEcamStatus::InvalidAcpiTable;
+			regions[*count] = { firstBusBase, windowSize, segment, startBus, endBus };
 			++*count;
 		}
 		return Kernel::IO::Pci::PciEcamStatus::Success;
@@ -178,6 +182,35 @@ namespace
 			return PciEcamStatus::InvalidAddress;
 
 		*physicalAddress = region.BaseAddress + configOffset;
+		return PciEcamStatus::Success;
+	}
+
+	Kernel::IO::Pci::PciEcamStatus ValidateEcamRegions(
+		const Kernel::IO::Pci::PciEcamRegion* regions,
+		UINTN regionCount)
+	{
+		using Kernel::IO::Pci::PciEcamStatus;
+		for (UINTN index = 0; index < regionCount; ++index)
+		{
+			const auto& region = regions[index];
+			if (region.StartBus > region.EndBus || region.BaseAddress == 0 ||
+				(region.BaseAddress & (EcamBusSize - 1)) != 0 ||
+				region.Size < (static_cast<UINT64>(region.EndBus - region.StartBus + 1) << 20) ||
+				region.BaseAddress > static_cast<UINT64>(-1) - region.Size)
+				return PciEcamStatus::InvalidAddress;
+
+			const UINT64 regionEnd = region.BaseAddress + region.Size;
+			for (UINTN previousIndex = 0; previousIndex < index; ++previousIndex)
+			{
+				const auto& previous = regions[previousIndex];
+				const BOOLEAN busRangesOverlap = region.Segment == previous.Segment &&
+					region.StartBus <= previous.EndBus && previous.StartBus <= region.EndBus;
+				const BOOLEAN addressRangesOverlap = region.BaseAddress < previous.BaseAddress + previous.Size &&
+					previous.BaseAddress < regionEnd;
+				if (busRangesOverlap || addressRangesOverlap)
+					return PciEcamStatus::InvalidAddress;
+			}
+		}
 		return PciEcamStatus::Success;
 	}
 
@@ -392,6 +425,8 @@ namespace Kernel::IO::Pci
 		if (acpiStatus == PciEcamStatus::Success)
 		{
 			if (localCount > regionCapacity) return PciEcamStatus::BufferTooSmall;
+			const PciEcamStatus validationStatus = ValidateEcamRegions(localRegions, localCount);
+			if (validationStatus != PciEcamStatus::Success) return validationStatus;
 			for (UINTN index = 0; index < localCount; ++index) regions[index] = localRegions[index];
 			*regionCount = localCount;
 			return PciEcamStatus::Success;
@@ -407,6 +442,8 @@ namespace Kernel::IO::Pci
 		if (treeCount > regionCapacity) return PciEcamStatus::BufferTooSmall;
 		for (UINTN index = 0; index < treeCount; ++index)
 			regions[index] = { treeRegions[index].BaseAddress, treeRegions[index].Size, treeRegions[index].Segment, treeRegions[index].StartBus, treeRegions[index].EndBus };
+		const PciEcamStatus validationStatus = ValidateEcamRegions(regions, treeCount);
+		if (validationStatus != PciEcamStatus::Success) return validationStatus;
 		*regionCount = treeCount;
 		return PciEcamStatus::Success;
 	}
@@ -444,14 +481,13 @@ namespace Kernel::IO::Pci
 			return PciEcamStatus::InvalidParameters;
 		*deviceCount = 0;
 		if (regionCount == 0) return PciEcamStatus::NoHostBridge;
+		const PciEcamStatus validationStatus = ValidateEcamRegions(regions, regionCount);
+		if (validationStatus != PciEcamStatus::Success)
+			return validationStatus;
 
 		for (UINTN regionIndex = 0; regionIndex < regionCount; ++regionIndex)
 		{
 			const PciEcamRegion& region = regions[regionIndex];
-			if (region.StartBus > region.EndBus || region.BaseAddress == 0 ||
-				(region.BaseAddress & (EcamBusSize - 1)) != 0 ||
-				region.Size < (static_cast<UINT64>(region.EndBus - region.StartBus + 1) << 20))
-				return PciEcamStatus::InvalidAddress;
 
 			KernelVirtualRange range;
 			if (VirtualMemoryManager::ReserveKernelVirtualRange(EcamPagesPerBus, range) !=

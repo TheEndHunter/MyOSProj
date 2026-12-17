@@ -4,7 +4,7 @@
 
 **Prerequisites:** I02, I05, I10
 
-**Wave:** 8 | **Status:** NOT_STARTED
+**Wave:** 10 | **Status:** NOT_STARTED
 
 ## Objective and scope
 

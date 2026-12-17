@@ -2,8 +2,11 @@
 
 #if defined(_DEBUG)
 #include <KTest/KTest.h>
+#include <Graphics/MonitorContext.h>
+#include <LibCommon/BootProtocol/BootInformation.h>
 #include <System/IO/Drivers/Ahci.h>
 #include <System/IO/Drivers/VirtioBlock.h>
+#include <System/IO/PciEcam.h>
 #include <System/IO/BlockCacheDevice.h>
 #include <System/IO/Partitions/Partitioning.h>
 #include <System/KernelConsole.h>
@@ -94,6 +97,100 @@ namespace Kernel
 				{
 					for (UINTN index = 0; index < sizeof(value); ++index)
 						bytes[index] = static_cast<UINT8>(value >> (index * 8));
+				}
+
+				void WriteDiagnosticUInt16LE(UINT8* bytes, UINT16 value)
+				{
+					bytes[0] = static_cast<UINT8>(value);
+					bytes[1] = static_cast<UINT8>(value >> 8);
+				}
+
+				void WriteDiagnosticAcpiChecksum(UINT8* bytes, UINTN size, UINTN checksumOffset)
+				{
+					bytes[checksumOffset] = 0;
+					UINT8 checksum = 0;
+					for (UINTN index = 0; index < size; ++index)
+						checksum = static_cast<UINT8>(checksum + bytes[index]);
+					bytes[checksumOffset] = static_cast<UINT8>(0u - checksum);
+				}
+
+				void WriteDiagnosticSignature(UINT8* bytes, const CHAR* signature, UINTN size)
+				{
+					for (UINTN index = 0; index < size; ++index)
+						bytes[index] = static_cast<UINT8>(signature[index]);
+				}
+
+				BOOLEAN RunPciEcamFirmwareDiagnostics(Console& console)
+				{
+					alignas(8) UINT8 rsdp[36]{};
+					alignas(8) UINT8 xsdt[44]{};
+					alignas(8) UINT8 mcfg[76]{};
+					alignas(8) MyOS::BootProtocol::MemoryRegion memoryMap[1]{};
+					alignas(8) MyOS::BootProtocol::BootInformation bootInformation{};
+
+					WriteDiagnosticSignature(rsdp, "RSD PTR ", 8);
+					rsdp[15] = 2;
+					WriteDiagnosticUInt32LE(rsdp + 20, sizeof(rsdp));
+					WriteDiagnosticUInt64LE(rsdp + 24, reinterpret_cast<UINT64>(xsdt));
+					WriteDiagnosticAcpiChecksum(rsdp, 20, 8);
+					WriteDiagnosticAcpiChecksum(rsdp, sizeof(rsdp), 32);
+
+					WriteDiagnosticSignature(xsdt, "XSDT", 4);
+					WriteDiagnosticUInt32LE(xsdt + 4, sizeof(xsdt));
+					WriteDiagnosticUInt64LE(xsdt + 36, reinterpret_cast<UINT64>(mcfg));
+					WriteDiagnosticAcpiChecksum(xsdt, sizeof(xsdt), 9);
+
+					WriteDiagnosticSignature(mcfg, "MCFG", 4);
+					WriteDiagnosticUInt32LE(mcfg + 4, 60);
+					WriteDiagnosticUInt64LE(mcfg + 44, 0x80000000ull);
+					WriteDiagnosticUInt16LE(mcfg + 52, 0);
+					mcfg[54] = 0x40;
+					mcfg[55] = 0x41;
+					WriteDiagnosticAcpiChecksum(mcfg, 60, 9);
+
+					bootInformation.Magic = MyOS::BootProtocol::BootInformationMagic;
+					bootInformation.Version = MyOS::BootProtocol::BootInformationVersion;
+					bootInformation.StructureSize = sizeof(bootInformation);
+					bootInformation.CpuArchitecture = MyOS::BootProtocol::Architecture::Arm64;
+					bootInformation.Flags = MyOS::BootProtocol::BootInformationFlags::AddressValuesArePhysical |
+						MyOS::BootProtocol::BootInformationFlags::MemoryRegionsAreNormalized |
+						MyOS::BootProtocol::BootInformationFlags::HasCurrentStackPointer;
+					bootInformation.KernelImageBase = 0x100000;
+					bootInformation.KernelImageSize = 0x1000;
+					bootInformation.KernelEntryPoint = 0x100000;
+					bootInformation.CurrentStackPointer = 0x8000;
+					bootInformation.MemoryMapAddress = reinterpret_cast<UINT64>(memoryMap);
+					bootInformation.MemoryRegionCount = 1;
+					bootInformation.MemoryMapSize = sizeof(memoryMap);
+					bootInformation.AcpiRootPointer = reinterpret_cast<UINT64>(rsdp);
+
+					Kernel::IO::Pci::PciEcamRegion regions[2]{};
+					UINTN regionCount = 0;
+					const auto normalizedStatus = Kernel::IO::Pci::PciEcam::DiscoverRegions(
+						&bootInformation, regions, 2, &regionCount);
+					const BOOLEAN normalized = normalizedStatus == Kernel::IO::Pci::PciEcamStatus::Success &&
+						regionCount == 1 && regions[0].BaseAddress == 0x84000000ull &&
+						regions[0].Size == 0x200000ull && regions[0].StartBus == 0x40 &&
+						regions[0].EndBus == 0x41;
+					Kernel::System::KTest::WriteResult(console,
+						u8"ACPI MCFG nonzero StartBus normalizes base to first bus",
+						normalized ? u8"PASS" : u8"FAIL");
+
+					WriteDiagnosticUInt32LE(mcfg + 4, sizeof(mcfg));
+					WriteDiagnosticUInt64LE(mcfg + 60, 0x90000000ull);
+					WriteDiagnosticUInt16LE(mcfg + 68, 0);
+					mcfg[70] = 0x41;
+					mcfg[71] = 0x42;
+					WriteDiagnosticAcpiChecksum(mcfg, sizeof(mcfg), 9);
+					regionCount = 0;
+					const auto overlapStatus = Kernel::IO::Pci::PciEcam::DiscoverRegions(
+						&bootInformation, regions, 2, &regionCount);
+					const BOOLEAN overlapRejected = overlapStatus == Kernel::IO::Pci::PciEcamStatus::InvalidAddress &&
+						regionCount == 0;
+					Kernel::System::KTest::WriteResult(console,
+						u8"PCI ECAM rejects overlapping or contradictory firmware regions",
+						overlapRejected ? u8"PASS" : u8"FAIL");
+					return normalized && overlapRejected;
 				}
 
 				UINT32 CalculateDiagnosticCrc32(const UINT8* bytes, UINTN size)
@@ -538,6 +635,7 @@ namespace Kernel
 				using Kernel::IO::Partitions::PartitionParser;
 				using Kernel::IO::Partitions::PartitionScheme;
 
+				const BOOLEAN ecamDiagnosticsPassed = RunPciEcamFirmwareDiagnostics(console);
 				ResetPartitionDiagnosticDisk();
 				UINT8* const mbr = g_partitionDiagnosticDisk.Bytes;
 				mbr[446 + 4] = 0x0C;
@@ -597,12 +695,72 @@ namespace Kernel
 												   invalidRangeRejected ? u8"PASS" : u8"FAIL");
 
 				const BOOLEAN adversarialDiagnosticsPassed = RunF02PartitionAndCacheDiagnostics(console, parent);
-				return parsed && capacityReported && translated && bounded && invalidRangeRejected && adversarialDiagnosticsPassed;
+				return ecamDiagnosticsPassed && parsed && capacityReported && translated && bounded &&
+					invalidRangeRejected && adversarialDiagnosticsPassed;
 			}
 
 			BOOLEAN RunF01StorageDiagnostics(Console& console)
 			{
 				return RunF01RawImageDiagnostics(console);
+			}
+
+			BOOLEAN RunMonitorContextDiagnostics(Console& console)
+			{
+				alignas(8) MyOS::BootProtocol::MemoryRegion memoryMap[1]{};
+				alignas(8) MyOS::BootProtocol::BootInformation bootInformation{};
+				UINT32 pixels[4]{};
+				bootInformation.Magic = MyOS::BootProtocol::BootInformationMagic;
+				bootInformation.Version = MyOS::BootProtocol::BootInformationVersion;
+				bootInformation.StructureSize = sizeof(bootInformation);
+				bootInformation.CpuArchitecture = MyOS::BootProtocol::Architecture::X64;
+				bootInformation.Flags = MyOS::BootProtocol::BootInformationFlags::AddressValuesArePhysical |
+					MyOS::BootProtocol::BootInformationFlags::MemoryRegionsAreNormalized |
+					MyOS::BootProtocol::BootInformationFlags::HasCurrentStackPointer |
+					MyOS::BootProtocol::BootInformationFlags::HasFramebuffer;
+				bootInformation.KernelImageBase = 0x100000;
+				bootInformation.KernelImageSize = 0x1000;
+				bootInformation.KernelEntryPoint = 0x100000;
+				bootInformation.CurrentStackPointer = 0x8000;
+				bootInformation.MemoryMapAddress = reinterpret_cast<UINT64>(memoryMap);
+				bootInformation.MemoryRegionCount = 1;
+				bootInformation.MemoryMapSize = sizeof(memoryMap);
+				bootInformation.Framebuffer.BaseAddress = reinterpret_cast<UINT64>(pixels);
+				bootInformation.Framebuffer.Size = sizeof(pixels);
+				bootInformation.Framebuffer.Width = 2;
+				bootInformation.Framebuffer.Height = 2;
+				bootInformation.Framebuffer.PixelsPerScanLine = 2;
+				bootInformation.Framebuffer.PixelFormat = Kernel::Graphics::PixelFormat::RedGreenBlueReserved8BitPerColor;
+
+				Kernel::Graphics::MonitorContext monitor;
+				const BOOLEAN initialAndRepeatedInitialization = monitor.Initialize(&bootInformation) &&
+					monitor.Initialize(&bootInformation) && monitor.IsInitialized() &&
+					monitor.GetFrameBuffer() == pixels && monitor.GetHorizontalResolution() == 2 &&
+					monitor.GetVerticalResolution() == 2 && monitor.GetFrameBufferSize() == sizeof(pixels);
+
+				auto invalidFramebuffer = bootInformation;
+				invalidFramebuffer.Framebuffer.PixelsPerScanLine = 1;
+				const BOOLEAN failedInitializationReset = !monitor.Initialize(&invalidFramebuffer) &&
+					!monitor.IsInitialized() && monitor.GetCurrentMode() == nullptr &&
+					monitor.GetFrameBuffer() == nullptr && monitor.GetHorizontalResolution() == 0;
+
+				const BOOLEAN retryAfterFailure = monitor.Initialize(&bootInformation) && monitor.IsInitialized() &&
+					monitor.GetFrameBuffer() == pixels;
+
+				auto headlessBootInformation = bootInformation;
+				headlessBootInformation.Flags = MyOS::BootProtocol::BootInformationFlags::AddressValuesArePhysical |
+					MyOS::BootProtocol::BootInformationFlags::MemoryRegionsAreNormalized |
+					MyOS::BootProtocol::BootInformationFlags::HasCurrentStackPointer;
+				headlessBootInformation.Framebuffer = {};
+				const BOOLEAN headlessRejectedWithoutStaleState = !monitor.Initialize(&headlessBootInformation) &&
+					!monitor.IsInitialized() && monitor.GetCurrentMode() == nullptr &&
+					monitor.GetFrameBuffer() == nullptr && monitor.GetFrameBufferSize() == 0;
+				monitor.Terminate();
+
+				const BOOLEAN passed = initialAndRepeatedInitialization && failedInitializationReset &&
+					retryAfterFailure && headlessRejectedWithoutStaleState;
+				Kernel::System::KTest::WriteResult(console, u8"monitor initialization retry and headless behavior",
+					passed ? u8"PASS" : u8"FAIL");
+				return passed;
 			}
 		}
 	}

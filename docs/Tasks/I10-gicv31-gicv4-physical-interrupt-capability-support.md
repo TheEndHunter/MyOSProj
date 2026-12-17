@@ -1,6 +1,6 @@
 # I10 — GICv3.1 and GICv4 physical interrupt capability support
 
-**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I02, I05, I09 | **Wave:** 8 | **Status:** PARTIAL - GICv4 physical-path runtime verified; live extended-range operation remains open.
+**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I02, I05, I09 | **Wave:** 9 | **Status:** VERIFICATION_REQUIRED - current GICv4 physical-path runtime passes; external SPI and live extended-range operation remain open.
 **Architecture scope:** `paired_backend`; ARM64 only.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).
@@ -54,12 +54,12 @@ Record source revision and diff hash, build configuration, boot artifact hashes,
 | ARM64 GICv4 baseline (`virt,gic-version=4,virtualization=on`) | FAIL - blocked before GIC init | 6/0/4 | `arm64-baseline-gicv4-20261215-173842-758-58b4ad50` |
 | ARM64 GICv4 no-framebuffer (`virt,gic-version=4,virtualization=on`) | FAIL - blocked before GIC init | 5/0/4 | `arm64-no-framebuffer-gicv4-20261215-173858-414-eb089ffa` |
 
-- Both current GICv4 serial logs report `Virtual memory initialization failed (status 3)` after `[EARLY] ARM64 virtual-memory initialization starting.` The expected `ARM64 virtual-memory initialization: PASS` and GIC-backend-selected diagnostics are absent; follow-on failures include `ARM64 kernel diagnostic suite: FAIL (virtual memory unavailable)`, `kernel monotonic clock initialization: FAIL (virtual memory unavailable)`, and `kernel work queue production initialization: FAIL`. The run result is therefore FAIL, blocked before GIC selection. The serial log does not identify which unsupported-hardware guard fired, so this is not attributed to the GIC backend.
-- Source tracing narrows status 3 to the ARM64 VMM guards for (1) execution outside EL1 or `SCTLR_EL1.M` disabled, (2) unsupported `TCR_EL1.IPS` encoding, or (3) no `MAIR_EL1` attribute byte equal to `0xFF`. The retained captures do not record `CurrentEL`, `SCTLR_EL1`, `TCR_EL1`, or `MAIR_EL1`; the exact branch remains unknown and needs diagnostic register evidence.
-- No GICv4 controller-selection, timer, storage, serial, or physical-interrupt runtime success is claimed.
-- GICv2 and GICv3 baseline/no-framebuffer runs pass, including the discovered GIC revision/physical-source capability diagnostic. The available runs do not establish live EPPI/ESPI operation; leave those capabilities and GICv4 runtime support unverified. No GICv3.1 extended-range hardware was demonstrated.
-- Retained intermediate failures include GICv3 source-probe/affinity failures before the DS-aware affinity correction (`arm64-baseline-gicv3-20261215-173237-867-d5f44e52`, `arm64-baseline-gicv3-20261215-173342-897-d28461c5`, `arm64-baseline-gicv3-20261215-173616-084-df6b2ea8`) and the earlier GICv4 attempt (`arm64-baseline-gicv4-20261215-173206-531-51a531d1`). The final GICv3 profiles pass after correction; the GICv4 blocker remains open.
-- At the time of this initial run, GICv4 was not runtime-verified. See the post-fix current-source evidence below for the updated GICv4 status.
+- The initial GICv4 captures historically reported `Virtual memory initialization failed (status 3)` after `[EARLY] ARM64 virtual-memory initialization starting.` They lacked VMM PASS and GIC selection; these runs failed before GIC initialization and did not identify which VMM guard fired.
+- At the time, source tracing narrowed status 3 to the ARM64 VMM guards for (1) execution outside EL1 or `SCTLR_EL1.M` disabled, (2) unsupported `TCR_EL1.IPS` encoding, or (3) no `MAIR_EL1` attribute byte equal to `0xFF`. The retained initial captures do not record `CurrentEL`, `SCTLR_EL1`, `TCR_EL1`, or `MAIR_EL1`; the exact branch remains unknown. This historical blocker was subsequently resolved as documented below; it is not the current GICv4 status.
+- No GICv4 controller-selection, timer, storage, serial, or physical-interrupt runtime success was claimed by those initial captures.
+- Initial GICv2 and GICv3 baseline/no-framebuffer runs passed the discovered GIC revision/physical-source capability diagnostic. They did not establish live EPPI/ESPI operation. No GICv3.1 extended-range hardware was demonstrated in those captures.
+- Retained intermediate failures include GICv3 source-probe/affinity failures before the DS-aware affinity correction (`arm64-baseline-gicv3-20261215-173237-867-d5f44e52`, `arm64-baseline-gicv3-20261215-173342-897-d28461c5`, `arm64-baseline-gicv3-20261215-173616-084-df6b2ea8`) and the earlier GICv4 attempt (`arm64-baseline-gicv4-20261215-173206-531-51a531d1`). The final GICv3 profiles passed after correction; the initial GICv4 failure is superseded by the passing post-fix captures below.
+- At the time of this initial run, GICv4 was not runtime-verified. See the later current-source evidence for the updated GICv4 status.
 
 ## Current-source follow-up (2026-12-15)
 
@@ -86,4 +86,31 @@ Record source revision and diff hash, build configuration, boot artifact hashes,
 | ARM64 Debug | `5BED307115EC4BF6959A48E64E04F4F1B0A347F26DC1BD0583DF81BE68317D1E` | `08E9AF8D28207A7732291DCF137B6C678B1CDE234C1C5F6E1ED7CA3D75AA1C76` |
 | ARM64 Release | `6A5A514D77FA23A7BD66778BDBBA4AD182C3E8702413475758F7615A64BFC865` | `E2DD40B1A509B606038438EB4A4870CAB88DEB0A29878CF53D1AB81BFD990B9D` |
 
-- GICv4 captures retain both `[ARM64 GIC] ACPI MADT declares GICv4; using shared GICv3 physical path` and `[KTEST] ARM64 GICv4 firmware and physical revision evidence: PASS`. The latter requires firmware-reported revision 4, `GICD_PIDR2.ArchRev == 4`, the GICv3-compatible physical controller interface, and passing physical capability diagnostics. The timer PPI and common diagnostic suites pass. This does not establish external-SPI interrupt delivery, live EPPI/ESPI operation, or GICv4 virtual delivery; these remain outside the verified scope. I10 remains PARTIAL and SER07 remains gated on the outstanding extended-range acceptance.
+- GICv4 captures retain both `[ARM64 GIC] ACPI MADT declares GICv4; using shared GICv3 physical path` and `[KTEST] ARM64 GICv4 firmware and physical revision evidence: PASS`. The latter requires firmware-reported revision 4, `GICD_PIDR2.ArchRev == 4`, the GICv3-compatible physical controller interface, and passing physical capability diagnostics. The timer PPI and common diagnostic suites pass. This does not establish external-SPI interrupt delivery, live EPPI/ESPI operation, or GICv4 virtual delivery; these remain outside the verified scope. At that Dec 15 checkpoint, I10 remained PARTIAL and SER07 remained gated on the outstanding extended-range acceptance.
+
+## Final current-source verification (2026-12-17)
+
+- Source revision: `08339d6b743d3ac976f4f24a84c47f6200e2cb14`; source-diff SHA-256: `51B0CD746AEA77174B8CD2A63D27DDB46F477BE9A53187B5BB747FA9EDF0689B`; regression harness SHA-256: `3C1B322CC60AE432768DCD5D09718FAAC8F65346818A2EB89B6F3E6A98026C87`.
+- Native Visual Studio MSBuild x64 and ARM64 Debug/Release builds passed. `.\Tests\run-kernel-regression.ps1 -SelfTest` passed.
+
+| Build | Kernel.bin SHA-256 | EFI boot image SHA-256 |
+|---|---|---|
+| x64 Debug | `BCC50964A217E823DC7B9B07E7BE363E899499E99BBCEBA4CED874F5C69A629D` | `95F57D31F64A13BE2038DC5343B4A7B09675909E27D01025F6EB459D4D261AB4` |
+| x64 Release | `B60B1F23B47BF0D9FCEC269BAE9701237CF05FD435CB1C05ACD714B7351A92AA` | `68F7457AAF80C1AD17C414C5334951C73E5F6A96005D55DE682C04328A8A8F8B` |
+| ARM64 Debug | `639AC8BF7C6EF6F8AEEF9DD195A3A2A87BA31ABBDC0C0A8A6DF636DFB0C1ACBC` | `960905ED839410542DABC8E49BB095FC0756723D79AC7F88535990B15E2B9199` |
+| ARM64 Release | `98F2181B43D0B83211E01CBC88D3C7C271C103B4E66C2BBB18AFB0BC8D194D1E` | `64DCC53391A4A99094F73A0AABC0F8B51F01858029AC2BF382B489244B07624A` |
+
+| Runtime profile | Result | PASS/SKIP/FAIL | Capture ID |
+|---|---|---:|---|
+| x64 max | PASS | 167/2/0 | `20261217-182844-552-max-e30ce511` |
+| x64 qemu64 | PASS | 163/6/0 | `20261217-182858-757-qemu64-1339eb23` |
+| ARM64 GICv2 baseline / no-framebuffer | PASS / PASS | 131/1/0; 130/1/0 | `arm64-baseline-gicv2-20261217-182924-281-04e4f02a`; `arm64-no-framebuffer-gicv2-20261217-182928-059-84fdfe02` |
+| ARM64 GICv3 baseline / no-framebuffer | PASS / PASS | 131/1/0; 130/1/0 | `arm64-baseline-gicv3-20261217-182931-067-3915c1df`; `arm64-no-framebuffer-gicv3-20261217-182934-111-d62ea842` |
+| ARM64 GICv4 baseline / no-framebuffer | PASS / PASS | 132/1/0; 131/1/0 | `arm64-baseline-gicv4-20261217-182937-086-bbc86bdb`; `arm64-no-framebuffer-gicv4-20261217-182940-142-66b32477` |
+
+All captures, serial logs, resolved QEMU commands, result JSON, runner settings and artifact hashes are under `%LOCALAPPDATA%\MyOSProj\KernelRegression\I10-current-source-20260319`. ARM64 used one Cortex-A710 CPU; GICv4 used `virt,gic-version=4,virtualization=on`.
+
+- Entry source inspection confirms the EL2 path transfers only validated compatible translation state. It preserves BootInformation and the aligned stack, masks interrupts, rejects unsupported exception levels, installs aligned temporary vectors, and halts on unexpected return. EL2 with MMU disabled does not establish VMM-required state and is rejected by VMM. A seamless transition requires equivalent mappings for entry PC, stack, boot information and temporary vectors, not necessarily identity mappings. Current QEMU confirms active EL1, `SCTLR.M=1`, `TCR.T0SZ=24`, `TG0=0`, `IPS=2`, and MAIR normal index 3; it does not prove EL2-origin runtime. `SCTLR_EL1.A` remains cleared; no safe evidence-backed rationale was found, so it was not changed.
+- Source inspection verifies ECAM mappings use supervisor-only, non-executable device/uncacheable attributes and check range ownership/alignment. Synthetic nonzero-StartBus MCFG normalization and contradictory-overlap tests pass. Mapping-failure cleanup was inspected, not fault-injected. x64 address-space switching/shared supervisor mappings, monitor retry/headless behavior, and ECAM diagnostics pass.
+- QEMU reports EPPI/ESPI not advertised and their register ranges inaccessible. Timer PPI and GICv4 firmware/controller revision evidence pass. No ordinary external SPI, live EPPI/ESPI, or self-directed SGI delivery was exercised; no external-SPI, extended-range, or SGI live-delivery PASS is claimed.
+- S07 historical ELR/ESR findings remain unresolved and did not recur; no new conclusion is claimed. I10 stays `VERIFICATION_REQUIRED`, and SER07 remains gated. A narrow follow-up should provide a controlled firmware-described SPI source and an emulator/platform exposing EPPI/ESPI; do not split dependencies without approval.

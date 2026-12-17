@@ -21,6 +21,7 @@ namespace Kernel::IO::Pci
 
 	struct PciEcamRegion
 	{
+		// Physical ECAM address for StartBus; ACPI MCFG bases are normalized to this bus.
 		UINT64 BaseAddress;
 		UINT64 Size;
 		UINT16 Segment;

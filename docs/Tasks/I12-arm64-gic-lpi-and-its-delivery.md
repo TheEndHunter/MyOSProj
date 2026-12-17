@@ -1,6 +1,6 @@
 # I12 — ARM64 GIC LPI and ITS delivery
 
-**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I02, I09, I10 | **Wave:** 9 | **Status:** NOT_STARTED
+**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I02, I09, I10 | **Wave:** 10 | **Status:** NOT_STARTED
 **Architecture scope:** `paired_backend`; ARM64 only.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).

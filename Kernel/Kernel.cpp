@@ -70,6 +70,7 @@ static BOOLEAN g_serialReceiveDiagnosticsPassed = FALSE;
 static BOOLEAN g_executionContextDiagnosticsPassed = FALSE;
 static BOOLEAN g_interruptRegistryDiagnosticsPassed = FALSE;
 static BOOLEAN g_f01StorageDiagnosticsPassed = FALSE;
+static BOOLEAN g_monitorContextDiagnosticsPassed = FALSE;
 #endif
 
 namespace
@@ -443,6 +444,34 @@ namespace kernel
 #if defined(KERNEL_ARCH_ARM64)
 		else
 		{
+#if defined(_DEBUG)
+			const UINT64 currentEl = VmmArm64ReadCurrentEl();
+			const UINT64 sctlr = VmmArm64ReadSctlr();
+			const UINT64 tcr = VmmArm64ReadTcr();
+			const UINT64 mair = VmmArm64ReadMair();
+			UINTN normalMemoryAttributeIndex = 8;
+			for (UINTN index = 0; index < 8; ++index)
+			{
+				if (((mair >> (index * 8)) & 0xFFu) == 0xFFu)
+				{
+					normalMemoryAttributeIndex = index;
+					break;
+				}
+			}
+			console.Write(u8"[ARM64 VMM] active state: EL=");
+			WriteDecimal(console, static_cast<UINTN>((currentEl >> 2) & 0x3u));
+			console.Write(u8" SCTLR.M=");
+			WriteDecimal(console, sctlr & 0x1u);
+			console.Write(u8" TCR.T0SZ=");
+			WriteDecimal(console, tcr & 0x3Fu);
+			console.Write(u8" TG0=");
+			WriteDecimal(console, (tcr >> 14) & 0x3u);
+			console.Write(u8" IPS=");
+			WriteDecimal(console, (tcr >> 32) & 0x7u);
+			console.Write(u8" MAIR.normal-index=");
+			WriteDecimal(console, normalMemoryAttributeIndex);
+			console.Write(u8"\r\n");
+#endif
 			serialInitializationStatus = Kernel::System::KernelSerial::Initialize(bootInformation);
 			if (serialInitializationStatus == Kernel::System::KernelSerialStatus::Success ||
 				serialInitializationStatus == Kernel::System::KernelSerialStatus::AlreadyInitialized)
@@ -700,6 +729,8 @@ namespace kernel
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
 			g_partitionDiagnosticsPassed = Kernel::System::Diagnostics::RunPartitionDiagnostics(console);
+			g_monitorContextDiagnosticsPassed =
+				Kernel::System::Diagnostics::RunMonitorContextDiagnostics(console);
 			g_f01StorageDiagnosticsPassed =
 				Kernel::System::Diagnostics::RunF01StorageDiagnostics(console);
 			g_fat12DiagnosticsPassed = Kernel::System::Diagnostics::RunFat12Diagnostics(console);
@@ -742,6 +773,7 @@ namespace kernel
 				g_threadManagerDiagnosticsPassed && g_timedWaitDiagnosticsPassed &&
 				g_executionContextDiagnosticsPassed && g_interruptRegistryDiagnosticsPassed &&
 				g_exceptionDispatchDiagnosticsPassed && g_serialReceiveDiagnosticsPassed;
+			commonDiagnosticsPassed = commonDiagnosticsPassed && g_monitorContextDiagnosticsPassed;
 			WriteDiagnosticResult(console, u8"common kernel diagnostic suite",
 				commonDiagnosticsPassed ? u8"PASS" : u8"FAIL (see individual results)");
 		}

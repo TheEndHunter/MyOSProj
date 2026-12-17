@@ -88,6 +88,8 @@ $x64ExtendedStateDiagnostics = @(
     '[KTEST] SSE and MXCSR state survive asynchronous preemption: PASS'
 )
 $partitionStorageDiagnostics = @(
+    '[KTEST] ACPI MCFG nonzero StartBus normalizes base to first bus: PASS',
+    '[KTEST] PCI ECAM rejects overlapping or contradictory firmware regions: PASS',
     '[KTEST] partition parser validates MBR entries and capacity: PASS',
     '[KTEST] partition block device translates and bounds reads: PASS',
     '[KTEST] partition parser rejects out-of-device extents: PASS',
@@ -104,6 +106,9 @@ $partitionStorageDiagnostics = @(
     '[KTEST] block cache eviction reloads evicted block: PASS',
     '[KTEST] block cache bypass preserves I/O counts and bytes: PASS',
     '[KTEST] block cache write invalidates stale data: PASS'
+)
+$monitorDiagnostics = @(
+    '[KTEST] monitor initialization retry and headless behavior: PASS'
 )
 $commonParityDiagnostics = @(
     '[KTEST] kernel monotonic clock initialization: PASS',
@@ -152,7 +157,7 @@ $commonParityDiagnostics = @(
 $x64RequiredDiagnostics = @($executionContextDiagnostic, $persistentExecutionDiagnostic) +
     $schedulerStackDiagnostics + $x64ExceptionDispatchDiagnostics + $timedWaitDiagnostics +
     $x64ExtendedStateDiagnostics + $x64SerialReceiveDiagnostics + $partitionStorageDiagnostics +
-    $commonParityDiagnostics
+    $monitorDiagnostics + $commonParityDiagnostics
 $f01RequiredDiagnostics = @(
     '[KTEST] deterministic AHCI raw-image payload and partial reads: PASS',
     '[KTEST] deterministic AHCI raw-image GPT metadata: PASS',
@@ -1167,7 +1172,7 @@ $arm64RequiredDiagnostics = @(
     $executionContextDiagnostic,
     $persistentExecutionDiagnostic
 ) + $arm64ExceptionDispatchDiagnostics + $timedWaitDiagnostics + $arm64SerialReceiveDiagnostics +
-    $partitionStorageDiagnostics + $commonParityDiagnostics
+    $partitionStorageDiagnostics + $monitorDiagnostics + $commonParityDiagnostics
 
 function Invoke-Arm64RegressionCapture {
     param(

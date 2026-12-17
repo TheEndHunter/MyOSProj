@@ -83,9 +83,6 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 8 | [P02 — x64 AP startup and per-CPU interrupt resources](Tasks/P02-x64-ap-startup-and-per-cpu-interrupt-resources.md) | P01, M03, M08, I06 | Verify |
 | 8 | [P09 — Common processor inventory and topology](Tasks/P09-common-processor-inventory-and-topology.md) | P01 | Proposed / not assigned |
 | 8 | [I09 — ARM GIC revision and capability coverage audit](Tasks/I09-arm-gic-revision-and-capability-coverage-audit.md) | I02, I05 | VERIFIED (ARM64 design-only; implementation gaps tracked by I10-I13) |
-| 8 | [I10 — GICv3.1 and GICv4 physical interrupt capability support](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md) | I02, I05, I09 | PARTIAL (four-configuration build matrix and GICv2/v3 runtime pass; GICv4 runs failed at the VMM gate before GIC init; see task evidence) |
-| 8 | [I11 — GICv5 backend separation and firmware plan](Tasks/I11-gicv5-backend-separation-and-firmware-plan.md) | I09 | Not started |
-| 8 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Not started |
 | 8 | [SER10 — Common console provider and session contract](Tasks/SER10-common-console-provider-and-session-contract.md) | SER06 | Not started |
 | 8 | [T01 — System type registry](Tasks/T01-system-type-registry.md) | O01, O02 | Verify |
 | 8 | [U02 — Recoverable user exceptions](Tasks/U02-recoverable-user-exceptions.md) | U01, S06 | Verify |
@@ -95,10 +92,8 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 9 | [P08 — IPI transport and core cross-CPU operations](Tasks/P08-ipi-transport-and-core-cross-cpu-operations.md) | P02, I02 | Verify |
 | 9 | [T02 — Versioned typed value and interface contract](Tasks/T02-versioned-typed-value-and-interface-contract.md) | T01 | Verify |
 | 9 | [U03 — First isolated x64 user program](Tasks/U03-first-isolated-x64-user-program.md) | U01, U02, M04 | Verify |
-| 9 | [I12 — ARM64 GIC LPI and ITS delivery](Tasks/I12-arm64-gic-lpi-and-its-delivery.md) | I02, I09, I10 | Not started |
-| 9 | [I13 — ARM64 GIC virtual interrupt delivery](Tasks/I13-arm64-gic-virtual-interrupt-delivery.md) | I05, I09, I10 | Not started |
-| 9 | [SER08 — x64 interrupt-driven serial reception](Tasks/SER08-x64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
-| 9 | [SER09 — ARM64 interrupt-driven serial reception](Tasks/SER09-arm64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
+| 9 | [I10 — GICv3.1 and GICv4 physical interrupt capability support](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md) | I02, I05, I09 | VERIFICATION_REQUIRED (runtime matrix passes; external SPI and live EPPI/ESPI remain unverified) |
+| 9 | [I11 — GICv5 backend separation and firmware plan](Tasks/I11-gicv5-backend-separation-and-firmware-plan.md) | I09 | Not started |
 | 9 | [SER11 — Terminal decoding and line editing](Tasks/SER11-terminal-decoding-and-line-editing.md) | SER10 | Not started |
 | 9 | [SER12 — Capability-controlled console access](Tasks/SER12-capability-controlled-console-access.md) | SER10 | Not started |
 | 10 | [D11 — Signed image trust policy](Tasks/D11-signed-image-trust-policy.md) | D07, D09, L02, L03 | Verify |
@@ -110,6 +105,9 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 10 | [T06 — Managed system object factory protocol](Tasks/T06-managed-system-object-factory-protocol.md) | T02, O03, O04 | Verify |
 | 10 | [U08 — Trusted syscall context and ABI decoder](Tasks/U08-trusted-syscall-context-and-abi-decoder.md) | U03, M04, I06 | Verify |
 | 10 | [SER13 — Bounded kernel command dispatcher](Tasks/SER13-bounded-kernel-command-dispatcher.md) | SER11, SER12 | Not started |
+| 10 | [I12 — ARM64 GIC LPI and ITS delivery](Tasks/I12-arm64-gic-lpi-and-its-delivery.md) | I02, I09, I10 | Not started |
+| 10 | [I13 — ARM64 GIC virtual interrupt delivery](Tasks/I13-arm64-gic-virtual-interrupt-delivery.md) | I05, I09, I10 | Not started |
+| 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Not started |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
 | 11 | [H03 — Map, borrow and revoke shared memory](Tasks/H03-map-borrow-and-revoke-shared-memory.md) | H02, M05, O05 | Verify |
@@ -118,7 +116,8 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 11 | [T05 — Reusable transition stub generation and cache](Tasks/T05-reusable-transition-stub-generation-and-cache.md) | T03, M06 | Verify |
 | 11 | [U04 — Secure native x64 syscall entry](Tasks/U04-secure-native-x64-syscall-entry.md) | U03, M04, U08 | Verify |
 | 11 | [U07 — ARM64 user mode and syscall entry](Tasks/U07-arm64-user-mode-and-syscall-entry.md) | B03, I05, S07, U03, I06, U08 | Verify |
-| 11 | [SER14 — Headless kernel console integration](Tasks/SER14-headless-kernel-console-integration.md) | SER08, SER09, SER10, SER11, SER12, SER13 | Not started |
+| 11 | [SER08 — x64 interrupt-driven serial reception](Tasks/SER08-x64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
+| 11 | [SER09 — ARM64 interrupt-driven serial reception](Tasks/SER09-arm64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
 | 12 | [C03 — Transition provenance and callback/deadlock control](Tasks/C03-transition-provenance-and-callback-deadlock-control.md) | C01, H08 | Verify |
 | 12 | [D02 — Static module registry and service table](Tasks/D02-static-module-registry-and-service-table.md) | D01, O02, D12, D13 | Verify |
 | 12 | [H04 — Owner exit and explicit release recovery](Tasks/H04-owner-exit-and-explicit-release-recovery.md) | H03, S06 | Verify |
@@ -127,6 +126,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 12 | [L05 — Native executable process launch](Tasks/L05-native-executable-process-launch.md) | L04, U03, S06, U07 | Verify |
 | 12 | [P06 — ARM64 SMP and TLB backend](Tasks/P06-arm64-smp-and-tlb-backend.md) | B03, I05, S07, P03, P04, P09 | Verify |
 | 12 | [U05 — Kernel syscall service registration and ABI table](Tasks/U05-kernel-syscall-service-registration-and-abi-table.md) | U04, D10, U07 | Verify |
+| 12 | [SER14 — Headless kernel console integration](Tasks/SER14-headless-kernel-console-integration.md) | SER08, SER09, SER10, SER11, SER12, SER13 | Not started |
 | 13 | [C02 — IPC copy, borrow, share and move attachments](Tasks/C02-ipc-copy-borrow-share-and-move-attachments.md) | C01, H07 | Verify |
 | 13 | [D03 — Trusted dynamic module loading](Tasks/D03-trusted-dynamic-module-loading.md) | D02, L04, F09, D11, D13 | Verify |
 | 13 | [D16 — Migrate built-in storage and device drivers](Tasks/D16-migrate-built-in-storage-and-device-drivers.md) | D02, D14, F09 | Verify |

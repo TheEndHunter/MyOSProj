@@ -1,6 +1,6 @@
 # I11 — GICv5 backend separation and firmware plan
 
-**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I09 | **Wave:** 8 | **Status:** NOT_STARTED
+**Baseline:** `cf9b7fdf1d972720b37606ff4dd3be476ec403e8` | **Prerequisites:** I09 | **Wave:** 9 | **Status:** NOT_STARTED
 **Architecture scope:** `architecture_planning`; ARM64 only.
 
 Agent contract: [AGENT_CONTRACT.md](../AGENT_CONTRACT.md).

@@ -4,6 +4,10 @@
     EXPORT KernelEntryARM64
 KernelEntryARM64
     MOV     X23, #0
+    MSR     DAIFSet, #0xF
+    MOV     X9, SP
+    AND     X9, X9, #0xF
+    CBNZ    X9, KernelEntryHalt
     MRS     X9, CurrentEL
     CMP     X9, #4
     B.EQ    KernelEntryAtEL1
@@ -168,7 +172,8 @@ KernelEntryConfigureCoprocessor
     ORR     X10, X10, #0x100000
     MSR     CPACR_EL1, X10
     ISB
-    B       KernelMainArm64
+    BL      KernelMainArm64
+    B       KernelEntryHalt
 
 KernelEntryHalt
     WFE

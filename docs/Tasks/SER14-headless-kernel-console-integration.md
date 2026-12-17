@@ -3,7 +3,7 @@
 **Baseline:** `c13670b06995bd59139f265214627e36dda03f87`
 
 **Prerequisites:** SER08, SER09, SER10, SER11, SER12, SER13  
-**Wave:** 11 | **Status:** NOT_STARTED  
+**Wave:** 12 | **Status:** NOT_STARTED
 **Architecture scope:** `shared` (x64, ARM64)
 
 ## Objective and scope
