@@ -260,9 +260,8 @@ For each agent give only `AGENT_CONTRACT.md`, one file under `Tasks/`, and its n
 
 ## I10 — GICv3.1/GICv4 physical interrupt capability support (VERIFICATION_REQUIRED; 2026-12-17)
 
-- All four x64/ARM64 Debug/Release native builds and regression harness self-tests pass. Final QEMU PASS/SKIP/FAIL counts: x64 max `167/2/0`, qemu64 `163/6/0`; ARM64 GICv2 and GICv3 baseline `131/1/0`, no-framebuffer `130/1/0`; GICv4 baseline `132/1/0`, no-framebuffer `131/1/0`. Exact hashes, commands and captures are in the [I10 task record](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md).
-- The DS=1 affinity case uses ARE (ARE_NS is RES0); the final GICv3 profiles pass. The x64 max/qemu64 runs pass the restored supervisor-only kernel mapping and address-space diagnostics. GICv4 profiles preserve ACPI revision 4 and pass distributor-revision and physical timer checks through the shared GICv3-compatible backend.
-- The tested QEMU configuration does not advertise or expose EPPI/ESPI register ranges, and no ordinary external-SPI or live extended-range delivery was verified. I10 remains `VERIFICATION_REQUIRED` and continues to gate SER07; the task record distinguishes emulator and synthetic evidence from live delivery.
+- Current source revision `3a561c8a314e7065b51f6813b1a9390ab892d689` passes all four x64/ARM64 Debug/Release builds and the regression harness self-test. QEMU/QemuRunner PASS/SKIP/FAIL: x64 max/qemu64 `178/2/0`, `174/6/0`; ARM64 GICv2 baseline/no-framebuffer `143/1/0`, `142/1/0`; GICv3 `143/1/0`, `142/1/0`; GICv4 `144/1/0`, `143/1/0`.
+- ARM64 GICv2/v3/v4 current-source captures verify self-SGI, timer PPI and firmware-described PL011 SPI INTID 33 delivery, full-token completion, successful-path cleanup and restored serial polling. QEMU 11.1.0 does not advertise or expose EPPI/ESPI register ranges; live extended delivery remains platform-blocked. I10 remains `VERIFICATION_REQUIRED` and gates SER07; the task record retains source/artifact hashes, capture IDs, failure history and the proposed hardware-dependent follow-up.
 
 ## S11 — x64 extended-state preservation diagnostics (VERIFIED x64 scope; 2026-12-11)
 

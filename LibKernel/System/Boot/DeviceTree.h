@@ -17,6 +17,12 @@ namespace Kernel::System::Boot
 	{
 		UINT64 BaseAddress;
 		UINT64 Size;
+		UINT32 InterruptParentPhandle;
+		UINT32 InterruptHardwareId;
+		UINT32 InterruptNumber;
+		UINT32 InterruptFlags;
+		UINT8 InterruptType;
+		BOOLEAN HasInterrupt;
 	};
 
 	struct DeviceTreeGicV3Region

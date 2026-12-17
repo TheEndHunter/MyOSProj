@@ -15,6 +15,7 @@ extern "C" UINT32 CDECL Arm64EnableGicSystemRegisters();
 extern "C" UINT32 CDECL Arm64ReadIccIar1El1();
 extern "C" UINT64 CDECL Arm64ReadIccCtlrEl1();
 extern "C" UINT64 CDECL Arm64ReadMpidr();
+extern "C" void CDECL Arm64WriteIccSgi1rEl1(UINT64 value);
 extern "C" void CDECL Arm64SetIccPriorityMask(UINT64 mask);
 extern "C" void CDECL Arm64EnableIccGroup1();
 extern "C" void CDECL Arm64ProgramVirtualTimer(UINT64 counts);
@@ -176,7 +177,9 @@ namespace
 	constexpr UINT64 GicRedistributorSgiGroupOffset = 0x10080;
 	constexpr UINT64 GicRedistributorSgiEnableOffset = 0x10100;
 	constexpr UINT64 GicRedistributorSgiDisableOffset = 0x10180;
+	constexpr UINT64 GicRedistributorSgiPendingSetOffset = 0x10200;
 	constexpr UINT64 GicRedistributorSgiPendingClearOffset = 0x10280;
+	constexpr UINT64 GicRedistributorSgiActiveSetOffset = 0x10300;
 	constexpr UINT64 GicRedistributorSgiPriorityOffset = 0x10400;
 	constexpr UINT64 GicRedistributorControlOffset = 0x0;
 	constexpr UINT64 GicDistributorControlOffset = 0x0;
@@ -207,9 +210,13 @@ namespace
 	constexpr UINT64 GicV2DistributorGroupOffset = 0x80;
 	constexpr UINT64 GicV2DistributorEnableOffset = 0x100;
 	constexpr UINT64 GicV2DistributorDisableOffset = 0x180;
+	constexpr UINT64 GicV2DistributorPendingSetOffset = 0x200;
 	constexpr UINT64 GicV2DistributorPendingClearOffset = 0x280;
+	constexpr UINT64 GicV2DistributorActiveSetOffset = 0x300;
 	constexpr UINT64 GicV2DistributorPriorityOffset = 0x400;
 	constexpr UINT64 GicDistributorConfigurationOffset = 0xC00;
+	constexpr UINT64 GicV2DistributorSgiGenerateOffset = 0xF00;
+	constexpr UINT32 GicV2SgiTargetListFilterSelf = 2U << 24;
 	constexpr UINT64 GicV2CpuInterfaceControlOffset = 0x0;
 	constexpr UINT32 GicV2CpuInterfaceAckControl = 1u << 2;
 	constexpr UINT64 GicV2CpuInterfacePriorityMaskOffset = 0x4;
@@ -243,6 +250,11 @@ namespace
 	Kernel::Memory::KernelStack Arm64BspExceptionStack;
 	BOOLEAN Arm64BspExceptionStackReady = FALSE;
 	volatile UINT64 LocalTimerTicks = 0;
+	#if defined(_DEBUG)
+	volatile UINT32 GicSgiReadTokens[16]{};
+	volatile UINT32 GicSgiCompletedTokens[16]{};
+	volatile UINT64 GicSgiCompletionCounts[16]{};
+	#endif
 	UINT64 LocalTimerIntervalCounts = 0;
 	BOOLEAN LocalTimerRunning = FALSE;
 	Kernel::System::Interrupts::LocalTimerCallback TimerCallback = nullptr;
@@ -652,7 +664,6 @@ namespace Kernel::System::Interrupts
 		for (UINTN vector = 32; vector < 0xFF; ++vector)
 			SetGate(vector, reinterpret_cast<UINTN>(&InterruptVector48), codeSegment);
 
-		const UINTN interruptStubs[] =
 		{
 			reinterpret_cast<UINTN>(&InterruptVector32), reinterpret_cast<UINTN>(&InterruptVector33),
 			reinterpret_cast<UINTN>(&InterruptVector34), reinterpret_cast<UINTN>(&InterruptVector35),
@@ -1207,28 +1218,115 @@ namespace Kernel::System::Interrupts
 	{
 #if defined(KERNEL_ARCH_ARM64)
 		if (!Initialized || GicDistributor == nullptr || source.Controller != Arm64ControllerType ||
-			source.HardwareId < 32 || !IsValidGicPhysicalInterruptId(source.HardwareId) ||
+			!IsValidGicPhysicalInterruptId(source.HardwareId) ||
 			source.Polarity != InterruptPolarity::ActiveHigh ||
 			(source.Trigger != InterruptTriggerMode::Edge &&
 				source.Trigger != InterruptTriggerMode::Level))
+			return InterruptArchitectureStatus::InvalidParameters;
+		if (source.HardwareId < 16)
+		{
+			if (source.Delivery != InterruptDeliveryType::GicSgi ||
+				source.Trigger != InterruptTriggerMode::Edge)
+				return InterruptArchitectureStatus::InvalidParameters;
+			const BOOLEAN redistributor = Arm64ControllerType == InterruptControllerType::ArmGicV3;
+			if (redistributor && GicRedistributor == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+
+			const UINT32 bitMask = 1U << source.HardwareId;
+			const UINT64 pendingOffset = redistributor ? GicRedistributorSgiPendingSetOffset
+				: GicV2DistributorPendingSetOffset;
+			const UINT64 activeOffset = redistributor ? GicRedistributorSgiActiveSetOffset
+				: GicV2DistributorActiveSetOffset;
+			volatile UINT32* pending = GetGicMmio32(redistributor, pendingOffset);
+			volatile UINT32* active = GetGicMmio32(redistributor, activeOffset);
+			if (pending == nullptr || active == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			if (((*pending & bitMask) != 0) || ((*active & bitMask) != 0))
+				return InterruptArchitectureStatus::InvalidParameters;
+
+			volatile UINT32* group = nullptr;
+			volatile UINT8* priority = nullptr;
+			BOOLEAN group1 = TRUE;
+			if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+			{
+				group = GetGicMmio32(FALSE, GicV2DistributorGroupOffset);
+				priority = GetGicMmio8(FALSE, GicV2DistributorPriorityOffset + source.HardwareId);
+				group1 = (GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+					GicDistributorEnableGroup1NonSecure) != 0;
+			}
+			else if (redistributor)
+			{
+				group = GetGicMmio32(TRUE, GicRedistributorSgiGroupOffset);
+				priority = GetGicMmio8(TRUE, GicRedistributorSgiPriorityOffset + source.HardwareId);
+			}
+			else
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			if (group == nullptr || priority == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+
+			const UINT32 originalGroup = *group;
+			const UINT8 originalPriority = *priority;
+			*group = group1 ? originalGroup | bitMask : originalGroup & ~bitMask;
+			*priority = GicKernelPhysicalSourcePriority;
+			VmmArm64DataMemoryBarrier();
+			const BOOLEAN configured = ((*group & bitMask) != 0) == group1 &&
+				*priority == GicKernelPhysicalSourcePriority;
+			if (!configured)
+			{
+				*group = originalGroup;
+				*priority = originalPriority;
+				VmmArm64DataMemoryBarrier();
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			}
+			return InterruptArchitectureStatus::Success;
+		}
+		if (source.HardwareId < 32 || source.Delivery == InterruptDeliveryType::GicSgi)
 			return InterruptArchitectureStatus::InvalidParameters;
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
 		{
 			if (source.HardwareId >= GicInterruptCount)
 				return InterruptArchitectureStatus::InvalidParameters;
 			BOOLEAN enabled = FALSE;
-			if (QueryInterruptSource(source.HardwareId, &enabled) !=
-				InterruptArchitectureStatus::Success || enabled)
+			const auto queryStatus = QueryInterruptSource(source.HardwareId, &enabled);
+			if (queryStatus != InterruptArchitectureStatus::Success)
+				return queryStatus;
+			if (enabled)
 				return InterruptArchitectureStatus::InvalidParameters;
 			const UINT32 registerIndex = source.HardwareId / 16;
 			const UINT32 shift = (source.HardwareId % 16) * 2 + 1;
 			const UINT32 bitMask = 1U << shift;
 			volatile UINT32& configuration = GicDistributor[
 				(GicDistributorConfigurationOffset / sizeof(UINT32)) + registerIndex];
-			const UINT32 current = configuration;
-			configuration = source.Trigger == InterruptTriggerMode::Edge
-				? current | bitMask : current & ~bitMask;
+			volatile UINT32& group = GicDistributor[
+				(GicV2DistributorGroupOffset / sizeof(UINT32)) + source.HardwareId / 32];
+			volatile UINT8* priority = GetGicMmio8(FALSE,
+				GicV2DistributorPriorityOffset + source.HardwareId);
+			if (priority == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			const UINT32 originalConfiguration = configuration;
+			const UINT32 originalGroup = group;
+			const UINT8 originalPriority = *priority;
+			const UINT32 configurationValue = source.Trigger == InterruptTriggerMode::Edge
+				? originalConfiguration | bitMask : originalConfiguration & ~bitMask;
+			const UINT32 sourceMask = 1U << (source.HardwareId % 32);
+			const BOOLEAN group1 = (GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
+				GicDistributorEnableGroup1NonSecure) != 0;
+			configuration = configurationValue;
+			group = group1 ? originalGroup | sourceMask : originalGroup & ~sourceMask;
+			*priority = GicKernelPhysicalSourcePriority;
 			VmmArm64DataMemoryBarrier();
+			const BOOLEAN configured =
+				((group & sourceMask) != 0) == group1 &&
+				((*priority) == GicKernelPhysicalSourcePriority) &&
+				((configuration & bitMask) != 0) == (source.Trigger == InterruptTriggerMode::Edge);
+			if (!configured)
+			{
+				configuration = originalConfiguration;
+				group = originalGroup;
+				*priority = originalPriority;
+				VmmArm64DataMemoryBarrier();
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			}
 			return InterruptArchitectureStatus::Success;
 		}
 		if (Arm64ControllerType != InterruptControllerType::ArmGicV3)
@@ -1280,45 +1378,44 @@ namespace Kernel::System::Interrupts
 		if (enabled == nullptr)
 			return InterruptArchitectureStatus::InvalidParameters;
 #if defined(KERNEL_ARCH_ARM64)
-		if (!Initialized || GicDistributor == nullptr ||
-			!IsValidGicPhysicalInterruptId(interruptId))
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (!IsValidGicPhysicalInterruptId(interruptId))
 			return InterruptArchitectureStatus::InvalidParameters;
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
 		{
-			if (interruptId >= GicInterruptCount)
-				return InterruptArchitectureStatus::InvalidParameters;
-			const UINT32 registerIndex = interruptId / 32;
-			const UINT32 bitMask = 1U << (interruptId % 32);
-			*enabled = (GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] &
-				bitMask) != 0;
+			if (interruptId >= GicInterruptCount ||
+				interruptId >= GicCapabilities.StandardSpiLimitExclusive)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			volatile UINT32* enable = GetGicMmio32(FALSE,
+				GicV2DistributorEnableOffset + (interruptId / 32) * sizeof(UINT32));
+			if (enable == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			*enabled = (*enable & (1U << (interruptId % 32))) != 0;
+			return InterruptArchitectureStatus::Success;
 		}
-		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
 		{
 			if (interruptId < 32)
 			{
 				if (GicRedistributor == nullptr)
 					return InterruptArchitectureStatus::UnsupportedArchitecture;
-				*enabled = (GicRedistributor[GicRedistributorSgiEnableOffset / sizeof(UINT32)] &
-					(1U << (interruptId % 32))) != 0;
-			}
-			else
-			{
-				if (!IsGicSourceMarkedSupported(interruptId))
+				volatile UINT32* enable = GetGicMmio32(TRUE, GicRedistributorSgiEnableOffset);
+				if (enable == nullptr)
 					return InterruptArchitectureStatus::UnsupportedArchitecture;
-				GicSourceRegisters registers{};
-				if (!TryGetGicSourceRegisters(interruptId, &registers))
-					return InterruptArchitectureStatus::UnsupportedArchitecture;
-				*enabled = (*registers.Enable & registers.BitMask) != 0;
+				*enabled = (*enable & (1U << interruptId)) != 0;
+				return InterruptArchitectureStatus::Success;
 			}
+			if (!IsGicSourceMarkedSupported(interruptId))
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			GicSourceRegisters registers{};
+			if (!TryGetGicSourceRegisters(interruptId, &registers))
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			*enabled = (*registers.Enable & registers.BitMask) != 0;
+			return InterruptArchitectureStatus::Success;
 		}
-		else
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
-		return InterruptArchitectureStatus::Success;
-#else
-		(void)interruptId;
-		(void)enabled;
-		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
 	}
 
 	BOOLEAN InterruptArchitecture::IsInterruptInService(UINT32 vector)
@@ -1424,6 +1521,191 @@ namespace Kernel::System::Interrupts
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif
 	}
+
+	InterruptArchitectureStatus InterruptArchitecture::GenerateSelfDirectedSgi(UINT32 interruptId)
+	{
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized || interruptId >= 16 ||
+			(Arm64ControllerType != InterruptControllerType::ArmGicV2 &&
+				Arm64ControllerType != InterruptControllerType::ArmGicV3))
+			return InterruptArchitectureStatus::InvalidParameters;
+
+		UINTN vector = 0;
+		InterruptSourceDescriptor source{};
+		if (!InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) ||
+			!InterruptDispatcher::GetSourceDescriptor(vector, &source) ||
+			source.Delivery != InterruptDeliveryType::GicSgi || source.HardwareId != interruptId)
+			return InterruptArchitectureStatus::InvalidParameters;
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+		{
+			volatile UINT32* generate = GetGicMmio32(FALSE, GicV2DistributorSgiGenerateOffset);
+			if (generate == nullptr || interruptId >= GicInterruptCount)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			*generate = GicV2SgiTargetListFilterSelf | interruptId;
+			VmmArm64DataMemoryBarrier();
+			return InterruptArchitectureStatus::Success;
+		}
+
+		if (GicRedistributor == nullptr || !GicCapabilities.SystemRegisterInterfaceEnabled)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT64 mpidr = Arm64ReadMpidr();
+		const UINT64 aff0 = mpidr & 0xFF;
+		const UINT64 sgi1r =
+			(((mpidr >> 32) & 0xFF) << 48) |
+			((aff0 >> 4) << 44) |
+			(((mpidr >> 16) & 0xFF) << 32) |
+			(static_cast<UINT64>(interruptId) << 24) |
+			(((mpidr >> 8) & 0xFF) << 16) |
+			(1ULL << (aff0 & 0xF));
+		Arm64WriteIccSgi1rEl1(sgi1r);
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)interruptId;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+#if defined(_DEBUG) && defined(KERNEL_ARCH_ARM64)
+	InterruptArchitectureStatus InterruptArchitecture::CaptureGicInterruptSourceStateForTesting(
+		UINT32 hardwareId, Arm64GicInterruptSourceState* state)
+	{
+		if (state == nullptr || !Initialized || GicDistributor == nullptr ||
+			(hardwareId >= 16 && (hardwareId < GicStandardSpiFirst || hardwareId >= GicStandardSpiLimitExclusive)) ||
+			!IsValidGicPhysicalInterruptId(hardwareId))
+			return InterruptArchitectureStatus::InvalidParameters;
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2 &&
+			(hardwareId >= GicInterruptCount || hardwareId >= GicCapabilities.StandardSpiLimitExclusive))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV3 &&
+			hardwareId >= GicStandardSpiFirst && !IsGicSourceMarkedSupported(hardwareId))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+
+		const BOOLEAN redistributor = hardwareId < 16 &&
+			Arm64ControllerType == InterruptControllerType::ArmGicV3;
+		if (redistributor && GicRedistributor == nullptr)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT64 groupOffset = redistributor ? GicRedistributorSgiGroupOffset
+			: GicV2DistributorGroupOffset;
+		const UINT64 enableOffset = redistributor ? GicRedistributorSgiEnableOffset
+			: GicV2DistributorEnableOffset;
+		const UINT64 pendingOffset = redistributor ? GicRedistributorSgiPendingSetOffset : 0x200;
+		const UINT64 activeOffset = redistributor ? GicRedistributorSgiActiveSetOffset : 0x300;
+		const UINT64 priorityOffset = redistributor ? GicRedistributorSgiPriorityOffset
+			: GicV2DistributorPriorityOffset;
+		const UINT32 registerIndex = hardwareId / 32;
+		volatile UINT32* group = GetGicMmio32(redistributor,
+			groupOffset + registerIndex * sizeof(UINT32));
+		volatile UINT32* enable = GetGicMmio32(redistributor,
+			enableOffset + registerIndex * sizeof(UINT32));
+		volatile UINT32* pending = GetGicMmio32(redistributor,
+			pendingOffset + registerIndex * sizeof(UINT32));
+		volatile UINT32* active = GetGicMmio32(redistributor,
+			activeOffset + registerIndex * sizeof(UINT32));
+		volatile UINT8* priority = GetGicMmio8(redistributor, priorityOffset + hardwareId);
+		volatile UINT32* configuration = nullptr;
+		if (hardwareId >= GicStandardSpiFirst)
+			configuration = GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
+				(hardwareId / 16) * sizeof(UINT32));
+		if (group == nullptr || enable == nullptr || pending == nullptr || active == nullptr ||
+			priority == nullptr || (hardwareId >= GicStandardSpiFirst && configuration == nullptr))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+
+		const UINT32 mask = 1U << (hardwareId % 32);
+		state->HardwareId = hardwareId;
+		state->GroupRegister = *group;
+		state->ConfigurationRegister = configuration == nullptr ? 0 : *configuration;
+		state->Priority = *priority;
+		state->Enabled = (*enable & mask) != 0;
+		state->Pending = (*pending & mask) != 0;
+		state->Active = (*active & mask) != 0;
+		return InterruptArchitectureStatus::Success;
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::RestoreGicInterruptSourceStateForTesting(
+		const Arm64GicInterruptSourceState& state)
+	{
+		if (state.Active)
+			return InterruptArchitectureStatus::InvalidParameters;
+		Arm64GicInterruptSourceState current{};
+		const auto captureStatus = CaptureGicInterruptSourceStateForTesting(state.HardwareId, &current);
+		if (captureStatus != InterruptArchitectureStatus::Success)
+			return captureStatus;
+		if (current.Active)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const auto maskStatus = MaskInterruptSource(state.HardwareId);
+		if (maskStatus != InterruptArchitectureStatus::Success)
+			return maskStatus;
+
+		const BOOLEAN redistributor = state.HardwareId < 16 &&
+			Arm64ControllerType == InterruptControllerType::ArmGicV3;
+		const UINT64 groupOffset = redistributor ? GicRedistributorSgiGroupOffset
+			: GicV2DistributorGroupOffset;
+		const UINT64 priorityOffset = redistributor ? GicRedistributorSgiPriorityOffset
+			: GicV2DistributorPriorityOffset;
+		const UINT64 pendingSetOffset = redistributor ? GicRedistributorSgiPendingSetOffset : 0x200;
+		const UINT64 pendingClearOffset = redistributor ? GicRedistributorSgiPendingClearOffset
+			: GicV2DistributorPendingClearOffset;
+		const UINT32 registerIndex = state.HardwareId / 32;
+		volatile UINT32* group = GetGicMmio32(redistributor,
+			groupOffset + registerIndex * sizeof(UINT32));
+		volatile UINT8* priority = GetGicMmio8(redistributor, priorityOffset + state.HardwareId);
+		volatile UINT32* pendingSet = GetGicMmio32(redistributor,
+			pendingSetOffset + registerIndex * sizeof(UINT32));
+		volatile UINT32* pendingClear = GetGicMmio32(redistributor,
+			pendingClearOffset + registerIndex * sizeof(UINT32));
+		volatile UINT32* configuration = nullptr;
+		if (state.HardwareId >= GicStandardSpiFirst)
+			configuration = GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
+				(state.HardwareId / 16) * sizeof(UINT32));
+		if (group == nullptr || priority == nullptr || pendingSet == nullptr || pendingClear == nullptr ||
+			(state.HardwareId >= GicStandardSpiFirst && configuration == nullptr))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+
+		const UINT32 bit = 1U << (state.HardwareId % 32);
+		*group = (state.GroupRegister & bit) != 0 ? *group | bit : *group & ~bit;
+		*priority = state.Priority;
+		if (configuration != nullptr)
+		{
+			const UINT32 shift = (state.HardwareId % 16) * 2;
+			const UINT32 fieldMask = 3U << shift;
+			*configuration = (*configuration & ~fieldMask) |
+				(state.ConfigurationRegister & fieldMask);
+		}
+		if (state.Pending)
+			*pendingSet = bit;
+		else
+			*pendingClear = bit;
+		VmmArm64DataMemoryBarrier();
+		if (state.Enabled)
+		{
+			const auto unmaskStatus = UnmaskInterruptSource(state.HardwareId);
+			if (unmaskStatus != InterruptArchitectureStatus::Success)
+				return unmaskStatus;
+		}
+		Arm64GicInterruptSourceState restored{};
+		const auto verifyStatus = CaptureGicInterruptSourceStateForTesting(state.HardwareId, &restored);
+		if (verifyStatus != InterruptArchitectureStatus::Success || restored.Active != state.Active ||
+			restored.Pending != state.Pending || restored.Enabled != state.Enabled ||
+			((restored.GroupRegister ^ state.GroupRegister) & bit) != 0 ||
+			restored.Priority != state.Priority ||
+			(state.HardwareId >= GicStandardSpiFirst &&
+				((restored.ConfigurationRegister ^ state.ConfigurationRegister) &
+					(3U << ((state.HardwareId % 16) * 2))) != 0))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		return InterruptArchitectureStatus::Success;
+	}
+
+	BOOLEAN InterruptArchitecture::GetGicSgiCompletionEvidenceForTesting(UINT32 interruptId,
+		Arm64GicSgiCompletionEvidence* evidence)
+	{
+		if (interruptId >= 16 || evidence == nullptr || !Initialized)
+			return FALSE;
+		evidence->ReadToken = GicSgiReadTokens[interruptId];
+		evidence->CompletedToken = GicSgiCompletedTokens[interruptId];
+		evidence->CompletionCount = GicSgiCompletionCounts[interruptId];
+		return TRUE;
+	}
+#endif
 
 	InterruptArchitectureStatus InterruptArchitecture::GetPciMsiMessage(
 		UINT8 vector,
@@ -1673,10 +1955,28 @@ namespace Kernel::System::Interrupts
 #elif defined(KERNEL_ARCH_ARM64)
 		if (Initialized && IsValidGicPhysicalInterruptId(interruptId) &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV2 && GicCpuInterface != nullptr)
+		{
 			GicCpuInterface[GicV2CpuInterfaceEndOfInterruptOffset / sizeof(UINT32)] = acknowledgeToken;
+		#if defined(_DEBUG)
+			if (interruptId < 16)
+			{
+				GicSgiCompletedTokens[interruptId] = acknowledgeToken;
+				GicSgiCompletionCounts[interruptId] = GicSgiCompletionCounts[interruptId] + 1;
+			}
+		#endif
+		}
 		else if (Initialized && IsValidGicPhysicalInterruptId(interruptId) &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
 			Arm64WriteIccEoir1El1(acknowledgeToken);
+		#if defined(_DEBUG)
+			if (interruptId < 16)
+			{
+				GicSgiCompletedTokens[interruptId] = acknowledgeToken;
+				GicSgiCompletionCounts[interruptId] = GicSgiCompletionCounts[interruptId] + 1;
+			}
+		#endif
+		}
 #else
 		(void)interruptId;
 		(void)acknowledgeToken;
@@ -1697,6 +1997,10 @@ namespace Kernel::System::Interrupts
 				GicV2CpuInterfaceAcknowledgeOffset / sizeof(UINT32)];
 			*acknowledgeToken = token;
 			*interruptId = token & 0x3FF;
+		#if defined(_DEBUG)
+			if (*interruptId < 16)
+				GicSgiReadTokens[*interruptId] = token;
+		#endif
 			return InterruptArchitectureStatus::Success;
 		}
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
@@ -1704,6 +2008,10 @@ namespace Kernel::System::Interrupts
 			const UINT32 token = Arm64ReadIccIar1El1();
 			*acknowledgeToken = token;
 			*interruptId = token & 0xFFFFFF;
+		#if defined(_DEBUG)
+			if (*interruptId < 16)
+				GicSgiReadTokens[*interruptId] = token;
+		#endif
 			return InterruptArchitectureStatus::Success;
 		}
 #endif

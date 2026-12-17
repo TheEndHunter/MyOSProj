@@ -85,8 +85,29 @@ namespace Kernel::System::Interrupts
 	Msi,
 	GicSpi,
 	GicPpi,
-	LocalTimer
+	LocalTimer,
+	GicSgi
 	};
+
+#if defined(_DEBUG) && defined(KERNEL_ARCH_ARM64)
+	struct Arm64GicInterruptSourceState
+	{
+		UINT32 HardwareId = 0;
+		UINT32 GroupRegister = 0;
+		UINT32 ConfigurationRegister = 0;
+		UINT8 Priority = 0;
+		BOOLEAN Enabled = FALSE;
+		BOOLEAN Pending = FALSE;
+		BOOLEAN Active = FALSE;
+	};
+
+	struct Arm64GicSgiCompletionEvidence
+	{
+		UINT32 ReadToken = 0;
+		UINT32 CompletedToken = 0;
+		UINT64 CompletionCount = 0;
+	};
+#endif
 
 	using InterruptSourcePrepareCompletion = BOOLEAN (*)(UINT32 hardwareId, VOID_PTR context);
 
@@ -182,6 +203,7 @@ namespace Kernel::System::Interrupts
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static InterruptArchitectureStatus GetArm64GicCapabilities(Arm64GicCapabilities* capabilities);
 		static InterruptArchitectureStatus IsInterruptSourceSupported(UINT32 interruptId);
+		static InterruptArchitectureStatus GenerateSelfDirectedSgi(UINT32 interruptId);
 		static VOID EnableInterrupts();
 		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0, UINT32 acknowledgeToken = 0);
 		static BOOLEAN IsInterruptInService(UINT32 vector);
@@ -198,6 +220,14 @@ namespace Kernel::System::Interrupts
 		static BOOLEAN VerifyBspExceptionStack();
 		static BOOLEAN IsInitialized();
 		static UINT8 GetExtendedStateFeatureMask();
+#if defined(_DEBUG) && defined(KERNEL_ARCH_ARM64)
+		static InterruptArchitectureStatus CaptureGicInterruptSourceStateForTesting(
+			UINT32 hardwareId, Arm64GicInterruptSourceState* state);
+		static InterruptArchitectureStatus RestoreGicInterruptSourceStateForTesting(
+			const Arm64GicInterruptSourceState& state);
+		static BOOLEAN GetGicSgiCompletionEvidenceForTesting(UINT32 interruptId,
+			Arm64GicSgiCompletionEvidence* evidence);
+#endif
 		// x64-only, single-CPU boot-time timer; stop it outside interrupt handlers.
 		static InterruptArchitectureStatus StartPeriodicLocalTimer(UINT32 frequencyHz);
 		static InterruptArchitectureStatus StopPeriodicLocalTimer();

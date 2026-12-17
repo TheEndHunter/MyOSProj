@@ -527,6 +527,13 @@ Arm64ReadMpidr
     MRS     X0, MPIDR_EL1
     RET
 
+    EXPORT Arm64WriteIccSgi1rEl1
+Arm64WriteIccSgi1rEl1
+    DSB     ISHST
+    MSR     ICC_SGI1R_EL1, X0
+    ISB
+    RET
+
     EXPORT Arm64ProgramVirtualTimer
 Arm64ProgramVirtualTimer
     MSR     CNTV_CTL_EL0, XZR

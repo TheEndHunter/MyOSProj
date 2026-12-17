@@ -2,12 +2,313 @@
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>
+#include <System/Architecture/CpuArchitecture.h>
+#include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Processes/ThreadManager.h>
 
 namespace Kernel::System::Diagnostics
 {
 namespace
 {
+#if defined(KERNEL_ARCH_ARM64)
+	struct Arm64Pl011InterruptDiagnosticState
+	{
+		UINT32 HardwareId = 0;
+		UINT32 ExpectedVector = 0;
+		volatile UINT32 InvocationCount = 0;
+		volatile UINT32 ObservedVector = 0xFFFFFFFF;
+		volatile UINT32 ReceivedValue = 0;
+		volatile UINT32 ErrorFlags = 0xFFFFFFFF;
+		volatile UINT32 RawStatus = 0;
+		volatile UINT32 MaskedStatus = 0;
+		volatile UINT32 ReceiveFifoEmpty = 0;
+		volatile UINT32 ReadStatus = static_cast<UINT32>(Kernel::System::KernelSerialStatus::DeviceError);
+	};
+
+	void Arm64Pl011InterruptDiagnosticHandler(UINTN vector, VOID_PTR, VOID_PTR context)
+	{
+		auto* state = static_cast<Arm64Pl011InterruptDiagnosticState*>(context);
+		if (state == nullptr || state->InvocationCount != 0)
+			return;
+		UINT8 value = 0;
+		UINT8 errors = 0;
+		UINT32 rawStatus = 0;
+		UINT32 maskedStatus = 0;
+		BOOLEAN fifoEmpty = FALSE;
+		const auto status = Kernel::System::KernelSerial::ReadByteForReceiveInterrupt(
+			&value, &errors, &rawStatus, &maskedStatus, &fifoEmpty);
+		state->ObservedVector = static_cast<UINT32>(vector);
+		state->ReceivedValue = value;
+		state->ErrorFlags = errors;
+		state->RawStatus = rawStatus;
+		state->MaskedStatus = maskedStatus;
+		state->ReceiveFifoEmpty = fifoEmpty;
+		state->ReadStatus = static_cast<UINT32>(status);
+		state->InvocationCount = 1;
+	}
+
+	BOOLEAN Arm64Pl011InterruptPrepareCompletion(UINT32 hardwareId, VOID_PTR context)
+	{
+		auto* state = static_cast<Arm64Pl011InterruptDiagnosticState*>(context);
+		if (state == nullptr || hardwareId != state->HardwareId)
+			return FALSE;
+		BOOLEAN cleared = FALSE;
+		return Kernel::System::KernelSerial::IsReceiveInterruptSourceCleared(&cleared) ==
+			Kernel::System::KernelSerialStatus::Success && cleared;
+	}
+
+	BOOLEAN RunArm64Pl011InterruptDeliveryDiagnostic(Console& console)
+	{
+		using namespace Kernel::System;
+		using namespace Kernel::System::Interrupts;
+		constexpr UINT8 ExpectedByte = 0xA5;
+		KernelSerialInterruptSource firmwareSource{};
+		Arm64GicInterruptSourceState previousControllerState{};
+		KernelSerialReceiveInterruptState previousUartState{};
+		Arm64Pl011InterruptDiagnosticState handlerState{};
+		InterruptSourceDescriptor source{};
+		UINTN existingVector = 0;
+		UINTN vector = 0;
+		BOOLEAN controllerStateCaptured = FALSE;
+		BOOLEAN pollingPaused = FALSE;
+		BOOLEAN controllerTouched = FALSE;
+		BOOLEAN handlerRegistered = FALSE;
+		BOOLEAN uartInterruptEnableAttempted = FALSE;
+		BOOLEAN readyWritten = FALSE;
+		BOOLEAN deliveryPassed = FALSE;
+		BOOLEAN cleanupPassed = TRUE;
+		BOOLEAN previousUartReceiveInterruptEnabled = FALSE;
+		InterruptStatus unregisterStatus = InterruptStatus::Success;
+		InterruptArchitectureStatus configureStatus = InterruptArchitectureStatus::UnsupportedArchitecture;
+		UINT32 failureStage = 1;
+
+		BOOLEAN setupPassed = KernelSerial::GetReceiveInterruptSource(&firmwareSource) ==
+			KernelSerialStatus::Success && firmwareSource.HardwareId >= 32 &&
+			firmwareSource.HardwareId < 1020 &&
+			InterruptArchitecture::IsInterruptSourceSupported(firmwareSource.HardwareId) ==
+				InterruptArchitectureStatus::Success &&
+			!InterruptDispatcher::FindVectorForHardwareSource(firmwareSource.HardwareId, &existingVector);
+		if (setupPassed)
+			failureStage = 2;
+		InterruptTriggerMode trigger = InterruptTriggerMode::Level;
+		if (setupPassed)
+		{
+			if (firmwareSource.TriggerSpecified)
+			{
+				trigger = firmwareSource.LevelTriggered
+					? InterruptTriggerMode::Level : InterruptTriggerMode::Edge;
+				setupPassed = firmwareSource.PolaritySpecified && firmwareSource.ActiveHigh;
+			}
+			else
+			{
+				setupPassed = InterruptArchitecture::CaptureGicInterruptSourceStateForTesting(
+					firmwareSource.HardwareId, &previousControllerState) ==
+					InterruptArchitectureStatus::Success;
+				controllerStateCaptured = setupPassed;
+				if (setupPassed)
+				{
+					const UINT32 shift = (firmwareSource.HardwareId % 16) * 2 + 1;
+					trigger = (previousControllerState.ConfigurationRegister & (1U << shift)) != 0
+						? InterruptTriggerMode::Edge : InterruptTriggerMode::Level;
+				}
+			}
+		}
+		if (setupPassed)
+			failureStage = 3;
+		if (setupPassed && !controllerStateCaptured)
+		{
+			setupPassed = InterruptArchitecture::CaptureGicInterruptSourceStateForTesting(
+				firmwareSource.HardwareId, &previousControllerState) ==
+				InterruptArchitectureStatus::Success;
+			controllerStateCaptured = setupPassed;
+		}
+		if (setupPassed)
+			failureStage = 4;
+		if (setupPassed)
+			setupPassed = !previousControllerState.Pending && !previousControllerState.Active;
+		if (setupPassed)
+			failureStage = 5;
+		if (setupPassed)
+		{
+			setupPassed = KernelSerial::PauseReceivePolling() == KernelSerialStatus::Success;
+			pollingPaused = setupPassed;
+		}
+		if (setupPassed)
+			failureStage = 6;
+		if (setupPassed)
+		{
+			setupPassed = KernelSerial::GetReceiveInterruptState(&previousUartState) ==
+				KernelSerialStatus::Success;
+			previousUartReceiveInterruptEnabled =
+				(previousUartState.Mask & (1U << 4)) != 0;
+			setupPassed = setupPassed && !previousUartReceiveInterruptEnabled &&
+				previousUartState.ReceiveFifoEmpty;
+		}
+		if (setupPassed)
+			failureStage = 7;
+		if (setupPassed)
+		{
+			setupPassed = KernelSerial::ClearReceiveInterruptConditions() == KernelSerialStatus::Success &&
+				KernelSerial::GetReceiveInterruptState(&previousUartState) == KernelSerialStatus::Success &&
+				(previousUartState.RawStatus & (1U << 4)) == 0 &&
+				(previousUartState.MaskedStatus & (1U << 4)) == 0;
+		}
+		if (setupPassed)
+			failureStage = 8;
+		if (setupPassed)
+		{
+			setupPassed = InterruptArchitecture::MaskInterruptSource(firmwareSource.HardwareId) ==
+				InterruptArchitectureStatus::Success;
+			controllerTouched = setupPassed;
+		}
+		if (setupPassed)
+			failureStage = 9;
+		if (setupPassed)
+		{
+			source.Controller = InterruptArchitecture::GetControllerType();
+			source.HardwareId = firmwareSource.HardwareId;
+			source.Trigger = trigger;
+			source.Polarity = InterruptPolarity::ActiveHigh;
+			source.Maskable = TRUE;
+			source.AffinityMask = 1;
+			source.DeviceOwner = 0x493130504C303131ULL;
+			source.Delivery = InterruptDeliveryType::GicSpi;
+			source.PrepareCompletion = &Arm64Pl011InterruptPrepareCompletion;
+			source.CompletionContext = &handlerState;
+			handlerState.HardwareId = firmwareSource.HardwareId;
+			const auto registrationStatus = InterruptDispatcher::RegisterSourceHandler(
+				&source, &Arm64Pl011InterruptDiagnosticHandler, &handlerState);
+			handlerRegistered = registrationStatus == InterruptStatus::Success;
+			setupPassed = handlerRegistered;
+		}
+		if (setupPassed)
+			failureStage = 10;
+		if (setupPassed)
+		{
+			vector = source.Vector;
+			handlerState.ExpectedVector = static_cast<UINT32>(vector);
+			configureStatus = InterruptArchitecture::ConfigureInterruptSource(source);
+			setupPassed = configureStatus == InterruptArchitectureStatus::Success;
+		}
+		if (setupPassed)
+			failureStage = 11;
+		if (setupPassed)
+		{
+			setupPassed = InterruptArchitecture::UnmaskInterruptSource(firmwareSource.HardwareId) ==
+				InterruptArchitectureStatus::Success;
+			controllerTouched = TRUE;
+		}
+		if (setupPassed)
+			failureStage = 12;
+		if (setupPassed)
+		{
+			uartInterruptEnableAttempted = TRUE;
+			setupPassed = KernelSerial::EnableReceiveInterrupts() == KernelSerialStatus::Success;
+		}
+		if (setupPassed)
+			failureStage = 13;
+		if (setupPassed)
+		{
+			if (console.Write(u8"[I10-SPI] firmware identity kind/number/flags/GIC INTID:\r\n") !=
+				Console::Status::Success)
+				setupPassed = FALSE;
+			else
+			{
+				KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(firmwareSource.IdentityKind));
+				KTest::WriteDiagnosticHex64(console, firmwareSource.FirmwareNumber);
+				KTest::WriteDiagnosticHex64(console, firmwareSource.FirmwareFlags);
+				KTest::WriteDiagnosticHex64(console, firmwareSource.HardwareId);
+				setupPassed = console.Write(u8"\r\n[I10-SPI] READY\r\n") == Console::Status::Success;
+				readyWritten = setupPassed;
+			}
+		}
+		if (setupPassed)
+			failureStage = 14;
+		if (setupPassed)
+		{
+			UINT64 startTicks = 0;
+			UINT64 frequency = 0;
+			setupPassed = Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
+				&startTicks, &frequency) ==
+				Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+				frequency != 0 && frequency <= ~static_cast<UINT64>(0) / 5 &&
+				startTicks <= ~static_cast<UINT64>(0) - frequency * 5;
+			if (setupPassed)
+			{
+				failureStage = 15;
+				const UINT64 deadline = startTicks + frequency * 5;
+				UINT64 currentTicks = startTicks;
+				while (handlerState.InvocationCount == 0 && currentTicks < deadline &&
+					Kernel::System::Architecture::CpuArchitecture::ReadMonotonicTicks(&currentTicks) ==
+						Kernel::System::Architecture::CpuArchitectureStatus::Success)
+				{}
+				deliveryPassed = handlerState.InvocationCount == 1 &&
+					handlerState.ObservedVector == handlerState.ExpectedVector &&
+					handlerState.ReceivedValue == ExpectedByte && handlerState.ErrorFlags == 0 &&
+					handlerState.ReceiveFifoEmpty != 0 &&
+					handlerState.ReadStatus == static_cast<UINT32>(KernelSerialStatus::Success) &&
+					(handlerState.RawStatus & (1U << 4)) != 0 &&
+					(handlerState.MaskedStatus & (1U << 4)) != 0;
+			}
+			setupPassed = setupPassed && deliveryPassed;
+		}
+
+		if (pollingPaused)
+		{
+			if (uartInterruptEnableAttempted && KernelSerial::DisableReceiveInterrupts() !=
+				KernelSerialStatus::Success)
+				cleanupPassed = FALSE;
+			if (KernelSerial::ClearReceiveInterruptConditions() != KernelSerialStatus::Success)
+				cleanupPassed = FALSE;
+		}
+		if (controllerTouched && InterruptArchitecture::MaskInterruptSource(firmwareSource.HardwareId) !=
+			InterruptArchitectureStatus::Success)
+			cleanupPassed = FALSE;
+		if (handlerRegistered)
+		{
+			unregisterStatus = InterruptDispatcher::UnregisterHandler(vector);
+			if (unregisterStatus != InterruptStatus::Success)
+				cleanupPassed = FALSE;
+		}
+		if (controllerStateCaptured && controllerTouched &&
+			InterruptArchitecture::RestoreGicInterruptSourceStateForTesting(previousControllerState) !=
+				InterruptArchitectureStatus::Success)
+			cleanupPassed = FALSE;
+		if (pollingPaused)
+		{
+			if (uartInterruptEnableAttempted && KernelSerial::RestoreReceiveInterruptEnableState(
+				previousUartReceiveInterruptEnabled) != KernelSerialStatus::Success)
+				cleanupPassed = FALSE;
+			if (KernelSerial::ResumeReceivePolling() != KernelSerialStatus::Success)
+				cleanupPassed = FALSE;
+		}
+		if (setupPassed && !cleanupPassed)
+			failureStage = 16;
+
+		const BOOLEAN passed = setupPassed && readyWritten && deliveryPassed && cleanupPassed;
+		if (!passed)
+		{
+			KTest::WriteDiagnosticText(console,
+				u8"I10 SPI failure stage/configure-status/INTID/identity-kind/firmware-number/flags/ready/delivered/cleanup:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(configureStatus));
+			KTest::WriteDiagnosticHex64(console, firmwareSource.HardwareId);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(firmwareSource.IdentityKind));
+			KTest::WriteDiagnosticHex64(console, firmwareSource.FirmwareNumber);
+			KTest::WriteDiagnosticHex64(console, firmwareSource.FirmwareFlags);
+			KTest::WriteDiagnosticHex64(console, readyWritten);
+			KTest::WriteDiagnosticHex64(console, deliveryPassed);
+			KTest::WriteDiagnosticHex64(console, cleanupPassed);
+		}
+		KTest::WriteResult(console,
+			u8"ARM64 PL011 firmware-described SPI delivery, acknowledgment, cleanup and polling restoration",
+			passed ? u8"PASS" : u8"FAIL");
+		console.Write(passed ? u8"[I10-SPI] PASS\r\n" : u8"[I10-SPI] FAIL\r\n");
+		return passed;
+	}
+#endif
+
 	BOOLEAN RunSerialStdioHostInputDiagnostic(Console& console, UINT8* pendingBytes,
 		UINT8* pendingErrors, UINTN pendingCapacity, UINTN& pendingCount)
 	{
@@ -34,6 +335,11 @@ namespace
 			++pendingCount;
 			return TRUE;
 		}
+
+#if defined(KERNEL_ARCH_ARM64)
+		if (!RunArm64Pl011InterruptDeliveryDiagnostic(console))
+			return FALSE;
+#endif
 
 		static constexpr CHAR8 expectedPayload[] = u8"SER05-PING";
 		UINT8 receivedPayload[sizeof(expectedPayload) - 1]{};
@@ -228,6 +534,7 @@ namespace
 			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveBufferEmpty) &&
 			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveError) &&
 			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveOverrun) &&
+			Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceivePollingPaused) &&
 			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::DeviceError) &&
 			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::ReceiveUnavailable) &&
 			!Kernel::System::IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus::UnsupportedDevice);

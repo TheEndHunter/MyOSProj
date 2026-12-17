@@ -25,7 +25,8 @@ namespace Kernel::System
 		AccessDenied,
 		DeviceError,
 		ReceiveUnavailable,
-		Cancelled
+		Cancelled,
+		ReceivePollingPaused
 	};
 
 	constexpr BOOLEAN IsKernelSerialReceiveServiceStatusRecoverable(KernelSerialStatus status)
@@ -36,6 +37,7 @@ namespace Kernel::System
 		case KernelSerialStatus::ReceiveBufferEmpty:
 		case KernelSerialStatus::ReceiveError:
 		case KernelSerialStatus::ReceiveOverrun:
+		case KernelSerialStatus::ReceivePollingPaused:
 			return TRUE;
 		default:
 			return FALSE;
@@ -91,6 +93,36 @@ namespace Kernel::System
 		UINT32 ReceiveBufferHighWaterMark = 0;
 	};
 
+	enum class KernelSerialInterruptIdentityKind : UINT8
+	{
+		NotDescribed,
+		DeviceTreeGicSpecifier,
+		AcpiSpcrGlobalSystemInterrupt
+	};
+
+	struct KernelSerialInterruptSource
+	{
+		UINT32 HardwareId = 0;
+		UINT32 FirmwareNumber = 0;
+		UINT32 FirmwareFlags = 0;
+		UINT32 InterruptParentPhandle = 0;
+		UINT8 FirmwareType = 0;
+		KernelSerialInterruptIdentityKind IdentityKind = KernelSerialInterruptIdentityKind::NotDescribed;
+		BOOLEAN TriggerSpecified = FALSE;
+		BOOLEAN LevelTriggered = FALSE;
+		BOOLEAN PolaritySpecified = FALSE;
+		BOOLEAN ActiveHigh = FALSE;
+	};
+
+	struct KernelSerialReceiveInterruptState
+	{
+		UINT32 SupportedMask = 0;
+		UINT32 Mask = 0;
+		UINT32 RawStatus = 0;
+		UINT32 MaskedStatus = 0;
+		BOOLEAN ReceiveFifoEmpty = FALSE;
+	};
+
 	class KernelSerial
 	{
 	public:
@@ -99,6 +131,8 @@ namespace Kernel::System
 		static KernelSerialStatus InitializeReceive();
 		static KernelSerialStatus EnableReceiveService();
 		static KernelSerialStatus ServiceReceive(UINTN* bytesReceived);
+		static KernelSerialStatus PauseReceivePolling();
+		static KernelSerialStatus ResumeReceivePolling();
 		static BOOLEAN IsReceiveServiceEnabled();
 		static KernelSerialStatus IsReceiveSupported(BOOLEAN* supported);
 		// TryReadByte polls the hardware FIFO; Read consumes bytes queued in the common receive buffer.
@@ -112,6 +146,13 @@ namespace Kernel::System
 		static KernelSerialStatus GetAvailableBytes(UINTN* availableBytes);
 		static KernelSerialStatus EnableReceiveInterrupts();
 		static KernelSerialStatus DisableReceiveInterrupts();
+		static KernelSerialStatus GetReceiveInterruptSource(KernelSerialInterruptSource* source);
+		static KernelSerialStatus GetReceiveInterruptState(KernelSerialReceiveInterruptState* state);
+		static KernelSerialStatus ClearReceiveInterruptConditions();
+		static KernelSerialStatus ReadByteForReceiveInterrupt(UINT8* value, UINT8* errorFlags,
+			UINT32* rawStatus, UINT32* maskedStatus, BOOLEAN* receiveFifoEmpty);
+		static KernelSerialStatus IsReceiveInterruptSourceCleared(BOOLEAN* cleared);
+		static KernelSerialStatus RestoreReceiveInterruptEnableState(BOOLEAN enabled);
 		static KernelSerialStatus FlushReceiveBuffer();
 		static KernelSerialStatus GetCapabilities(KernelSerialCapabilities* capabilities);
 		static KernelSerialStatus GetStatistics(KernelSerialStatistics* statistics);

@@ -50,6 +50,7 @@ $arm64SerialReceiveDiagnostics = @(
 )
 $arm64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] ARM64 local timer PPI is core-owned and GIC SPI 48 remains registerable: PASS',
+    '[KTEST] ARM64 self-directed SGI delivery and full-token completion: PASS',
     '[KTEST] ARM64 GIC discovered revision and physical source capabilities: PASS'
 )
 $schedulerStackDiagnostics = @(
@@ -723,6 +724,7 @@ function Invoke-QemuRunnerUnexpectedExitRegression {
 function Invoke-SerialInputRegressionCapture {
     param(
         [Parameter(Mandatory)][ValidateSet('x64', 'ARM64')][string]$Architecture,
+        [Parameter(Mandatory)][ValidateSet('2', '3', '4')][string]$GicVersion,
         [Parameter(Mandatory)][string]$RunnerDirectory,
         [Parameter(Mandatory)][string]$ImageDirectory,
         [Parameter(Mandatory)][string]$ResultsDirectory,
@@ -795,7 +797,12 @@ function Invoke-SerialInputRegressionCapture {
         $qemuConfig.Cpu = 'max'
     }
     else {
-        $qemuConfig.Machine = 'virt,gic-version=3'
+        $qemuConfig.Machine = if ($GicVersion -eq '4') {
+            'virt,gic-version=4,virtualization=on'
+        }
+        else {
+            "virt,gic-version=$GicVersion"
+        }
         $qemuConfig.Cpu = 'cortex-a710'
     }
     [System.IO.File]::WriteAllText(
@@ -869,6 +876,8 @@ function Invoke-SerialInputRegressionCapture {
     $stdoutEnded = $false
     $activationSent = $false
     $payloadSent = $false
+    $interruptTestPayloadSent = $false
+    $interruptTestPassed = $Architecture -eq 'x64'
     $responseObserved = $false
     $testMarkerObserved = $false
     $suiteMarker = "[KTEST] $Architecture kernel diagnostic suite: PASS"
@@ -916,7 +925,25 @@ function Invoke-SerialInputRegressionCapture {
                     $process.StandardInput.BaseStream.Flush()
                     $activationSent = $true
                 }
-                elseif ($activationSent -and -not $payloadSent -and $matchLine.Contains('[SER05] READY')) {
+                if ($Architecture -eq 'ARM64' -and $activationSent -and
+                    -not $interruptTestPayloadSent -and $matchLine.Contains('[I10-SPI] READY')) {
+                    $process.StandardInput.BaseStream.Write([byte[]]@(0xA5), 0, 1)
+                    $process.StandardInput.BaseStream.Flush()
+                    $interruptTestPayloadSent = $true
+                }
+                if ($Architecture -eq 'ARM64' -and $matchLine -eq '[I10-SPI] PASS') {
+                    $interruptTestPassed = $true
+                }
+                if ($Architecture -eq 'ARM64' -and $matchLine -eq '[I10-SPI] FAIL') {
+                    $failureMessage = 'Guest did not complete the controlled PL011 SPI delivery and cleanup diagnostic.'
+                    break
+                }
+                if ($activationSent -and -not $payloadSent -and $matchLine.Contains('[SER05] READY')) {
+                    if ($Architecture -eq 'ARM64' -and
+                        (-not $interruptTestPayloadSent -or -not $interruptTestPassed)) {
+                        $failureMessage = 'Guest reached the polling serial test before the PL011 interrupt delivery test passed.'
+                        break
+                    }
                     $payload = [System.Text.Encoding]::ASCII.GetBytes('SER05-PING')
                     $process.StandardInput.BaseStream.Write($payload, 0, $payload.Length)
                     $process.StandardInput.BaseStream.Flush()
@@ -940,6 +967,7 @@ function Invoke-SerialInputRegressionCapture {
                 }
 
                 if ($responseObserved -and $testMarkerObserved -and $suiteObserved -and $workerObserved -and
+                    $interruptTestPassed -and
                     -not $acceptanceComplete) {
                     $acceptanceComplete = $true
                     $processExitDeadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -947,7 +975,7 @@ function Invoke-SerialInputRegressionCapture {
             }
 
             if (-not $acceptanceComplete -and [DateTime]::UtcNow -ge $testDeadline) {
-                $failureMessage = "SER05 guest input/echo did not complete within $TimeoutSeconds seconds."
+                $failureMessage = "I10/SER05 guest interrupt and serial input/echo did not complete within $TimeoutSeconds seconds."
                 break
             }
             if ($acceptanceComplete -and -not $process.HasExited -and
@@ -1029,6 +1057,12 @@ function Invoke-SerialInputRegressionCapture {
         '[KTEST] QemuRunner serial stdio host input echo: PASS',
         '[SER05] ECHO:SER05-PING'
     )
+    if ($Architecture -eq 'ARM64') {
+        $requiredDiagnostics += @(
+            '[KTEST] ARM64 PL011 firmware-described SPI delivery, acknowledgment, cleanup and polling restoration: PASS',
+            '[I10-SPI] PASS'
+        )
+    }
     $expectedSkips = if ($Architecture -eq 'x64') {
         @('(?i)\b(AVX|YMM|XSAVE|TSC)\b', '(?i)\bAHCI\b', '(?i)\bCOM1 unavailable\b', $f01OptionalFixtureSkipPattern)
     }
@@ -1093,7 +1127,11 @@ function Invoke-SerialInputRegressionCapture {
         SerialTarget = $qemuConfig.SerialTarget
         RawStdioMode = $qemuConfig.RawStdioMode
         ExpectedPayload = 'SER05-PING'
+        ExpectedInterruptTestByte = if ($Architecture -eq 'ARM64') { '0xA5' } else { $null }
+        GicVersion = if ($Architecture -eq 'ARM64') { $GicVersion } else { $null }
         ActivationSent = $activationSent
+        InterruptTestPayloadSent = $interruptTestPayloadSent
+        InterruptTestPassed = $interruptTestPassed
         PayloadSent = $payloadSent
         HostInputEofSent = $hostInputEofSent
         ExactResponseObserved = $responseObserved
@@ -1867,7 +1905,7 @@ if ($SerialInputTest) {
         throw 'Could not resolve the source revision for SER05 serial-input capture.'
     }
 
-    $serialInputResult = Invoke-SerialInputRegressionCapture -Architecture $Architecture `
+    $serialInputResult = Invoke-SerialInputRegressionCapture -Architecture $Architecture -GicVersion $GicVersion `
         -RunnerDirectory $RunnerDirectory -ImageDirectory $ImageDirectory -ResultsDirectory $ResultsDirectory `
         -BuildCommand $BuildCommand -SourceRevision $sourceRevision -SourceTreeStatus $sourceTreeStatus `
         -SourceDiffSHA256 $sourceDiffSHA256 -TimeoutSeconds $TimeoutSeconds

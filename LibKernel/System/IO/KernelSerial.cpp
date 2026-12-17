@@ -1,5 +1,7 @@
 #include <System/IO/KernelSerial.h>
 #include <System/Boot/DeviceTree.h>
+#include <System/Interrupts/InterruptArchitecture.h>
+#include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Memory/PageAllocator.h>
 #include <System/Memory/VirtualMemoryManager.h>
 #include <System/Processes/ThreadManager.h>
@@ -27,6 +29,7 @@ namespace
 	Kernel::System::Synchronization::SpinLock HardwareReceiveLock;
 	Kernel::System::Processes::KernelEvent ReceiveDataAvailableEvent;
 	BOOLEAN ReceiveServiceEnabled = FALSE;
+	BOOLEAN ReceivePollingPaused = FALSE;
 	constexpr UINTN MaximumReceivePollsPerService = 32;
 #if defined(KERNEL_ARCH_X64)
 	BOOLEAN X64UartAvailable = FALSE;
@@ -182,9 +185,15 @@ namespace
 	constexpr UINT64 UartFlagRegister = 0x18;
 	constexpr UINT64 UartControlRegister = 0x30;
 	constexpr UINT64 UartInterruptMaskRegister = 0x38;
-	constexpr UINT64 UartMinimumRegionSize = UartInterruptMaskRegister + sizeof(UINT32);
+	constexpr UINT64 UartRawInterruptStatusRegister = 0x3C;
+	constexpr UINT64 UartMaskedInterruptStatusRegister = 0x40;
+	constexpr UINT64 UartInterruptClearRegister = 0x44;
+	constexpr UINT64 UartMinimumRegionSize = UartInterruptClearRegister + sizeof(UINT32);
 	constexpr UINT32 UartTransmitFifoFull = 1u << 5;
 	constexpr UINT32 UartReceiveFifoEmpty = 1u << 4;
+	constexpr UINT32 UartReceiveInterruptMask = 1u << 4;
+	constexpr UINT32 UartReceiveTimeoutInterruptMask = 1u << 6;
+	constexpr UINT32 UartSupportedInterruptMask = 0x7FF;
 	constexpr UINT32 UartEnable = 1u << 0;
 	constexpr UINT32 UartTransmitEnable = 1u << 8;
 	constexpr UINT32 UartReceiveEnable = 1u << 9;
@@ -192,11 +201,14 @@ namespace
 	volatile UINT32* Arm64UartRegisters = nullptr;
 	UINT64 Arm64UartPhysicalAddress = 0;
 	UINT64 Arm64UartRegionSize = 0;
+	Kernel::System::KernelSerialInterruptSource Arm64UartInterruptSource{};
 
 	struct UartRegion
 	{
 		UINT64 BaseAddress;
 		UINT64 Size;
+		Kernel::System::KernelSerialInterruptSource InterruptSource;
+		BOOLEAN HasInterruptSource;
 	};
 
 	constexpr UINTN AcpiHeaderSize = 36;
@@ -260,6 +272,8 @@ namespace
 			if (tableLength < AcpiHeaderSize + 16 || tableLength > MaximumAcpiTableSize ||
 				!HasAcpiChecksum(table, tableLength) || table[36] != 3)
 				return FALSE;
+			if (table[37] != 0 || table[38] != 0 || table[39] != 0)
+				return FALSE;
 
 			const UINT8* gas = table + 40;
 			const UINT64 baseAddress = ReadAcpi64(gas + 4);
@@ -268,7 +282,23 @@ namespace
 				baseAddress > static_cast<UINT64>(static_cast<UINTN>(-1)) - (UartMinimumRegionSize - 1))
 				return FALSE;
 
-			*region = { baseAddress, UartMinimumRegionSize };
+			*region = {};
+			region->BaseAddress = baseAddress;
+			region->Size = UartMinimumRegionSize;
+			const UINT8 interruptType = tableLength >= 58 ? table[52] : 0;
+			const UINT32 globalSystemInterrupt = tableLength >= 58 ? ReadAcpi32(table + 54) : 0;
+			if ((interruptType & (1u << 3)) != 0)
+			{
+				if ((interruptType & 0xE0) != 0 || (interruptType & 0x07) != 0 ||
+					globalSystemInterrupt < 32 || globalSystemInterrupt >= 1020)
+					return FALSE;
+				region->InterruptSource.HardwareId = globalSystemInterrupt;
+				region->InterruptSource.FirmwareNumber = globalSystemInterrupt;
+				region->InterruptSource.FirmwareFlags = interruptType;
+				region->InterruptSource.IdentityKind =
+					Kernel::System::KernelSerialInterruptIdentityKind::AcpiSpcrGlobalSystemInterrupt;
+				region->HasInterruptSource = TRUE;
+			}
 			return TRUE;
 		}
 		return FALSE;
@@ -311,7 +341,40 @@ namespace
 		Kernel::System::Boot::DeviceTreePl011UartRegion deviceTreeUart{};
 		if (Kernel::System::Boot::FindDeviceTreePl011UartRegion(
 			bootInformation->DeviceTreeAddress, &deviceTreeUart))
-			*uartRegion = { deviceTreeUart.BaseAddress, deviceTreeUart.Size };
+		{
+			*uartRegion = {};
+			uartRegion->BaseAddress = deviceTreeUart.BaseAddress;
+			uartRegion->Size = deviceTreeUart.Size;
+			if (deviceTreeUart.HasInterrupt)
+			{
+				uartRegion->InterruptSource.HardwareId = deviceTreeUart.InterruptHardwareId;
+				uartRegion->InterruptSource.FirmwareNumber = deviceTreeUart.InterruptNumber;
+				uartRegion->InterruptSource.FirmwareFlags = deviceTreeUart.InterruptFlags;
+				uartRegion->InterruptSource.InterruptParentPhandle =
+					deviceTreeUart.InterruptParentPhandle;
+				uartRegion->InterruptSource.FirmwareType = deviceTreeUart.InterruptType;
+				uartRegion->InterruptSource.IdentityKind =
+					Kernel::System::KernelSerialInterruptIdentityKind::DeviceTreeGicSpecifier;
+				uartRegion->InterruptSource.TriggerSpecified = TRUE;
+				uartRegion->InterruptSource.LevelTriggered =
+					deviceTreeUart.InterruptFlags == 4 || deviceTreeUart.InterruptFlags == 8;
+				uartRegion->InterruptSource.PolaritySpecified = TRUE;
+				uartRegion->InterruptSource.ActiveHigh =
+					deviceTreeUart.InterruptFlags == 1 || deviceTreeUart.InterruptFlags == 4;
+				uartRegion->HasInterruptSource = TRUE;
+			}
+			else
+			{
+				UartRegion acpiRegion{};
+				if (FindAcpiPl011Region(bootInformation->AcpiRootPointer, &acpiRegion) &&
+					acpiRegion.BaseAddress == deviceTreeUart.BaseAddress &&
+					acpiRegion.HasInterruptSource)
+				{
+					uartRegion->InterruptSource = acpiRegion.InterruptSource;
+					uartRegion->HasInterruptSource = TRUE;
+				}
+			}
+		}
 		else if (!FindAcpiPl011Region(bootInformation->AcpiRootPointer, uartRegion))
 			return Kernel::System::KernelSerialStatus::UnsupportedDevice;
 
@@ -323,6 +386,14 @@ namespace
 		return Kernel::System::KernelSerialStatus::Success;
 	}
 
+	BOOLEAN HasValidatedArm64UartMappingForInterrupt()
+	{
+		return Arm64UartRegisters != nullptr && Arm64UartRegionSize >= UartMinimumRegionSize &&
+			Arm64UartPhysicalAddress != 0 &&
+			Arm64UartPhysicalAddress <= static_cast<UINT64>(static_cast<UINTN>(-1)) -
+				(UartMinimumRegionSize - 1);
+	}
+
 	Kernel::System::KernelSerialStatus VerifyArm64UartMapping()
 	{
 		if (Arm64UartRegisters == nullptr || Arm64UartRegionSize < UartMinimumRegionSize ||
@@ -332,7 +403,8 @@ namespace
 
 		constexpr UINT64 registerOffsets[] = {
 			UartDataRegister, UartReceiveStatusRegister, UartFlagRegister,
-			UartControlRegister, UartInterruptMaskRegister
+			UartControlRegister, UartInterruptMaskRegister, UartRawInterruptStatusRegister,
+			UartMaskedInterruptStatusRegister, UartInterruptClearRegister
 		};
 		for (const UINT64 offset : registerOffsets)
 		{
@@ -360,12 +432,14 @@ namespace
 
 		Arm64UartPhysicalAddress = uartRegion.BaseAddress;
 		Arm64UartRegionSize = uartRegion.Size;
+		Arm64UartInterruptSource = uartRegion.InterruptSource;
 		Arm64UartRegisters = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(uartRegion.BaseAddress));
 		if (requireKernelMapping && VerifyArm64UartMapping() != Kernel::System::KernelSerialStatus::Success)
 		{
 			Arm64UartRegisters = nullptr;
 			Arm64UartPhysicalAddress = 0;
 			Arm64UartRegionSize = 0;
+			Arm64UartInterruptSource = {};
 			return Kernel::System::KernelSerialStatus::DeviceNotMapped;
 		}
 		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
@@ -374,6 +448,7 @@ namespace
 			Arm64UartRegisters = nullptr;
 			Arm64UartPhysicalAddress = 0;
 			Arm64UartRegionSize = 0;
+			Arm64UartInterruptSource = {};
 			return Kernel::System::KernelSerialStatus::DeviceError;
 		}
 		const UINT32 originalControl = Arm64UartRegisters[UartControlRegister / sizeof(UINT32)];
@@ -386,6 +461,7 @@ namespace
 			Arm64UartRegisters = nullptr;
 			Arm64UartPhysicalAddress = 0;
 			Arm64UartRegionSize = 0;
+			Arm64UartInterruptSource = {};
 			return Kernel::System::KernelSerialStatus::DeviceError;
 		}
 		IsSerialInitialized = TRUE;
@@ -415,6 +491,30 @@ namespace Kernel::System
 		ReceiveServiceEnabled = TRUE;
 		return ReceiveBufferCount != 0
 			? SignalReceiveDataAvailable() : KernelSerialStatus::Success;
+	}
+
+	KernelSerialStatus KernelSerial::PauseReceivePolling()
+	{
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+		if (ReceivePollingPaused)
+			return KernelSerialStatus::InvalidParameters;
+		ReceivePollingPaused = TRUE;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(HardwareReceiveLock);
+		if (!lock.Acquired())
+		{
+			ReceivePollingPaused = FALSE;
+			return KernelSerialStatus::DeviceError;
+		}
+		return KernelSerialStatus::Success;
+	}
+
+	KernelSerialStatus KernelSerial::ResumeReceivePolling()
+	{
+		if (!ReceivePollingPaused)
+			return KernelSerialStatus::InvalidParameters;
+		ReceivePollingPaused = FALSE;
+		return KernelSerialStatus::Success;
 	}
 
 	BOOLEAN KernelSerial::IsReceiveServiceEnabled()
@@ -579,6 +679,8 @@ namespace Kernel::System
 		Kernel::System::Synchronization::ScopedIrqSpinLock hardwareLock(HardwareReceiveLock);
 		if (!hardwareLock.Acquired())
 			return KernelSerialStatus::DeviceError;
+		if (ReceivePollingPaused)
+			return KernelSerialStatus::ReceivePollingPaused;
 #if defined(KERNEL_ARCH_X64)
 		UINT8 lineStatus = 0;
 		const UINT32 result = KernelSerialX64TryReadByte(value, &lineStatus);
@@ -651,6 +753,8 @@ namespace Kernel::System
 		*bytesReceived = 0;
 		if (!IsReceiveServiceEnabled())
 			return KernelSerialStatus::ReceiveUnavailable;
+		if (ReceivePollingPaused)
+			return KernelSerialStatus::ReceivePollingPaused;
 
 		BOOLEAN observedHardwareError = FALSE;
 		for (UINTN poll = 0; poll < MaximumReceivePollsPerService; ++poll)
@@ -853,8 +957,45 @@ namespace Kernel::System
 
 	KernelSerialStatus KernelSerial::EnableReceiveInterrupts()
 	{
-		return IsSerialInitialized ? KernelSerialStatus::InterruptUnavailable :
-			KernelSerialStatus::NotInitialized;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		const KernelSerialStatus mappingStatus = VerifyArm64UartMapping();
+		if (mappingStatus != KernelSerialStatus::Success)
+			return mappingStatus;
+		if (Arm64UartInterruptSource.IdentityKind == KernelSerialInterruptIdentityKind::NotDescribed)
+			return KernelSerialStatus::InterruptUnavailable;
+		UINTN vector = 0;
+		Kernel::System::Interrupts::InterruptSourceDescriptor source{};
+		BOOLEAN enabled = FALSE;
+		if (!Kernel::System::Interrupts::InterruptDispatcher::FindVectorForHardwareSource(
+			Arm64UartInterruptSource.HardwareId, &vector) ||
+			!Kernel::System::Interrupts::InterruptDispatcher::GetSourceDescriptor(vector, &source) ||
+			source.Delivery != Kernel::System::Interrupts::InterruptDeliveryType::GicSpi ||
+			Kernel::System::Interrupts::InterruptArchitecture::QueryInterruptSource(
+				Arm64UartInterruptSource.HardwareId, &enabled) !=
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success || !enabled)
+			return KernelSerialStatus::InterruptUnavailable;
+		if (!ReceivePollingPaused)
+			return KernelSerialStatus::InvalidExecutionContext;
+		KernelSerialReceiveInterruptState state{};
+		const KernelSerialStatus stateStatus = GetReceiveInterruptState(&state);
+		if (stateStatus != KernelSerialStatus::Success)
+			return stateStatus;
+		if (!state.ReceiveFifoEmpty || (state.MaskedStatus & UartReceiveInterruptMask) != 0 ||
+			(state.SupportedMask & UartReceiveInterruptMask) == 0)
+			return KernelSerialStatus::DeviceError;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		Arm64UartRegisters[UartInterruptMaskRegister / sizeof(UINT32)] |=
+			UartReceiveInterruptMask;
+		return Kernel::Memory::CacheMaintenance::DataMemoryBarrier() ==
+			Kernel::Memory::CacheMaintenanceStatus::Success
+			? KernelSerialStatus::Success : KernelSerialStatus::DeviceError;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
 	}
 
 	KernelSerialStatus KernelSerial::DisableReceiveInterrupts()
@@ -870,13 +1011,168 @@ namespace Kernel::System
 		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
 			Kernel::Memory::CacheMaintenanceStatus::Success)
 			return KernelSerialStatus::DeviceError;
-		Arm64UartRegisters[UartInterruptMaskRegister / sizeof(UINT32)] = 0;
+		Arm64UartRegisters[UartInterruptMaskRegister / sizeof(UINT32)] &=
+			~UartReceiveInterruptMask;
 		return Kernel::Memory::CacheMaintenance::DataMemoryBarrier() ==
 			Kernel::Memory::CacheMaintenanceStatus::Success
 			? KernelSerialStatus::Success : KernelSerialStatus::DeviceError;
 #else
 		return KernelSerialStatus::ReceiveUnavailable;
 #endif
+	}
+
+	KernelSerialStatus KernelSerial::GetReceiveInterruptSource(KernelSerialInterruptSource* source)
+	{
+		if (source == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*source = {};
+		if (!IsSerialInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		const KernelSerialStatus mappingStatus = VerifyArm64UartMapping();
+		if (mappingStatus != KernelSerialStatus::Success)
+			return mappingStatus;
+		if (Arm64UartInterruptSource.IdentityKind == KernelSerialInterruptIdentityKind::NotDescribed)
+			return KernelSerialStatus::InterruptUnavailable;
+		*source = Arm64UartInterruptSource;
+		return KernelSerialStatus::Success;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
+	}
+
+	KernelSerialStatus KernelSerial::GetReceiveInterruptState(KernelSerialReceiveInterruptState* state)
+	{
+		if (state == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*state = {};
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		const KernelSerialStatus mappingStatus = VerifyArm64UartMapping();
+		if (mappingStatus != KernelSerialStatus::Success)
+			return mappingStatus;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		state->SupportedMask = UartSupportedInterruptMask;
+		state->Mask = Arm64UartRegisters[UartInterruptMaskRegister / sizeof(UINT32)];
+		state->RawStatus = Arm64UartRegisters[UartRawInterruptStatusRegister / sizeof(UINT32)];
+		state->MaskedStatus = Arm64UartRegisters[UartMaskedInterruptStatusRegister / sizeof(UINT32)];
+		state->ReceiveFifoEmpty =
+			(Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) != 0;
+		return Kernel::Memory::CacheMaintenance::DataMemoryBarrier() ==
+			Kernel::Memory::CacheMaintenanceStatus::Success
+			? KernelSerialStatus::Success : KernelSerialStatus::DeviceError;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
+	}
+
+	KernelSerialStatus KernelSerial::ClearReceiveInterruptConditions()
+	{
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!ReceivePollingPaused)
+			return KernelSerialStatus::InvalidExecutionContext;
+		const KernelSerialStatus mappingStatus = VerifyArm64UartMapping();
+		if (mappingStatus != KernelSerialStatus::Success)
+			return mappingStatus;
+		if ((Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) == 0)
+			return KernelSerialStatus::DeviceError;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		Arm64UartRegisters[UartInterruptClearRegister / sizeof(UINT32)] =
+			UartReceiveInterruptMask | UartReceiveTimeoutInterruptMask;
+		return Kernel::Memory::CacheMaintenance::DataMemoryBarrier() ==
+			Kernel::Memory::CacheMaintenanceStatus::Success
+			? KernelSerialStatus::Success : KernelSerialStatus::DeviceError;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
+	}
+
+	KernelSerialStatus KernelSerial::ReadByteForReceiveInterrupt(UINT8* value, UINT8* errorFlags,
+		UINT32* rawStatus, UINT32* maskedStatus, BOOLEAN* receiveFifoEmpty)
+	{
+		if (value == nullptr || errorFlags == nullptr || rawStatus == nullptr ||
+			maskedStatus == nullptr || receiveFifoEmpty == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*value = 0;
+		*errorFlags = 0;
+		*rawStatus = 0;
+		*maskedStatus = 0;
+		*receiveFifoEmpty = FALSE;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!ReceivePollingPaused)
+			return KernelSerialStatus::InvalidExecutionContext;
+		if (!HasValidatedArm64UartMappingForInterrupt())
+			return KernelSerialStatus::DeviceNotMapped;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		*rawStatus = Arm64UartRegisters[UartRawInterruptStatusRegister / sizeof(UINT32)];
+		*maskedStatus = Arm64UartRegisters[UartMaskedInterruptStatusRegister / sizeof(UINT32)];
+		if ((*maskedStatus & UartReceiveInterruptMask) == 0 ||
+			(Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) != 0)
+		{
+			*receiveFifoEmpty =
+				(Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) != 0;
+			return KernelSerialStatus::ReceiveBufferEmpty;
+		}
+		const UINT32 data = Arm64UartRegisters[UartDataRegister / sizeof(UINT32)];
+		const UINT32 receiveStatus = Arm64UartRegisters[UartReceiveStatusRegister / sizeof(UINT32)] & 0xFu;
+		*value = static_cast<UINT8>(data & 0xFFu);
+		*errorFlags = DecodePl011ReceiveErrors(data, receiveStatus);
+		if (*errorFlags != 0)
+			Arm64UartRegisters[UartReceiveStatusRegister / sizeof(UINT32)] = 0;
+		Arm64UartRegisters[UartInterruptClearRegister / sizeof(UINT32)] =
+			UartReceiveInterruptMask | UartReceiveTimeoutInterruptMask;
+		*receiveFifoEmpty =
+			(Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) != 0;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		return *errorFlags == 0 ? KernelSerialStatus::Success : KernelSerialStatus::ReceiveError;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
+	}
+
+	KernelSerialStatus KernelSerial::IsReceiveInterruptSourceCleared(BOOLEAN* cleared)
+	{
+		if (cleared == nullptr)
+			return KernelSerialStatus::InvalidParameters;
+		*cleared = FALSE;
+		if (!IsSerialInitialized || !IsReceiveInitialized)
+			return KernelSerialStatus::NotInitialized;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!HasValidatedArm64UartMappingForInterrupt())
+			return KernelSerialStatus::DeviceNotMapped;
+		if (Kernel::Memory::CacheMaintenance::DataMemoryBarrier() !=
+			Kernel::Memory::CacheMaintenanceStatus::Success)
+			return KernelSerialStatus::DeviceError;
+		const UINT32 rawStatus =
+			Arm64UartRegisters[UartRawInterruptStatusRegister / sizeof(UINT32)];
+		const UINT32 maskedStatus =
+			Arm64UartRegisters[UartMaskedInterruptStatusRegister / sizeof(UINT32)];
+		const BOOLEAN fifoEmpty =
+			(Arm64UartRegisters[UartFlagRegister / sizeof(UINT32)] & UartReceiveFifoEmpty) != 0;
+		*cleared = fifoEmpty && (rawStatus & UartReceiveInterruptMask) == 0 &&
+			(maskedStatus & UartReceiveInterruptMask) == 0;
+		return KernelSerialStatus::Success;
+#else
+		return KernelSerialStatus::InterruptUnavailable;
+#endif
+	}
+
+	KernelSerialStatus KernelSerial::RestoreReceiveInterruptEnableState(BOOLEAN enabled)
+	{
+		return enabled ? EnableReceiveInterrupts() : DisableReceiveInterrupts();
 	}
 
 	KernelSerialStatus KernelSerial::FlushReceiveBuffer()
@@ -918,8 +1214,11 @@ namespace Kernel::System
 		capabilities->TransmitSupported = TRUE;
 		capabilities->ReceiveSupported = TRUE;
 		capabilities->ReceiveEnabled = IsReceiveInitialized;
-		capabilities->ReceiveInterruptSupported = TRUE;
-		capabilities->TransmitInterruptSupported = TRUE;
+		capabilities->ReceiveInterruptSupported =
+			Arm64UartInterruptSource.IdentityKind != KernelSerialInterruptIdentityKind::NotDescribed;
+		capabilities->ReceiveInterruptEnabled =
+			(Arm64UartRegisters[UartInterruptMaskRegister / sizeof(UINT32)] &
+				UartReceiveInterruptMask) != 0;
 		capabilities->ConfigurableBaudRateSupported = TRUE;
 		capabilities->PollingSupported = TRUE;
 		return KernelSerialStatus::Success;

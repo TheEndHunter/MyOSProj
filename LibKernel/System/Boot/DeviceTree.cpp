@@ -100,6 +100,11 @@ namespace
 	{
 		UINT32 AddressCells;
 		UINT32 SizeCells;
+		UINT32 Phandle;
+		UINT32 InterruptParentPhandle;
+		UINT32 InterruptCells;
+		UINT32 InterruptSpecifier[3];
+		UINT32 InterruptSpecifierLength;
 		UINT32 ParentAddressCells;
 		UINT32 ParentSizeCells;
 		UINT32 RegisterEntrySize;
@@ -119,6 +124,8 @@ namespace
 		BOOLEAN HasValidRegisterSequence;
 		BOOLEAN HasSecondRegister;
 		BOOLEAN HasBusRange;
+		BOOLEAN HasInterruptSpecifier;
+		BOOLEAN InterruptSpecifierValid;
 	};
 }
 
@@ -165,6 +172,13 @@ namespace Kernel::System::Boot
 		const UINT8* cursor = structure;
 		BOOLEAN foundUart = FALSE;
 		BOOLEAN foundGic = FALSE;
+		UINT32 gicPhandle = 0;
+		UINT32 gicInterruptCells = 0;
+		UINT32 uartInterruptParentPhandle = 0;
+		UINT32 uartInterruptSpecifier[3]{};
+		UINT32 uartInterruptSpecifierLength = 0;
+		BOOLEAN uartHasInterruptSpecifier = FALSE;
+		BOOLEAN uartInterruptSpecifierValid = FALSE;
 
 		while (cursor < structureEnd && static_cast<UINTN>(structureEnd - cursor) >= sizeof(UINT32))
 		{
@@ -206,18 +220,35 @@ namespace Kernel::System::Boot
 					node.AddressCells = 2;
 					node.SizeCells = 1;
 				}
+				if (depth != 0)
+					node.InterruptParentPhandle = nodes[depth - 1].InterruptParentPhandle;
 				++depth;
 			}
 			else if (token == EndNodeToken)
 			{
 				if (depth == 0) return FALSE;
 				const NodeState& node = nodes[depth - 1];
+				if (node.IsGicV2 || node.IsGicV3)
+				{
+					if (gicPhandle != 0 && node.Phandle != 0 && gicPhandle != node.Phandle)
+						return FALSE;
+					gicPhandle = node.Phandle;
+					gicInterruptCells = node.InterruptCells;
+				}
 				if (requireUart && node.IsPl011Uart)
 				{
 					if (depth != 2 || !node.HasRegister || node.BaseAddress == 0 || node.Size < 0x34 ||
 						node.BaseAddress > static_cast<UINT64>(-1) - node.Size || foundUart)
 						return FALSE;
-					*uartRegion = { node.BaseAddress, node.Size };
+					*uartRegion = {};
+					uartRegion->BaseAddress = node.BaseAddress;
+					uartRegion->Size = node.Size;
+					uartHasInterruptSpecifier = node.HasInterruptSpecifier;
+					uartInterruptSpecifierValid = node.InterruptSpecifierValid;
+					uartInterruptParentPhandle = node.InterruptParentPhandle;
+					uartInterruptSpecifierLength = node.InterruptSpecifierLength;
+					for (UINTN index = 0; index < 3; ++index)
+						uartInterruptSpecifier[index] = node.InterruptSpecifier[index];
 					foundUart = TRUE;
 				}
 				if (requireGic && (node.IsGicV2 || node.IsGicV3))
@@ -294,6 +325,34 @@ namespace Kernel::System::Boot
 					if (length != 4) return FALSE;
 					node.SizeCells = ReadBigEndian32(value);
 				}
+				else if (IsName(name, nameLength, "#interrupt-cells"))
+				{
+					if (length != 4) return FALSE;
+					node.InterruptCells = ReadBigEndian32(value);
+				}
+				else if (IsName(name, nameLength, "phandle") ||
+					IsName(name, nameLength, "linux,phandle"))
+				{
+					if (length != 4) return FALSE;
+					const UINT32 phandle = ReadBigEndian32(value);
+					if (node.Phandle != 0 && node.Phandle != phandle) return FALSE;
+					node.Phandle = phandle;
+				}
+				else if (IsName(name, nameLength, "interrupt-parent"))
+				{
+					if (length != 4) return FALSE;
+					node.InterruptParentPhandle = ReadBigEndian32(value);
+				}
+				else if (IsName(name, nameLength, "interrupts"))
+				{
+					node.HasInterruptSpecifier = TRUE;
+					node.InterruptSpecifierLength = length;
+					node.InterruptSpecifierValid = length <= sizeof(node.InterruptSpecifier) &&
+						length % sizeof(UINT32) == 0;
+					if (node.InterruptSpecifierValid)
+						for (UINTN index = 0; index < length / sizeof(UINT32); ++index)
+							node.InterruptSpecifier[index] = ReadBigEndian32(value + index * sizeof(UINT32));
+				}
 				else if (IsName(name, nameLength, "compatible"))
 				{
 					node.IsPciHost = HasCompatible(value, length, "pci-host-ecam-generic");
@@ -357,7 +416,25 @@ namespace Kernel::System::Boot
 			}
 			else if (token == EndToken)
 			{
-				return depth == 0 && (!requireUart || foundUart) && (!requireGic || foundGic);
+				if (depth != 0 || (requireUart && !foundUart) || (requireGic && !foundGic))
+					return FALSE;
+				if (requireUart && uartHasInterruptSpecifier)
+				{
+					if (!uartInterruptSpecifierValid || uartInterruptParentPhandle == 0 ||
+						uartInterruptParentPhandle != gicPhandle || gicInterruptCells != 3 ||
+						uartInterruptSpecifierLength != 3 * sizeof(UINT32) ||
+						uartInterruptSpecifier[0] != 0 || uartInterruptSpecifier[1] > 987 ||
+						(uartInterruptSpecifier[2] != 1 && uartInterruptSpecifier[2] != 2 &&
+							uartInterruptSpecifier[2] != 4 && uartInterruptSpecifier[2] != 8))
+						return FALSE;
+					uartRegion->InterruptParentPhandle = uartInterruptParentPhandle;
+					uartRegion->InterruptType = static_cast<UINT8>(uartInterruptSpecifier[0]);
+					uartRegion->InterruptNumber = uartInterruptSpecifier[1];
+					uartRegion->InterruptFlags = uartInterruptSpecifier[2];
+					uartRegion->InterruptHardwareId = 32 + uartInterruptSpecifier[1];
+					uartRegion->HasInterrupt = TRUE;
+				}
+				return TRUE;
 			}
 			else
 			{

@@ -92,7 +92,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 9 | [P08 — IPI transport and core cross-CPU operations](Tasks/P08-ipi-transport-and-core-cross-cpu-operations.md) | P02, I02 | Verify |
 | 9 | [T02 — Versioned typed value and interface contract](Tasks/T02-versioned-typed-value-and-interface-contract.md) | T01 | Verify |
 | 9 | [U03 — First isolated x64 user program](Tasks/U03-first-isolated-x64-user-program.md) | U01, U02, M04 | Verify |
-| 9 | [I10 — GICv3.1 and GICv4 physical interrupt capability support](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md) | I02, I05, I09 | VERIFICATION_REQUIRED (runtime matrix passes; external SPI and live EPPI/ESPI remain unverified) |
+| 9 | [I10 — GICv3.1 and GICv4 physical interrupt capability support](Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md) | I02, I05, I09 | VERIFICATION_REQUIRED (current-source matrix, self-SGI, timer PPI and PL011 SPI delivery pass; live EPPI/ESPI remains platform-blocked) |
 | 9 | [I11 — GICv5 backend separation and firmware plan](Tasks/I11-gicv5-backend-separation-and-firmware-plan.md) | I09 | Not started |
 | 9 | [SER11 — Terminal decoding and line editing](Tasks/SER11-terminal-decoding-and-line-editing.md) | SER10 | Not started |
 | 9 | [SER12 — Capability-controlled console access](Tasks/SER12-capability-controlled-console-access.md) | SER10 | Not started |

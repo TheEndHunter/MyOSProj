@@ -2,6 +2,7 @@
 
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>
+#include <System/Architecture/CpuArchitecture.h>
 #include <System/Interrupts/ExceptionDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
@@ -357,6 +358,164 @@ namespace
 			InterruptArchitecture::IsInterruptSourceSupported(1024) ==
 			InterruptArchitectureStatus::InvalidParameters;
 	}
+
+	struct SelfSgiDiagnosticState
+	{
+		volatile UINT32 InvocationCount = 0;
+		volatile UINT32 ObservedVector = 0xFFFFFFFF;
+	};
+
+	void SelfSgiDiagnosticHandler(UINTN vector, VOID_PTR, VOID_PTR context)
+	{
+		auto* state = static_cast<SelfSgiDiagnosticState*>(context);
+		if (state == nullptr)
+			return;
+		state->ObservedVector = static_cast<UINT32>(vector);
+		state->InvocationCount = state->InvocationCount + 1;
+	}
+
+	BOOLEAN RunArm64SelfSgiDeliveryDiagnostic(Console& console)
+	{
+		using namespace Kernel::System::Interrupts;
+		constexpr UINT32 DiagnosticSgi = 15;
+		UINT32 failureStage = 0;
+		UINTN existingVector = 0;
+		if (InterruptDispatcher::FindVectorForHardwareSource(DiagnosticSgi, &existingVector))
+		{
+			failureStage = 1;
+			KTest::WriteDiagnosticText(console, u8"ARM64 SGI failure stage:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			return FALSE;
+		}
+
+		Arm64GicInterruptSourceState previousState{};
+		const auto captureStatus = InterruptArchitecture::CaptureGicInterruptSourceStateForTesting(
+			DiagnosticSgi, &previousState);
+		if (captureStatus != InterruptArchitectureStatus::Success ||
+			previousState.Pending || previousState.Active)
+		{
+			failureStage = 2;
+			KTest::WriteDiagnosticText(console, u8"ARM64 SGI failure stage/capture/pending/active:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(captureStatus));
+			KTest::WriteDiagnosticHex64(console, previousState.Pending);
+			KTest::WriteDiagnosticHex64(console, previousState.Active);
+			return FALSE;
+		}
+
+		const auto initialMaskStatus = InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
+		if (initialMaskStatus != InterruptArchitectureStatus::Success)
+		{
+			failureStage = 3;
+			KTest::WriteDiagnosticText(console, u8"ARM64 SGI failure stage/initial-mask:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(initialMaskStatus));
+			return FALSE;
+		}
+
+		SelfSgiDiagnosticState handlerState{};
+		InterruptSourceDescriptor source{};
+		source.Controller = InterruptArchitecture::GetControllerType();
+		source.HardwareId = DiagnosticSgi;
+		source.Trigger = InterruptTriggerMode::Edge;
+		source.Polarity = InterruptPolarity::ActiveHigh;
+		source.Maskable = TRUE;
+		source.AffinityMask = 1;
+		source.DeviceOwner = 0x493130534749ULL;
+		source.Delivery = InterruptDeliveryType::GicSgi;
+		const auto registrationStatus = InterruptDispatcher::RegisterSourceHandler(
+			&source, &SelfSgiDiagnosticHandler, &handlerState);
+		BOOLEAN registered = registrationStatus == InterruptStatus::Success;
+		const auto configureStatus = registered
+			? InterruptArchitecture::ConfigureInterruptSource(source)
+			: InterruptArchitectureStatus::InvalidParameters;
+		BOOLEAN setupPassed = registered && configureStatus == InterruptArchitectureStatus::Success;
+		if (!registered)
+			failureStage = 4;
+		else if (configureStatus != InterruptArchitectureStatus::Success)
+			failureStage = 5;
+		Arm64GicSgiCompletionEvidence beforeEvidence{};
+		const BOOLEAN evidenceAvailable =
+			InterruptArchitecture::GetGicSgiCompletionEvidenceForTesting(DiagnosticSgi, &beforeEvidence);
+		setupPassed = setupPassed && evidenceAvailable;
+		if (failureStage == 0 && !evidenceAvailable)
+			failureStage = 6;
+		InterruptArchitectureStatus unmaskStatus = InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (setupPassed)
+		{
+			unmaskStatus = InterruptArchitecture::UnmaskInterruptSource(DiagnosticSgi);
+			setupPassed = unmaskStatus == InterruptArchitectureStatus::Success;
+			if (!setupPassed)
+				failureStage = 7;
+		}
+
+		BOOLEAN delivered = FALSE;
+		InterruptArchitectureStatus sendStatus = InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (setupPassed)
+			sendStatus = InterruptArchitecture::GenerateSelfDirectedSgi(DiagnosticSgi);
+		if (setupPassed && sendStatus == InterruptArchitectureStatus::Success)
+		{
+			UINT64 startTicks = 0;
+			UINT64 frequency = 0;
+			if (Kernel::System::Architecture::CpuArchitecture::ReadMonotonicCounter(
+				&startTicks, &frequency) == Kernel::System::Architecture::CpuArchitectureStatus::Success &&
+				frequency != 0 && startTicks <= ~static_cast<UINT64>(0) - frequency)
+			{
+				const UINT64 deadline = startTicks + frequency;
+				UINT64 currentTicks = startTicks;
+				while (handlerState.InvocationCount == 0 && currentTicks < deadline &&
+					Kernel::System::Architecture::CpuArchitecture::ReadMonotonicTicks(&currentTicks) ==
+					Kernel::System::Architecture::CpuArchitectureStatus::Success)
+				{}
+				delivered = handlerState.InvocationCount == 1 &&
+					handlerState.ObservedVector == source.Vector;
+			}
+			if (!delivered && failureStage == 0)
+				failureStage = 9;
+		}
+		else if (setupPassed)
+			failureStage = 8;
+
+		Arm64GicSgiCompletionEvidence afterEvidence{};
+		Arm64GicInterruptSourceState deliveredState{};
+		const BOOLEAN afterEvidenceAvailable =
+			InterruptArchitecture::GetGicSgiCompletionEvidenceForTesting(DiagnosticSgi, &afterEvidence);
+		const BOOLEAN completionPassed = delivered && afterEvidenceAvailable &&
+			afterEvidence.CompletionCount == beforeEvidence.CompletionCount + 1 &&
+			afterEvidence.ReadToken == afterEvidence.CompletedToken &&
+			(afterEvidence.CompletedToken & 0x3FF) == DiagnosticSgi &&
+			InterruptArchitecture::CaptureGicInterruptSourceStateForTesting(
+				DiagnosticSgi, &deliveredState) == InterruptArchitectureStatus::Success &&
+			!deliveredState.Pending && !deliveredState.Active;
+		if (delivered && !completionPassed && failureStage == 0)
+			failureStage = 10;
+
+		const auto maskStatus = InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
+		InterruptStatus unregisterStatus = InterruptStatus::Success;
+		if (registered)
+			unregisterStatus = InterruptDispatcher::UnregisterHandler(source.Vector);
+		const auto restoreStatus = InterruptArchitecture::RestoreGicInterruptSourceStateForTesting(previousState);
+		const BOOLEAN passed = setupPassed && delivered && completionPassed &&
+			maskStatus == InterruptArchitectureStatus::Success &&
+			unregisterStatus == InterruptStatus::Success &&
+			restoreStatus == InterruptArchitectureStatus::Success;
+		if (!passed)
+		{
+			KTest::WriteDiagnosticText(console,
+				u8"ARM64 SGI failure stage/register/configure/unmask/send/delivered/completion/mask/unregister/restore:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(registrationStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(configureStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(unmaskStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(sendStatus));
+			KTest::WriteDiagnosticHex64(console, delivered);
+			KTest::WriteDiagnosticHex64(console, completionPassed);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(maskStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(unregisterStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(restoreStatus));
+		}
+		return passed;
+	}
 #endif
 }
 
@@ -414,6 +573,12 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	const BOOLEAN sourcePolicyPassed = RunInterruptSourceDiagnostics();
 	KTest::WriteResult(console, u8"source-aware interrupt allocation and completion policy",
 		sourcePolicyPassed ? u8"PASS" : u8"FAIL");
+	BOOLEAN selfSgiPassed = TRUE;
+#if defined(KERNEL_ARCH_ARM64)
+	selfSgiPassed = RunArm64SelfSgiDeliveryDiagnostic(console);
+	KTest::WriteResult(console, u8"ARM64 self-directed SGI delivery and full-token completion",
+		selfSgiPassed ? u8"PASS" : u8"FAIL");
+#endif
 	const BOOLEAN gicIdBoundariesPassed = VerifyGicInterruptIdBoundaries();
 	KTest::WriteResult(console, u8"GIC physical INTID class boundaries",
 		gicIdBoundariesPassed ? u8"PASS" : u8"FAIL");
@@ -476,7 +641,7 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	KTest::WriteResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
 		breakpointPassed ? u8"PASS" : u8"FAIL");
 
-	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed &&
+	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed && selfSgiPassed &&
 		gicIdBoundariesPassed && gicCapabilitiesPassed && breakpointPassed;
 	KTest::WriteResult(console, u8"exception/interrupt dispatch separation",
 		passed ? u8"PASS" : u8"FAIL");
