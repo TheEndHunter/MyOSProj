@@ -37,8 +37,8 @@ $exceptionDispatchCommonDiagnostics = @(
 $x64ExceptionDispatchDiagnostics = $exceptionDispatchCommonDiagnostics + @(
     '[KTEST] x64 exceptions, syscall, scheduler and spurious vectors stay out of the IRQ registry: PASS',
     '[KTEST] x64 IOAPIC routing configuration, readback rollback, and mask/query: PASS',
-    '[KTEST] x64 RTC IRQ8 live IOAPIC delivery and RTC/route cleanup: PASS'
-)
+    '[KTEST] x64 RTC IRQ8 live IOAPIC delivery and RTC/route cleanup: PASS',
+    '[KTEST] RTC delivery failure propagates to exception/interrupt aggregate: PASS')
 $x64SerialReceiveDiagnostics = @(
     '[KTEST] x64 COM1 hardware error decoding: PASS',
     '[KTEST] serial polling receive capability, empty state, and input validation:',

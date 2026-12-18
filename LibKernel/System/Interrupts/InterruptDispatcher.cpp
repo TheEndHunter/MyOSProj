@@ -29,6 +29,7 @@ namespace
 		BOOLEAN HasSource = FALSE;
 		UINTN ActiveInvocations = 0;
 		BOOLEAN Removing = FALSE;
+		BOOLEAN RemovalClaimed = FALSE;
 	};
 
 	void ResetHandlerEntry(HandlerEntry& entry)
@@ -49,6 +50,7 @@ namespace
 		entry.HasSource = FALSE;
 		entry.ActiveInvocations = 0;
 		entry.Removing = FALSE;
+		entry.RemovalClaimed = FALSE;
 	}
 
 	HandlerEntry Handlers[Kernel::System::Interrupts::InterruptDispatcher::VectorCount]{};
@@ -345,15 +347,24 @@ namespace Kernel::System::Interrupts
 			return InterruptStatus::ReservedVector;
 		constexpr UINTN SourceQuiescencePollLimit = 1000000;
 		InterruptSourceDescriptor sourceToQuiesce{};
+		InterruptHandler registeredHandler = nullptr;
+		VOID_PTR registeredContext = nullptr;
+		BOOLEAN hasSource = FALSE;
 		BOOLEAN requiresQuiescence = FALSE;
 		{
 			HandlerLockGuard lock(HandlerLock);
 			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
-			const HandlerEntry& entry = Handlers[vector];
-			if (entry.Removing)
+			HandlerEntry& entry = Handlers[vector];
+			if (entry.Removing || entry.RemovalClaimed)
 				return InterruptStatus::HandlerRemovalInProgress;
 			if (entry.Handler == nullptr)
 				return InterruptStatus::HandlerNotRegistered;
+			entry.RemovalClaimed = TRUE;
+			registeredHandler = entry.Handler;
+			registeredContext = entry.Context;
+			hasSource = entry.HasSource;
+			if (entry.HasSource)
+				sourceToQuiesce = entry.Source;
 			if (entry.HasSource && (entry.Source.Delivery == InterruptDeliveryType::IoApicGsi ||
 				entry.Source.Delivery == InterruptDeliveryType::GicSpi))
 			{
@@ -361,57 +372,80 @@ namespace Kernel::System::Interrupts
 				requiresQuiescence = TRUE;
 			}
 		}
+		const auto entryMatchesRemoval = [&](const HandlerEntry& entry)
+		{
+			return entry.RemovalClaimed && entry.Handler == registeredHandler &&
+				entry.Context == registeredContext && entry.HasSource == hasSource &&
+				(!hasSource || (entry.Source.Controller == sourceToQuiesce.Controller &&
+					entry.Source.HardwareId == sourceToQuiesce.HardwareId &&
+					entry.Source.Vector == sourceToQuiesce.Vector &&
+					entry.Source.Delivery == sourceToQuiesce.Delivery));
+		};
+		const auto releaseRemovalClaim = [&]()
+		{
+			HandlerLockGuard lock(HandlerLock);
+			if (!lock.Acquired()) return FALSE;
+			HandlerEntry& entry = Handlers[vector];
+			const BOOLEAN matches = entryMatchesRemoval(entry);
+			if (matches)
+				entry.RemovalClaimed = FALSE;
+			return matches;
+		};
 		BOOLEAN sourceConfigured = FALSE;
 		if (requiresQuiescence)
 		{
 			if (InterruptArchitecture::IsInterruptSourceConfigured(sourceToQuiesce.HardwareId,
 				&sourceConfigured) != InterruptArchitectureStatus::Success)
+			{
+				if (!releaseRemovalClaim()) return InterruptStatus::UnsupportedArchitecture;
 				return InterruptStatus::SourceMaskFailed;
+			}
 			if (sourceConfigured && InterruptArchitecture::MaskInterruptSource(
 				sourceToQuiesce.HardwareId) != InterruptArchitectureStatus::Success)
+			{
+				if (!releaseRemovalClaim()) return InterruptStatus::UnsupportedArchitecture;
 				return InterruptStatus::SourceMaskFailed;
+			}
 		}
-
-		BOOLEAN removalStarted = FALSE;
 		for (UINTN poll = 0; poll < SourceQuiescencePollLimit; ++poll)
 		{
-			HandlerLockGuard lock(HandlerLock);
-			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
-			HandlerEntry& entry = Handlers[vector];
-			if (entry.Removing)
-				return InterruptStatus::HandlerRemovalInProgress;
-			if (entry.Handler == nullptr)
-				return InterruptStatus::HandlerNotRegistered;
-			if (entry.ActiveInvocations != 0)
+			BOOLEAN activeInvocation = FALSE;
+			{
+				HandlerLockGuard lock(HandlerLock);
+				if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
+				const HandlerEntry& entry = Handlers[vector];
+				if (!entryMatchesRemoval(entry))
+					return InterruptStatus::HandlerRemovalInProgress;
+				activeInvocation = entry.ActiveInvocations != 0;
+			}
+			if (activeInvocation)
 				continue;
 			if (sourceConfigured)
 			{
 				BOOLEAN inFlight = TRUE;
 				if (InterruptArchitecture::IsInterruptSourceInFlight(sourceToQuiesce.HardwareId,
 					sourceToQuiesce.Vector, &inFlight) != InterruptArchitectureStatus::Success)
+				{
+					if (!releaseRemovalClaim()) return InterruptStatus::UnsupportedArchitecture;
 					return InterruptStatus::SourceInFlight;
+				}
 				if (inFlight)
 					continue;
 			}
-			entry.Handler = nullptr;
-			entry.Removing = TRUE;
-			removalStarted = TRUE;
-			break;
-		}
-		if (!removalStarted)
-			return InterruptStatus::SourceInFlight;
-
-		for (;;)
-		{
-			HandlerLockGuard lock(HandlerLock);
-			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
-			HandlerEntry& entry = Handlers[vector];
-			if (entry.ActiveInvocations == 0)
 			{
+				HandlerLockGuard lock(HandlerLock);
+				if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
+				HandlerEntry& entry = Handlers[vector];
+				if (!entryMatchesRemoval(entry))
+					return InterruptStatus::HandlerRemovalInProgress;
+				if (entry.ActiveInvocations != 0)
+					continue;
 				ResetHandlerEntry(entry);
 				return InterruptStatus::Success;
 			}
 		}
+		if (!releaseRemovalClaim()) return InterruptStatus::UnsupportedArchitecture;
+		return InterruptStatus::SourceInFlight;
 	}
 
 	BOOLEAN InterruptDispatcher::FindVectorForHardwareSource(UINT32 hardwareId, UINTN* vector)
@@ -502,6 +536,8 @@ namespace Kernel::System::Interrupts
 			HandlerEntry& registered = Handlers[vector];
 			if (registered.Handler == nullptr)
 				return InterruptStatus::NoHandler;
+			if (registered.Removing)
+				return InterruptStatus::HandlerRemovalInProgress;
 			++registered.ActiveInvocations;
 			entry = registered;
 		}
@@ -627,13 +663,8 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 			}
 			else if (leaseStatus == Kernel::System::Interrupts::InterruptStatus::NoHandler)
 			{
-				status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
-				Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
-				if (status != Kernel::System::Interrupts::InterruptStatus::Success)
-				{
-					Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
-					Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
-				}
+				Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+				Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 			}
 			else
 				Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);

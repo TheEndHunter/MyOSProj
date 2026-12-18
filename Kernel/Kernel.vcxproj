@@ -107,6 +107,7 @@
   <!-- CRT_Initialize explicitly processes PE .CRT arrays; LNK4210 assumes the hosted startup path. -->
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
+      <AdditionalIncludeDirectories>$(VCToolsInstallDir)include;$(UniversalCRT_IncludePath);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>IMPORT_DLL;$(Platform);$(ConfigurationType);_DEBUG;_CONSOLE;%(PreprocessorDefinitions);$(Platform);$(Platform);$(ConfigurationType)</PreprocessorDefinitions>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <SupportJustMyCode>false</SupportJustMyCode>
