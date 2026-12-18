@@ -3,13 +3,16 @@
 #if defined(_DEBUG) && (defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64))
 #include <KTest/KTest.h>
 #include <System/Architecture/CpuArchitecture.h>
+#include <System/Boot/AcpiMadt.h>
 #include <System/Interrupts/ExceptionDispatcher.h>
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Processes/SyscallDispatcher.h>
+#include <System/Synchronization/Preemption.h>
 #include <System/Time/KernelClock.h>
 #if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
 #include <intrin.h>
+#include <System/Interrupts/KernelPanic.h>
 #endif
 
 namespace Kernel::System::Diagnostics
@@ -24,7 +27,123 @@ namespace
 		return diagnosticsPassed && rtcDeliveryPassed;
 	}
 
+	void WriteAcpiDiagnosticLittleEndian16(UINT8* target, UINT16 value)
+	{
+		target[0] = static_cast<UINT8>(value);
+		target[1] = static_cast<UINT8>(value >> 8);
+	}
+
+	void WriteAcpiDiagnosticLittleEndian32(UINT8* target, UINT32 value)
+	{
+		for (UINTN index = 0; index < 4; ++index)
+			target[index] = static_cast<UINT8>(value >> (index * 8));
+	}
+
+	void WriteAcpiDiagnosticLittleEndian64(UINT8* target, UINT64 value)
+	{
+		for (UINTN index = 0; index < 8; ++index)
+			target[index] = static_cast<UINT8>(value >> (index * 8));
+	}
+
+	void SetAcpiDiagnosticChecksum(UINT8* bytes, UINTN length, UINTN checksumOffset)
+	{
+		bytes[checksumOffset] = 0;
+		UINT8 checksum = 0;
+		for (UINTN index = 0; index < length; ++index)
+			checksum = static_cast<UINT8>(checksum + bytes[index]);
+		bytes[checksumOffset] = static_cast<UINT8>(0 - checksum);
+	}
+
+	void BuildAcpiFadtDiagnosticFixture(Kernel::System::Boot::BootInformation* bootInformation,
+		Kernel::System::Boot::MemoryRegion* region, UINT8* bytes, UINT8 fadtRevision,
+		UINT32 fadtLength, BOOLEAN cmosRtcNotPresent)
+	{
+		for (UINTN index = 0; index < 4096; ++index)
+			bytes[index] = 0;
+
+		constexpr UINTN RsdpOffset = 0;
+		constexpr UINTN XsdtOffset = 64;
+		constexpr UINTN FadtOffset = 128;
+		constexpr UINT32 RsdpLength = 36;
+		constexpr UINT32 XsdtLength = 44;
+		const UINT64 xsdtAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(bytes + XsdtOffset));
+		const UINT64 fadtAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(bytes + FadtOffset));
+
+		const UINT8 rsdpSignature[] = { 'R', 'S', 'D', ' ', 'P', 'T', 'R', ' ' };
+		for (UINTN index = 0; index < sizeof(rsdpSignature); ++index)
+			bytes[RsdpOffset + index] = rsdpSignature[index];
+		bytes[RsdpOffset + 15] = 2;
+		WriteAcpiDiagnosticLittleEndian32(bytes + RsdpOffset + 20, RsdpLength);
+		WriteAcpiDiagnosticLittleEndian64(bytes + RsdpOffset + 24, xsdtAddress);
+		SetAcpiDiagnosticChecksum(bytes + RsdpOffset, 20, 8);
+		SetAcpiDiagnosticChecksum(bytes + RsdpOffset, RsdpLength, 32);
+
+		bytes[XsdtOffset] = 'X';
+		bytes[XsdtOffset + 1] = 'S';
+		bytes[XsdtOffset + 2] = 'D';
+		bytes[XsdtOffset + 3] = 'T';
+		WriteAcpiDiagnosticLittleEndian32(bytes + XsdtOffset + 4, XsdtLength);
+		WriteAcpiDiagnosticLittleEndian64(bytes + XsdtOffset + 36, fadtAddress);
+		SetAcpiDiagnosticChecksum(bytes + XsdtOffset, XsdtLength, 9);
+
+		bytes[FadtOffset] = 'F';
+		bytes[FadtOffset + 1] = 'A';
+		bytes[FadtOffset + 2] = 'C';
+		bytes[FadtOffset + 3] = 'P';
+		WriteAcpiDiagnosticLittleEndian32(bytes + FadtOffset + 4, fadtLength);
+		bytes[FadtOffset + 8] = fadtRevision;
+		if (fadtLength >= 111)
+			WriteAcpiDiagnosticLittleEndian16(bytes + FadtOffset + 109,
+				cmosRtcNotPresent ? 1u << 5 : 0);
+		SetAcpiDiagnosticChecksum(bytes + FadtOffset, fadtLength, 9);
+
+		*region = {};
+		region->BaseAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(bytes));
+		region->PageCount = 1;
+		region->Type = Kernel::System::Boot::MemoryRegionType::AcpiTables;
+		*bootInformation = {};
+		bootInformation->MemoryMapAddress = static_cast<UINT64>(reinterpret_cast<UINTN>(region));
+		bootInformation->MemoryRegionCount = 1;
+		bootInformation->AcpiRootPointer = static_cast<UINT64>(reinterpret_cast<UINTN>(bytes));
+	}
+
+	BOOLEAN VerifyAcpiFadtCmosRtcPresenceDiagnostics()
+	{
+		alignas(4096) static UINT8 fixtureBytes[4096]{};
+		static Kernel::System::Boot::MemoryRegion region{};
+		static Kernel::System::Boot::BootInformation bootInformation{};
+		BOOLEAN cmosRtcPresent = FALSE;
+		using Kernel::System::Boot::AcpiMadtStatus;
+		using Kernel::System::Boot::FindAcpiFadtCmosRtcPresence;
+
+		BuildAcpiFadtDiagnosticFixture(&bootInformation, &region, fixtureBytes, 2, 116, FALSE);
+		if (FindAcpiFadtCmosRtcPresence(&bootInformation, &cmosRtcPresent) !=
+			AcpiMadtStatus::Success || !cmosRtcPresent)
+			return FALSE;
+
+		BuildAcpiFadtDiagnosticFixture(&bootInformation, &region, fixtureBytes, 2, 116, TRUE);
+		if (FindAcpiFadtCmosRtcPresence(&bootInformation, &cmosRtcPresent) !=
+			AcpiMadtStatus::Success || cmosRtcPresent)
+			return FALSE;
+
+		BuildAcpiFadtDiagnosticFixture(&bootInformation, &region, fixtureBytes, 1, 116, FALSE);
+		if (FindAcpiFadtCmosRtcPresence(&bootInformation, &cmosRtcPresent) !=
+			AcpiMadtStatus::UnsupportedRevision)
+			return FALSE;
+
+		BuildAcpiFadtDiagnosticFixture(&bootInformation, &region, fixtureBytes, 2, 110, FALSE);
+		if (FindAcpiFadtCmosRtcPresence(&bootInformation, &cmosRtcPresent) !=
+			AcpiMadtStatus::InvalidTable)
+			return FALSE;
+
+		BuildAcpiFadtDiagnosticFixture(&bootInformation, &region, fixtureBytes, 2, 116, FALSE);
+		fixtureBytes[128 + 10] ^= 1;
+		return FindAcpiFadtCmosRtcPresence(&bootInformation, &cmosRtcPresent) ==
+			AcpiMadtStatus::InvalidTable;
+	}
+
 #if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+	using Kernel::System::Architecture::CpuInterruptState;
 	constexpr UINT16 RtcIndexPort = 0x70;
 	constexpr UINT16 RtcDataPort = 0x71;
 	constexpr UINT8 RtcRegisterA = 0x0A;
@@ -32,6 +151,20 @@ namespace
 	constexpr UINT8 RtcRegisterC = 0x0C;
 	constexpr UINT8 RtcPeriodicInterruptEnable = 1u << 6;
 	constexpr UINT8 RtcPeriodicFlag = 1u << 6;
+	constexpr UINT8 CmosNmiDisableBit = 1u << 7;
+	constexpr UINTN CmosLockAttemptLimit = 4096;
+	volatile long CmosAccessLock = 0;
+
+	struct CmosAccessState
+	{
+		const void* Owner = nullptr;
+		UINT8 SelectedIndex = 0;
+		BOOLEAN IndexKnown = FALSE;
+		BOOLEAN NmiEnabled = FALSE;
+		BOOLEAN Initialized = FALSE;
+	};
+
+	CmosAccessState CmosState{};
 
 	struct RtcInterruptDiagnosticState
 	{
@@ -43,76 +176,135 @@ namespace
 		UINT32 RegisteredVector = 0xFFFFFFFF;
 		UINT8 PreviousRegisterB = 0;
 		BOOLEAN HandlerRegistered = FALSE;
+		BOOLEAN CmosSessionAcquired = FALSE;
+		BOOLEAN CleanupPending = FALSE;
 	};
 
-	BOOLEAN CaptureRtcIndex(UINT8* index)
+	BOOLEAN AcquireCmosAccessLock(CpuInterruptState* interruptState)
 	{
 		using namespace Kernel::System::Architecture;
-		if (index == nullptr)
-			return FALSE;
-		CpuInterruptState interruptState{};
-		if (CpuArchitecture::SaveAndDisableInterrupts(&interruptState) !=
+		if (interruptState == nullptr || CpuArchitecture::SaveAndDisableInterrupts(interruptState) !=
 			CpuArchitectureStatus::Success)
 			return FALSE;
-		const UINT8 firstRead = __inbyte(RtcIndexPort);
-		const UINT8 secondRead = __inbyte(RtcIndexPort);
-		const BOOLEAN interruptsRestored = CpuArchitecture::RestoreInterrupts(interruptState) ==
-			CpuArchitectureStatus::Success;
-		*index = firstRead;
-		if (firstRead != secondRead || firstRead == 0xFF || !interruptsRestored)
-			return FALSE;
-		return TRUE;
-	}
-
-	BOOLEAN ReadRtcRegister(UINT8 registerIndex, UINT8* value)
-	{
-		using namespace Kernel::System::Architecture;
-		if (value == nullptr)
-			return FALSE;
-		CpuInterruptState interruptState{};
-		if (CpuArchitecture::SaveAndDisableInterrupts(&interruptState) !=
-			CpuArchitectureStatus::Success)
-			return FALSE;
-		const UINT8 previousIndex = __inbyte(RtcIndexPort);
-		const UINT8 selectedIndex = static_cast<UINT8>((previousIndex & 0x80) | registerIndex);
-		__outbyte(RtcIndexPort, selectedIndex);
-		const BOOLEAN indexSelected = __inbyte(RtcIndexPort) == selectedIndex;
-		if (indexSelected)
-			*value = __inbyte(RtcDataPort);
-		__outbyte(RtcIndexPort, previousIndex);
-		const BOOLEAN indexRestored = __inbyte(RtcIndexPort) == previousIndex;
-		const BOOLEAN interruptsRestored = CpuArchitecture::RestoreInterrupts(interruptState) ==
-			CpuArchitectureStatus::Success;
-		return indexSelected && indexRestored && interruptsRestored;
-	}
-
-	BOOLEAN WriteRtcRegister(UINT8 registerIndex, UINT8 value)
-	{
-		using namespace Kernel::System::Architecture;
-		if (registerIndex != RtcRegisterA && registerIndex != RtcRegisterB)
-			return FALSE;
-		CpuInterruptState interruptState{};
-		if (CpuArchitecture::SaveAndDisableInterrupts(&interruptState) !=
-			CpuArchitectureStatus::Success)
-			return FALSE;
-		const UINT8 previousIndex = __inbyte(RtcIndexPort);
-		const UINT8 selectedIndex = static_cast<UINT8>((previousIndex & 0x80) | registerIndex);
-		__outbyte(RtcIndexPort, selectedIndex);
-		const BOOLEAN indexSelected = __inbyte(RtcIndexPort) == selectedIndex;
-		BOOLEAN valueVerified = FALSE;
-		if (indexSelected)
+		Kernel::System::Synchronization::Preemption::Disable();
+		for (UINTN attempt = 0; attempt < CmosLockAttemptLimit; ++attempt)
 		{
+			if (Kernel::System::Synchronization::Preemption::Exchange(&CmosAccessLock, 1) == 0)
+				return TRUE;
+			Kernel::System::Synchronization::Preemption::CpuRelax();
+		}
+		Kernel::System::Synchronization::Preemption::Enable();
+		CpuArchitecture::RestoreInterrupts(*interruptState);
+		return FALSE;
+	}
+
+	BOOLEAN ReleaseCmosAccessLock(const CpuInterruptState& interruptState)
+	{
+		Kernel::System::Synchronization::Preemption::Store(&CmosAccessLock, 0);
+		Kernel::System::Synchronization::Preemption::Enable();
+		return Kernel::System::Architecture::CpuArchitecture::RestoreInterrupts(interruptState) ==
+			Kernel::System::Architecture::CpuArchitectureStatus::Success;
+	}
+
+	void SelectCmosRegister(UINT8 registerIndex)
+	{
+		const UINT8 nmiMask = CmosState.NmiEnabled ? 0 : CmosNmiDisableBit;
+		__outbyte(RtcIndexPort, static_cast<UINT8>((registerIndex & 0x7F) | nmiMask));
+		CmosState.SelectedIndex = registerIndex;
+		CmosState.IndexKnown = TRUE;
+	}
+
+	BOOLEAN BeginCmosAccessSession(const void* owner, BOOLEAN* sessionAcquired)
+	{
+		using namespace Kernel::System::Architecture;
+		if (owner == nullptr || sessionAcquired == nullptr)
+			return FALSE;
+		*sessionAcquired = FALSE;
+		CpuInterruptState interruptState{};
+		if (!AcquireCmosAccessLock(&interruptState))
+			return FALSE;
+
+		BOOLEAN accepted = CmosState.Owner == nullptr;
+		if (accepted)
+		{
+			if (!CmosState.Initialized)
+			{
+				__outbyte(RtcIndexPort, RtcRegisterB);
+				CmosState.SelectedIndex = RtcRegisterB;
+				CmosState.IndexKnown = TRUE;
+				CmosState.NmiEnabled = TRUE;
+				CmosState.Initialized = TRUE;
+			}
+			accepted = CmosState.IndexKnown && CmosState.NmiEnabled;
+			if (accepted)
+			{
+				CmosState.Owner = owner;
+				*sessionAcquired = TRUE;
+			}
+		}
+
+		const BOOLEAN interruptsRestored = ReleaseCmosAccessLock(interruptState);
+		return accepted && interruptsRestored;
+	}
+
+	BOOLEAN EndCmosAccessSession(const void* owner)
+	{
+		if (owner == nullptr)
+			return FALSE;
+		CpuInterruptState interruptState{};
+		if (!AcquireCmosAccessLock(&interruptState))
+			return FALSE;
+		const BOOLEAN released = CmosState.Owner == owner;
+		if (released)
+			CmosState.Owner = nullptr;
+		const BOOLEAN interruptsRestored = ReleaseCmosAccessLock(interruptState);
+		return released && interruptsRestored;
+	}
+
+	BOOLEAN ReadRtcRegister(const void* owner, UINT8 registerIndex, UINT8* value)
+	{
+		if (owner == nullptr || value == nullptr || registerIndex > 0x7F)
+			return FALSE;
+		CpuInterruptState interruptState{};
+		if (!AcquireCmosAccessLock(&interruptState))
+			return FALSE;
+		BOOLEAN read = CmosState.Owner == owner && CmosState.Initialized &&
+			CmosState.IndexKnown && CmosState.NmiEnabled;
+		if (read)
+		{
+			const UINT8 previousIndex = CmosState.SelectedIndex;
+			SelectCmosRegister(registerIndex);
+			*value = __inbyte(RtcDataPort);
+			SelectCmosRegister(previousIndex);
+			read = CmosState.SelectedIndex == previousIndex;
+		}
+		const BOOLEAN interruptsRestored = ReleaseCmosAccessLock(interruptState);
+		return read && interruptsRestored;
+	}
+
+	BOOLEAN WriteRtcRegister(const void* owner, UINT8 registerIndex, UINT8 value)
+	{
+		if (owner == nullptr || (registerIndex != RtcRegisterA && registerIndex != RtcRegisterB))
+			return FALSE;
+		CpuInterruptState interruptState{};
+		if (!AcquireCmosAccessLock(&interruptState))
+			return FALSE;
+		BOOLEAN written = CmosState.Owner == owner && CmosState.Initialized &&
+			CmosState.IndexKnown && CmosState.NmiEnabled;
+		if (written)
+		{
+			const UINT8 previousIndex = CmosState.SelectedIndex;
+			SelectCmosRegister(registerIndex);
 			const UINT8 writableMask = registerIndex == RtcRegisterA ? 0x7F : 0xFF;
 			const UINT8 writableValue = value & writableMask;
 			__outbyte(RtcDataPort, writableValue);
 			const UINT8 observedValue = __inbyte(RtcDataPort);
-			valueVerified = (observedValue & writableMask) == writableValue;
+			SelectCmosRegister(previousIndex);
+			written = (observedValue & writableMask) == writableValue &&
+				CmosState.SelectedIndex == previousIndex;
 		}
-		__outbyte(RtcIndexPort, previousIndex);
-		const BOOLEAN indexRestored = __inbyte(RtcIndexPort) == previousIndex;
-		const BOOLEAN interruptsRestored = CpuArchitecture::RestoreInterrupts(interruptState) ==
-			CpuArchitectureStatus::Success;
-		return indexSelected && valueVerified && indexRestored && interruptsRestored;
+		const BOOLEAN interruptsRestored = ReleaseCmosAccessLock(interruptState);
+		return written && interruptsRestored;
 	}
 
 	void RtcPeriodicInterruptHandler(UINTN vector, VOID_PTR, VOID_PTR context)
@@ -121,14 +313,14 @@ namespace
 		if (state == nullptr)
 			return;
 		UINT8 statusC = 0;
-		if (ReadRtcRegister(RtcRegisterC, &statusC))
+		if (ReadRtcRegister(state, RtcRegisterC, &statusC))
 			state->StatusC = statusC;
 		else
 			state->AccessFailed = 1;
 		state->ObservedVector = static_cast<UINT32>(vector);
 		if ((statusC & RtcPeriodicFlag) != 0)
 			state->InvocationCount = state->InvocationCount + 1;
-		if (!WriteRtcRegister(RtcRegisterB,
+		if (!WriteRtcRegister(state, RtcRegisterB,
 			static_cast<UINT8>(state->PreviousRegisterB & ~RtcPeriodicInterruptEnable)))
 			state->AccessFailed = 1;
 	}
@@ -140,15 +332,17 @@ namespace
 			(state->StatusC & RtcPeriodicFlag) != 0;
 	}
 
-	BOOLEAN RunX64RtcIoApicDeliveryDiagnostic(Console& console)
+	BOOLEAN RunX64RtcIoApicDeliveryDiagnostic(Console& console,
+		const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 		using namespace Kernel::System::Architecture;
 		using namespace Kernel::System::Interrupts;
+		using Kernel::System::Boot::AcpiMadtStatus;
 		constexpr UINT8 RtcLegacyIrq = 8;
 		constexpr UINT64 DiagnosticDeviceOwner = 0x5345523037525443ull;
 		constexpr UINT8 TestRate = 0x0F;
 		static RtcInterruptDiagnosticState state{};
-		if (state.HandlerRegistered)
+		if (state.HandlerRegistered || state.CleanupPending)
 			return FALSE;
 		state.InvocationCount = 0;
 		state.ObservedVector = 0xFFFFFFFF;
@@ -157,26 +351,32 @@ namespace
 		state.ExpectedHardwareId = 0;
 		state.RegisteredVector = 0xFFFFFFFF;
 		state.PreviousRegisterB = 0;
+		state.CmosSessionAcquired = FALSE;
 
 		UINT32 failureStage = 0;
 		UINT32 hardwareId = 0;
 		InterruptTriggerMode trigger = InterruptTriggerMode::Edge;
 		InterruptPolarity polarity = InterruptPolarity::ActiveHigh;
 		X64IoApicInterruptSourceState previousRoute{};
-		UINT8 previousRtcIndex = 0;
 		UINT8 previousRegisterA = 0;
 		UINT8 previousRegisterB = 0;
+		BOOLEAN cmosRtcDeclaredPresent = FALSE;
 		BOOLEAN routeCaptured = FALSE;
 		BOOLEAN rtcStateCaptured = FALSE;
-		BOOLEAN rtcIndexCaptured = FALSE;
 		BOOLEAN rtcReadAPassed = FALSE;
 		BOOLEAN rtcReadBPassed = FALSE;
 		BOOLEAN registered = FALSE;
+		BOOLEAN routeConfigurationAttempted = FALSE;
 		BOOLEAN routeConfigured = FALSE;
+		BOOLEAN routeUnmaskAttempted = FALSE;
 		BOOLEAN routeUnmasked = FALSE;
 		BOOLEAN rtcConfigurationChanged = FALSE;
+		BOOLEAN rtcPeriodicDisabled = FALSE;
+		BOOLEAN routeQuiesced = TRUE;
 		BOOLEAN delivered = FALSE;
 		BOOLEAN cleanupPassed = TRUE;
+		const AcpiMadtStatus fadtStatus = Kernel::System::Boot::FindAcpiFadtCmosRtcPresence(
+			bootInformation, &cmosRtcDeclaredPresent);
 		InterruptStatus registrationStatus = InterruptStatus::InvalidParameters;
 		InterruptStatus unregisterStatus = InterruptStatus::Success;
 		InterruptArchitectureStatus configureStatus = InterruptArchitectureStatus::InvalidParameters;
@@ -184,10 +384,13 @@ namespace
 		InterruptArchitectureStatus maskStatus = InterruptArchitectureStatus::Success;
 		InterruptArchitectureStatus routeRestoreStatus = InterruptArchitectureStatus::Success;
 
-		if (InterruptArchitecture::ResolveLegacyInterruptSource(RtcLegacyIrq, &hardwareId,
-			&trigger, &polarity) != InterruptArchitectureStatus::Success)
+		if (fadtStatus != AcpiMadtStatus::Success || !cmosRtcDeclaredPresent)
+			failureStage = 3;
+
+		if (failureStage == 0 && InterruptArchitecture::ResolveLegacyInterruptSource(RtcLegacyIrq,
+			&hardwareId, &trigger, &polarity) != InterruptArchitectureStatus::Success)
 			failureStage = 1;
-		else
+		else if (failureStage == 0)
 		{
 			const auto captureStatus = InterruptArchitecture::
 				CaptureX64IoApicInterruptSourceStateForTesting(hardwareId, &previousRoute);
@@ -198,15 +401,15 @@ namespace
 
 		if (failureStage == 0)
 		{
-			rtcIndexCaptured = CaptureRtcIndex(&previousRtcIndex);
-			if (!rtcIndexCaptured)
+			const BOOLEAN sessionReady = BeginCmosAccessSession(&state, &state.CmosSessionAcquired);
+			if (!sessionReady || !state.CmosSessionAcquired)
 				failureStage = 3;
 		}
 
 		if (failureStage == 0)
 		{
-			rtcReadAPassed = ReadRtcRegister(RtcRegisterA, &previousRegisterA);
-			rtcReadBPassed = ReadRtcRegister(RtcRegisterB, &previousRegisterB);
+			rtcReadAPassed = ReadRtcRegister(&state, RtcRegisterA, &previousRegisterA);
+			rtcReadBPassed = ReadRtcRegister(&state, RtcRegisterB, &previousRegisterB);
 			rtcStateCaptured = rtcReadAPassed && rtcReadBPassed && previousRegisterA != 0xFF &&
 				previousRegisterB != 0xFF;
 			if (!rtcStateCaptured || (previousRegisterB & 0x70) != 0)
@@ -240,6 +443,7 @@ namespace
 			else
 			{
 				state.RegisteredVector = source.Vector;
+				routeConfigurationAttempted = TRUE;
 				configureStatus = InterruptArchitecture::ConfigureInterruptSource(source);
 				routeConfigured = configureStatus == InterruptArchitectureStatus::Success;
 				if (!routeConfigured)
@@ -247,6 +451,7 @@ namespace
 			}
 			if (routeConfigured)
 			{
+				routeUnmaskAttempted = TRUE;
 				unmaskStatus = InterruptArchitecture::UnmaskInterruptSource(hardwareId);
 				routeUnmasked = unmaskStatus == InterruptArchitectureStatus::Success;
 				if (!routeUnmasked)
@@ -257,11 +462,11 @@ namespace
 		if (failureStage == 0)
 		{
 			UINT8 ignoredStatusC = 0;
-			const BOOLEAN drained = ReadRtcRegister(RtcRegisterC, &ignoredStatusC);
+			const BOOLEAN drained = ReadRtcRegister(&state, RtcRegisterC, &ignoredStatusC);
 			rtcConfigurationChanged = TRUE;
-			const BOOLEAN rateSet = WriteRtcRegister(RtcRegisterA,
+			const BOOLEAN rateSet = WriteRtcRegister(&state, RtcRegisterA,
 				static_cast<UINT8>((previousRegisterA & 0xF0) | TestRate));
-			const BOOLEAN periodicEnabled = WriteRtcRegister(RtcRegisterB,
+			const BOOLEAN periodicEnabled = WriteRtcRegister(&state, RtcRegisterB,
 				static_cast<UINT8>(previousRegisterB | RtcPeriodicInterruptEnable));
 			if (!drained || !rateSet || !periodicEnabled)
 				failureStage = 7;
@@ -297,52 +502,57 @@ namespace
 			}
 		}
 
-		if (rtcStateCaptured && (previousRegisterB & 0x70) == 0 && rtcConfigurationChanged)
-		{
-			cleanupPassed = WriteRtcRegister(RtcRegisterB,
-				static_cast<UINT8>(previousRegisterB & ~RtcPeriodicInterruptEnable)) && cleanupPassed;
-			UINT8 ignoredStatusC = 0;
-			cleanupPassed = ReadRtcRegister(RtcRegisterC, &ignoredStatusC) && cleanupPassed;
-		}
-		if (routeConfigured || routeUnmasked)
+		if (routeConfigurationAttempted || routeUnmaskAttempted)
 		{
 			maskStatus = InterruptArchitecture::MaskInterruptSource(hardwareId);
-			cleanupPassed = maskStatus == InterruptArchitectureStatus::Success && cleanupPassed;
+			routeQuiesced = maskStatus == InterruptArchitectureStatus::Success;
+			cleanupPassed = routeQuiesced && cleanupPassed;
+		}
+		if (rtcStateCaptured && (previousRegisterB & 0x70) == 0 && rtcConfigurationChanged)
+		{
+			rtcPeriodicDisabled = WriteRtcRegister(&state, RtcRegisterB,
+				static_cast<UINT8>(previousRegisterB & ~RtcPeriodicInterruptEnable));
+			cleanupPassed = rtcPeriodicDisabled && cleanupPassed;
+			UINT8 ignoredStatusC = 0;
+			cleanupPassed = ReadRtcRegister(&state, RtcRegisterC, &ignoredStatusC) && cleanupPassed;
 		}
 		if (registered)
 		{
-			unregisterStatus = state.RegisteredVector < InterruptDispatcher::VectorCount
+			unregisterStatus = routeQuiesced && state.RegisteredVector < InterruptDispatcher::VectorCount
 				? InterruptDispatcher::UnregisterHandler(state.RegisteredVector)
-				: InterruptStatus::InvalidParameters;
+				: InterruptStatus::SourceMaskFailed;
 			cleanupPassed = unregisterStatus == InterruptStatus::Success && cleanupPassed;
 			if (unregisterStatus == InterruptStatus::Success)
 				state.HandlerRegistered = FALSE;
 		}
-		if (routeCaptured && unregisterStatus == InterruptStatus::Success)
+		if (routeCaptured && routeConfigurationAttempted && routeQuiesced &&
+			unregisterStatus == InterruptStatus::Success)
 		{
 			routeRestoreStatus = InterruptArchitecture::
 				RestoreX64IoApicInterruptSourceStateForTesting(previousRoute);
 			cleanupPassed = routeRestoreStatus == InterruptArchitectureStatus::Success && cleanupPassed;
 		}
-		if (rtcStateCaptured && rtcConfigurationChanged)
+		if (rtcStateCaptured && rtcConfigurationChanged && !state.HandlerRegistered)
 		{
-			cleanupPassed = WriteRtcRegister(RtcRegisterA, previousRegisterA) && cleanupPassed;
-			cleanupPassed = WriteRtcRegister(RtcRegisterB, previousRegisterB) && cleanupPassed;
+			cleanupPassed = WriteRtcRegister(&state, RtcRegisterA, previousRegisterA) && cleanupPassed;
+			cleanupPassed = WriteRtcRegister(&state, RtcRegisterB, previousRegisterB) && cleanupPassed;
 		}
-		if (rtcIndexCaptured)
+		if (!routeQuiesced && rtcConfigurationChanged && !rtcPeriodicDisabled)
+			PanicUnhandledInterrupt(state.RegisteredVector);
+
+		const BOOLEAN routeRestored = !routeConfigurationAttempted ||
+			routeRestoreStatus == InterruptArchitectureStatus::Success;
+		if (state.CmosSessionAcquired && !state.HandlerRegistered && routeQuiesced && routeRestored &&
+			cleanupPassed)
 		{
-			CpuInterruptState rtcIndexInterruptState{};
-			if (CpuArchitecture::SaveAndDisableInterrupts(&rtcIndexInterruptState) ==
-				CpuArchitectureStatus::Success)
-			{
-				__outbyte(RtcIndexPort, previousRtcIndex);
-				const BOOLEAN rtcIndexRestored = __inbyte(RtcIndexPort) == previousRtcIndex;
-				cleanupPassed = rtcIndexRestored && CpuArchitecture::RestoreInterrupts(rtcIndexInterruptState) ==
-					CpuArchitectureStatus::Success && cleanupPassed;
-			}
-			else
-				cleanupPassed = FALSE;
+			const BOOLEAN sessionEnded = EndCmosAccessSession(&state);
+			cleanupPassed = sessionEnded && cleanupPassed;
+			state.CmosSessionAcquired = !sessionEnded;
+			state.CleanupPending = !sessionEnded;
 		}
+		else
+			state.CleanupPending = state.CmosSessionAcquired;
+
 		const BOOLEAN passed = failureStage == 0 && delivered && cleanupPassed;
 		if (!passed)
 		{
@@ -358,9 +568,10 @@ namespace
 			KTest::WriteDiagnosticHex64(console, state.InvocationCount);
 			KTest::WriteDiagnosticHex64(console, state.StatusC);
 			KTest::WriteDiagnosticHex64(console, cleanupPassed);
-			KTest::WriteDiagnosticText(console, u8"x64 RTC CMOS index/A/B readback:");
-			KTest::WriteDiagnosticHex64(console, rtcIndexCaptured);
-			KTest::WriteDiagnosticHex64(console, previousRtcIndex);
+			KTest::WriteDiagnosticText(console, u8"x64 RTC FADT status/presence/session/A/B:");
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(fadtStatus));
+			KTest::WriteDiagnosticHex64(console, cmosRtcDeclaredPresent);
+			KTest::WriteDiagnosticHex64(console, state.CmosSessionAcquired);
 			KTest::WriteDiagnosticHex64(console, rtcReadAPassed);
 			KTest::WriteDiagnosticHex64(console, previousRegisterA);
 			KTest::WriteDiagnosticHex64(console, rtcReadBPassed);
@@ -884,11 +1095,15 @@ namespace
 #endif
 }
 
-BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
+BOOLEAN RunExceptionDispatchDiagnostics(Console& console,
+	const Kernel::System::Boot::BootInformation* bootInformation)
 {
 	using Kernel::System::Interrupts::ExceptionDispatcher;
 	using Kernel::System::Interrupts::InterruptDispatcher;
 	using Kernel::System::Interrupts::InterruptStatus;
+	const BOOLEAN acpiFadtCmosRtcPassed = VerifyAcpiFadtCmosRtcPresenceDiagnostics();
+	KTest::WriteResult(console, u8"ACPI FADT legacy CMOS RTC capability parsing",
+		acpiFadtCmosRtcPassed ? u8"PASS" : u8"FAIL");
 	const BOOLEAN classifierPassed = ExceptionDispatcher::VerifyClassifierDiagnostics();
 	KTest::WriteResult(console, u8"synthetic native trap classifier boundaries",
 		classifierPassed ? u8"PASS" : u8"FAIL");
@@ -960,7 +1175,7 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	}
 	KTest::WriteResult(console, u8"x64 IOAPIC routing configuration, readback rollback, and mask/query",
 		x64IoApicRoutingPassed ? u8"PASS" : u8"FAIL");
-	x64RtcDeliveryPassed = RunX64RtcIoApicDeliveryDiagnostic(console);
+	x64RtcDeliveryPassed = RunX64RtcIoApicDeliveryDiagnostic(console, bootInformation);
 	KTest::WriteResult(console, u8"x64 RTC IRQ8 live IOAPIC delivery and RTC/route cleanup",
 		x64RtcDeliveryPassed ? u8"PASS" : u8"FAIL");
 	rtcFailurePropagationPassed = !CombineRtcDeliveryDiagnosticResult(TRUE, FALSE);
@@ -1035,7 +1250,8 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	KTest::WriteResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
 		breakpointPassed ? u8"PASS" : u8"FAIL");
 
-	const BOOLEAN requiredDiagnosticsPassed = classifierPassed && registryPassed && sourcePolicyPassed &&
+	const BOOLEAN requiredDiagnosticsPassed = acpiFadtCmosRtcPassed && classifierPassed &&
+		registryPassed && sourcePolicyPassed &&
 		x64IoApicRoutingPassed && selfSgiPassed &&
 		gicIdBoundariesPassed && gicCapabilitiesPassed && breakpointPassed &&
 		rtcFailurePropagationPassed;

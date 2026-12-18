@@ -1,6 +1,8 @@
 # Master task index
 
-Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; the KR25 planning-only document is not an assignment. Each row is one task; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed. Prerequisites are strict `VERIFIED` task gates unless an existing edge has an explicit, architecture- and capability-scoped evidence gate. Passing implementation gates never enables production activation.
+Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 193 assigned tasks; the KR25 planning-only document is not an assignment. Each row is one task; complete prerequisites before implementation. The manifest is authoritative for prerequisites, architecture scope, required architectures, per-architecture status, parity notes, related tasks and gaps; a backend status does not imply its shared checkpoint passed. Prerequisites are strict `VERIFIED` task gates unless an existing edge has an explicit, architecture- and capability-scoped evidence gate. Passing implementation gates never enables production activation.
+
+The six approved synthetic GIC packages were assigned I14-I19 because I11-I13 are already canonical GICv5, LPI/ITS and virtual-delivery tasks. These task links track SER07/I10 verification only and do not add prerequisite edges to either existing task.
 
 **Immediate development priority:** SER01–SER06 and the shared `serial_phase1` gate are verified on x64 and ARM64. Continue with the next tasks only through their manifest prerequisites; Phase 2 interrupt reception and later console/user-service work remain separately gated.
 
@@ -107,6 +109,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 10 | [SER13 — Bounded kernel command dispatcher](Tasks/SER13-bounded-kernel-command-dispatcher.md) | SER11, SER12 | Not started |
 | 10 | [I12 — ARM64 GIC LPI and ITS delivery](Tasks/I12-arm64-gic-lpi-and-its-delivery.md) | I02, I09, I10 | Not started |
 | 10 | [I13 — ARM64 GIC virtual interrupt delivery](Tasks/I13-arm64-gic-virtual-interrupt-delivery.md) | I05, I09, I10 | Not started |
+| 10 | [I14 — Portable GIC register-access seam](Tasks/I14-portable-gic-register-access-seam.md) | I10 | Not started; I10 implementation capability gate only |
 | 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Verification required; x64/ARM64 implementation and partial runtime evidence recorded, activation disabled |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
@@ -118,6 +121,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 11 | [U07 — ARM64 user mode and syscall entry](Tasks/U07-arm64-user-mode-and-syscall-entry.md) | B03, I05, S07, U03, I06, U08 | Verify |
 | 11 | [SER08 — x64 interrupt-driven serial reception](Tasks/SER08-x64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
 | 11 | [SER09 — ARM64 interrupt-driven serial reception](Tasks/SER09-arm64-interrupt-driven-serial-reception.md) | SER06, SER07 | Not started |
+| 11 | [I15 — Synthetic GIC register model](Tasks/I15-synthetic-gic-register-model.md) | I14 | Not started |
 | 12 | [C03 — Transition provenance and callback/deadlock control](Tasks/C03-transition-provenance-and-callback-deadlock-control.md) | C01, H08 | Verify |
 | 12 | [D02 — Static module registry and service table](Tasks/D02-static-module-registry-and-service-table.md) | D01, O02, D12, D13 | Verify |
 | 12 | [H04 — Owner exit and explicit release recovery](Tasks/H04-owner-exit-and-explicit-release-recovery.md) | H03, S06 | Verify |
@@ -127,6 +131,9 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 12 | [P06 — ARM64 SMP and TLB backend](Tasks/P06-arm64-smp-and-tlb-backend.md) | B03, I05, S07, P03, P04, P09 | Verify |
 | 12 | [U05 — Kernel syscall service registration and ABI table](Tasks/U05-kernel-syscall-service-registration-and-abi-table.md) | U04, D10, U07 | Verify |
 | 12 | [SER14 — Headless kernel console integration](Tasks/SER14-headless-kernel-console-integration.md) | SER08, SER09, SER10, SER11, SER12, SER13 | Not started |
+| 12 | [I16 — GIC capability and range conformance](Tasks/I16-gic-capability-and-range-conformance.md) | I14, I15 | Not started |
+| 12 | [I17 — GIC configuration and state conformance](Tasks/I17-gic-configuration-and-state-conformance.md) | I14, I15 | Not started |
+| 12 | [I18 — GIC acknowledgment and lifecycle conformance](Tasks/I18-gic-acknowledgment-and-lifecycle-conformance.md) | I14, I15 | Not started |
 | 13 | [C02 — IPC copy, borrow, share and move attachments](Tasks/C02-ipc-copy-borrow-share-and-move-attachments.md) | C01, H07 | Verify |
 | 13 | [D03 — Trusted dynamic module loading](Tasks/D03-trusted-dynamic-module-loading.md) | D02, L04, F09, D11, D13 | Verify |
 | 13 | [D16 — Migrate built-in storage and device drivers](Tasks/D16-migrate-built-in-storage-and-device-drivers.md) | D02, D14, F09 | Verify |
@@ -141,6 +148,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 13 | [P05 — SMP time and preemption validation](Tasks/P05-smp-time-and-preemption-validation.md) | P03, P04, P06 | Verify |
 | 13 | [Z05 — Full native x86 execution](Tasks/Z05-full-native-x86-execution.md) | X07, U04, L05 | Planning gate |
 | 13 | [SER15 — PS/2 keyboard console provider](Tasks/SER15-ps2-keyboard-console-provider.md) | SER14, I08, D14 | Not started |
+| 13 | [I19 — Cross-architecture synthetic GIC integration](Tasks/I19-cross-architecture-synthetic-gic-integration.md) | I16, I17, I18 | Not started |
 | 14 | [Z02 — ARM64 multicore execution](Tasks/Z02-arm64-multicore-execution.md) | P06, U07, P05 | Planning gate |
 | 14 | [C04 — Runtime notification and subscription delivery](Tasks/C04-runtime-notification-and-subscription-delivery.md) | C01, O04, I04 | Verify |
 | 14 | [D04 — Driver lifecycle quiescence and update](Tasks/D04-driver-lifecycle-quiescence-and-update.md) | D02, S04, D03 | Verify |

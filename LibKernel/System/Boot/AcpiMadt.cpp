@@ -16,6 +16,8 @@ namespace
 	constexpr UINT64 PageSize = 4096;
 	constexpr UINTN AcpiHeaderSize = 36;
 	constexpr UINTN MadtHeaderSize = 44;
+	constexpr UINTN FadtIapcBootArchOffset = 109;
+	constexpr UINTN FadtIapcBootArchSize = sizeof(UINT16);
 	constexpr UINTN MaximumAcpiTableSize = 16 * 1024 * 1024;
 	constexpr UINTN MaximumRsdpSize = 4096;
 	constexpr UINT64 MaximumBootMemoryRegions = 65536;
@@ -88,18 +90,19 @@ namespace
 		return FALSE;
 	}
 
-	enum class MadtSearchResult : UINT8
+	enum class AcpiTableSearchResult : UINT8
 	{
 		Found,
 		NotFound,
 		Invalid
 	};
 
-	MadtSearchResult FindMadtInRoot(const BootInformation& bootInformation, UINT64 rootAddress,
-		BOOLEAN isXsdt, UINT64* madtAddress)
+	AcpiTableSearchResult FindAcpiTableInRoot(const BootInformation& bootInformation,
+		UINT64 rootAddress, BOOLEAN isXsdt, const CHAR8* signature,
+		UINTN minimumTableSize, UINT64* tableAddress)
 	{
 		if (!IsAcpiRange(bootInformation, rootAddress, AcpiHeaderSize))
-			return MadtSearchResult::Invalid;
+			return AcpiTableSearchResult::Invalid;
 
 		const auto* root = reinterpret_cast<const UINT8*>(static_cast<UINTN>(rootAddress));
 		const UINT32 rootLength = ReadLittleEndian32(root + 4);
@@ -108,30 +111,74 @@ namespace
 			rootLength < AcpiHeaderSize || rootLength > MaximumAcpiTableSize ||
 			(rootLength - AcpiHeaderSize) % pointerSize != 0 ||
 			!IsAcpiRange(bootInformation, rootAddress, rootLength) || !HasChecksum(root, rootLength))
-			return MadtSearchResult::Invalid;
+			return AcpiTableSearchResult::Invalid;
 
 		for (UINTN offset = AcpiHeaderSize; offset < rootLength; offset += pointerSize)
 		{
-			const UINT64 tableAddress = isXsdt
+			const UINT64 entryAddress = isXsdt
 				? ReadLittleEndian64(root + offset)
 				: ReadLittleEndian32(root + offset);
-			if (!IsAcpiRange(bootInformation, tableAddress, 4))
-				return MadtSearchResult::Invalid;
+			if (!IsAcpiRange(bootInformation, entryAddress, 4))
+				return AcpiTableSearchResult::Invalid;
 
-			const auto* table = reinterpret_cast<const UINT8*>(static_cast<UINTN>(tableAddress));
-			if (!HasSignature(table, u8"APIC", 4))
+			const auto* table = reinterpret_cast<const UINT8*>(static_cast<UINTN>(entryAddress));
+			if (!HasSignature(table, signature, 4))
 				continue;
 
-			if (!IsAcpiRange(bootInformation, tableAddress, 8))
-				return MadtSearchResult::Invalid;
+			if (!IsAcpiRange(bootInformation, entryAddress, 8))
+				return AcpiTableSearchResult::Invalid;
 			const UINT32 tableLength = ReadLittleEndian32(table + 4);
-			if (tableLength < MadtHeaderSize || tableLength > MaximumAcpiTableSize ||
-				!IsAcpiRange(bootInformation, tableAddress, tableLength) || !HasChecksum(table, tableLength))
-				return MadtSearchResult::Invalid;
-			*madtAddress = tableAddress;
-			return MadtSearchResult::Found;
+			if (tableLength < minimumTableSize || tableLength > MaximumAcpiTableSize ||
+				!IsAcpiRange(bootInformation, entryAddress, tableLength) || !HasChecksum(table, tableLength))
+				return AcpiTableSearchResult::Invalid;
+			*tableAddress = entryAddress;
+			return AcpiTableSearchResult::Found;
 		}
-		return MadtSearchResult::NotFound;
+		return AcpiTableSearchResult::NotFound;
+	}
+
+	Kernel::System::Boot::AcpiMadtStatus FindAcpiTableAddress(
+		const BootInformation* bootInformation, const CHAR8* signature,
+		UINTN minimumTableSize, UINT64* tableAddress)
+	{
+		if (bootInformation == nullptr || signature == nullptr || tableAddress == nullptr)
+			return AcpiMadtStatus::InvalidParameters;
+		if (!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, 20))
+			return AcpiMadtStatus::AcpiUnavailable;
+
+		const auto* rsdp = reinterpret_cast<const UINT8*>(
+			static_cast<UINTN>(bootInformation->AcpiRootPointer));
+		if (!HasSignature(rsdp, u8"RSD PTR ", 8) || !HasChecksum(rsdp, 20))
+			return AcpiMadtStatus::InvalidTable;
+
+		if (rsdp[15] >= 2)
+		{
+			if (!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, 24))
+				return AcpiMadtStatus::InvalidTable;
+			const UINT32 rsdpLength = ReadLittleEndian32(rsdp + 20);
+			if (rsdpLength < 36 || rsdpLength > MaximumRsdpSize ||
+				!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, rsdpLength) ||
+				!HasChecksum(rsdp, rsdpLength))
+				return AcpiMadtStatus::InvalidTable;
+
+			const UINT64 xsdtAddress = ReadLittleEndian64(rsdp + 24);
+			if (xsdtAddress != 0)
+			{
+				const AcpiTableSearchResult result = FindAcpiTableInRoot(*bootInformation,
+					xsdtAddress, TRUE, signature, minimumTableSize, tableAddress);
+				if (result == AcpiTableSearchResult::Found)
+					return AcpiMadtStatus::Success;
+				if (result == AcpiTableSearchResult::Invalid)
+					return AcpiMadtStatus::InvalidTable;
+			}
+		}
+
+		const UINT64 rsdtAddress = ReadLittleEndian32(rsdp + 16);
+		const AcpiTableSearchResult result = FindAcpiTableInRoot(*bootInformation,
+			rsdtAddress, FALSE, signature, minimumTableSize, tableAddress);
+		return result == AcpiTableSearchResult::Found ? AcpiMadtStatus::Success
+			: result == AcpiTableSearchResult::Invalid ? AcpiMadtStatus::InvalidTable
+			: AcpiMadtStatus::NotFound;
 	}
 }
 
@@ -140,42 +187,32 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiMadt(
 {
 	if (bootInformation == nullptr || madtAddress == nullptr)
 		return AcpiMadtStatus::InvalidParameters;
-	if (!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, 20))
-		return AcpiMadtStatus::AcpiUnavailable;
+	return FindAcpiTableAddress(bootInformation, u8"APIC", MadtHeaderSize, madtAddress);
+}
 
-	const auto* rsdp = reinterpret_cast<const UINT8*>(
-		static_cast<UINTN>(bootInformation->AcpiRootPointer));
-	if (!HasSignature(rsdp, u8"RSD PTR ", 8) || !HasChecksum(rsdp, 20))
+Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiFadtCmosRtcPresence(
+	const BootInformation* bootInformation, BOOLEAN* cmosRtcDeclaredPresent)
+{
+	if (cmosRtcDeclaredPresent == nullptr)
+		return AcpiMadtStatus::InvalidParameters;
+
+	UINT64 fadtAddress = 0;
+	const AcpiMadtStatus findStatus = FindAcpiTableAddress(
+		bootInformation, u8"FACP", AcpiHeaderSize, &fadtAddress);
+	if (findStatus != AcpiMadtStatus::Success)
+		return findStatus;
+
+	const auto* fadt = reinterpret_cast<const UINT8*>(static_cast<UINTN>(fadtAddress));
+	if (fadt[8] < 2)
+		return AcpiMadtStatus::UnsupportedRevision;
+	const UINT32 fadtLength = ReadLittleEndian32(fadt + 4);
+	if (fadtLength < FadtIapcBootArchOffset + FadtIapcBootArchSize)
 		return AcpiMadtStatus::InvalidTable;
 
-	if (rsdp[15] >= 2)
-	{
-		if (!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, 24))
-			return AcpiMadtStatus::InvalidTable;
-		const UINT32 rsdpLength = ReadLittleEndian32(rsdp + 20);
-		if (rsdpLength < 36 || rsdpLength > MaximumRsdpSize ||
-			!IsAcpiRange(*bootInformation, bootInformation->AcpiRootPointer, rsdpLength) ||
-			!HasChecksum(rsdp, rsdpLength))
-			return AcpiMadtStatus::InvalidTable;
-
-		const UINT64 xsdtAddress = ReadLittleEndian64(rsdp + 24);
-		if (xsdtAddress != 0)
-		{
-			const MadtSearchResult result = FindMadtInRoot(*bootInformation,
-				xsdtAddress, TRUE, madtAddress);
-			if (result == MadtSearchResult::Found)
-				return AcpiMadtStatus::Success;
-			if (result == MadtSearchResult::Invalid)
-				return AcpiMadtStatus::InvalidTable;
-		}
-	}
-
-	const UINT64 rsdtAddress = ReadLittleEndian32(rsdp + 16);
-	const MadtSearchResult result = FindMadtInRoot(*bootInformation,
-		rsdtAddress, FALSE, madtAddress);
-	return result == MadtSearchResult::Found ? AcpiMadtStatus::Success
-		: result == MadtSearchResult::Invalid ? AcpiMadtStatus::InvalidTable
-		: AcpiMadtStatus::NotFound;
+	constexpr UINT16 CmosRtcNotPresent = 1u << 5;
+	const UINT16 bootArchitectureFlags = ReadLittleEndian16(fadt + FadtIapcBootArchOffset);
+	*cmosRtcDeclaredPresent = (bootArchitectureFlags & CmosRtcNotPresent) == 0;
+	return AcpiMadtStatus::Success;
 }
 
 Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicRegion(

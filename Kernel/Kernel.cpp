@@ -769,7 +769,7 @@ namespace kernel
 			WriteDiagnosticResult(console, u8"interrupt registry diagnostics",
 				g_interruptRegistryDiagnosticsPassed ? u8"PASS" : u8"FAIL");
 			g_exceptionDispatchDiagnosticsPassed =
-				Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console);
+				Kernel::System::Diagnostics::RunExceptionDispatchDiagnostics(console, bootInformation);
 			g_serialReceiveDiagnosticsPassed =
 				Kernel::System::Diagnostics::RunSerialReceiveDiagnostics(console, serialInitializationStatus);
 #if defined(KERNEL_ARCH_X64)

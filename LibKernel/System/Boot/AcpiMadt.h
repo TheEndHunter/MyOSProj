@@ -10,7 +10,8 @@ namespace Kernel::System::Boot
 		AcpiUnavailable,
 		NotFound,
 		InvalidParameters,
-		InvalidTable
+		InvalidTable,
+		UnsupportedRevision
 	};
 
 	struct AcpiGicV3Region
@@ -67,6 +68,8 @@ namespace Kernel::System::Boot
 	};
 
 	AcpiMadtStatus FindAcpiMadt(const BootInformation* bootInformation, UINT64* madtAddress);
+	AcpiMadtStatus FindAcpiFadtCmosRtcPresence(const BootInformation* bootInformation,
+		BOOLEAN* cmosRtcDeclaredPresent);
 	AcpiMadtStatus FindAcpiGicV3Region(const BootInformation* bootInformation,
 		AcpiGicV3Region* region);
 	AcpiMadtStatus FindAcpiGicRegion(const BootInformation* bootInformation, AcpiGicRegion* region);

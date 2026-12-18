@@ -1,6 +1,6 @@
 # Synthetic GIC register testing design
 
-**Status:** design only. No production register backend, GIC emulator, project wiring or kernel source was changed by this proposal.
+**Status:** approved design for the registered I14-I19 implementation assignments. No production register backend, GIC emulator, project wiring or kernel source is authorized or changed by this design document alone.
 
 ## Existing boundary and smallest useful seam
 
@@ -38,13 +38,15 @@ Synthetic tests cannot prove ARM64 exception-vector entry, real ICC system-regis
 
 ## Proposed independent implementation tasks
 
-These are design work packages only; no canonical IDs or manifest entries are assigned here.
+The approved canonical task mapping is:
 
-1. **Portable access seam:** isolate only the GIC register operations needed by existing policy, preserve the production ARM64 adapter and its fail-closed bounds/barrier behavior, and provide injectable access in diagnostic builds. No behavior change or x64 production GIC API.
-2. **Synthetic register model:** implement the small typed distributor/redistributor/CPU-interface model, capability fixtures and explicit unsupported-access behavior. This can proceed against the approved seam contract in parallel with test-vector review.
-3. **Capability and range conformance:** test revision decoding, INTID classes/limits, extended-bank selection and mapped bounds using independent architectural vectors.
-4. **Configuration and state conformance:** test priority, trigger, enable, pending/active behavior, masked/unmasked transitions and failure rollback.
-5. **Acknowledgment and lifecycle conformance:** test complete-token preservation, source-aware completion, spurious/stale IDs, deactivation and failure cleanup without freeing live state.
-6. **Cross-architecture integration:** wire the portable suite into both x64 and ARM64 test configurations, run the focused synthetic suite on each, then preserve the existing ARM64 GICv2/v3/v4 QemuRunner runtime workflow. Keep synthetic and live results separate in the manifest.
+1. **I14 — Portable access seam:** isolate only the GIC register operations needed by existing policy, preserve the production ARM64 adapter and its fail-closed bounds/barrier behavior, and provide injectable access in diagnostic builds. No behavior change or x64 production GIC API.
+2. **I15 — Synthetic register model:** implement the small typed distributor/redistributor/CPU-interface model, capability fixtures and explicit unsupported-access behavior.
+3. **I16 — Capability and range conformance:** test revision decoding, INTID classes/limits, extended-bank selection and mapped bounds using independent architectural vectors.
+4. **I17 — Configuration and state conformance:** test priority, trigger, enable, pending/active behavior, masked/unmasked transitions and failure rollback.
+5. **I18 — Acknowledgment and lifecycle conformance:** test complete-token preservation, source-aware completion, spurious/stale IDs, deactivation and failure cleanup without freeing live state.
+6. **I19 — Cross-architecture integration:** wire the portable suite into both x64 and ARM64 test configurations, run the focused synthetic suite on each, then preserve the existing ARM64 GICv2/v3/v4 QemuRunner runtime workflow. Keep synthetic and live results separate in the manifest.
+
+The original proposed IDs I11-I16 conflicted with existing canonical tasks I11-I13 and were therefore mapped to unused I14-I19. I14 uses only the existing I10 standard-physical-delivery capability implementation gate. These are verification follow-ups, not new implementation prerequisites for SER07 or I10; no task status or activation state is promoted by registration.
 
 Tasks 3–5 can be split after the seam and model contracts are reviewed; task 6 depends on them. None authorizes SER07 activation, SMP, user-mode execution or syscall entry.
