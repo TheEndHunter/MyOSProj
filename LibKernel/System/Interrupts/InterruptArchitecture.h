@@ -19,7 +19,8 @@ namespace Kernel::System::Interrupts
 		TimerCalibrationFailed,
 		InvalidTimerFrequency,
 		TimerCallbackAlreadyRegistered,
-		TimerCallbackNotRegistered
+	TimerCallbackNotRegistered,
+	RollbackFailed
 	};
 
 	enum class InterruptControllerType : UINT8
@@ -83,6 +84,7 @@ namespace Kernel::System::Interrupts
 	{
 	LegacyVector,
 	Msi,
+	IoApicGsi,
 	GicSpi,
 	GicPpi,
 	LocalTimer,
@@ -106,6 +108,15 @@ namespace Kernel::System::Interrupts
 		UINT32 ReadToken = 0;
 		UINT32 CompletedToken = 0;
 		UINT64 CompletionCount = 0;
+	};
+#endif
+
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+	struct X64IoApicInterruptSourceState
+	{
+		UINT32 HardwareId = 0;
+		UINT32 RedirectionLow = 0;
+		UINT32 RedirectionHigh = 0;
 	};
 #endif
 
@@ -199,10 +210,20 @@ namespace Kernel::System::Interrupts
 		// xAPIC MMIO and AHCI DMA currently rely on firmware-preserved identity mappings.
 		static InterruptArchitectureStatus Initialize(
 			const Kernel::System::Boot::BootInformation* bootInformation = nullptr);
+#if defined(KERNEL_ARCH_X64)
+		static InterruptArchitectureStatus InitializeX64IoApicRouting(
+			const Kernel::System::Boot::BootInformation* bootInformation);
+#endif
 		static InterruptArchitectureStatus GetPciMsiMessage(UINT8 vector, UINT64* messageAddress, UINT32* messageData);
 		static InterruptArchitectureStatus GetCurrentLocalApicId(UINT32* apicId);
 		static InterruptArchitectureStatus GetArm64GicCapabilities(Arm64GicCapabilities* capabilities);
 		static InterruptArchitectureStatus IsInterruptSourceSupported(UINT32 interruptId);
+		static InterruptArchitectureStatus IsInterruptSourceConfigured(UINT32 interruptId,
+			BOOLEAN* configured);
+		static InterruptArchitectureStatus IsInterruptSourceInFlight(UINT32 interruptId,
+			UINT8 vector, BOOLEAN* inFlight);
+		static InterruptArchitectureStatus ResolveLegacyInterruptSource(UINT8 legacyIrq,
+			UINT32* hardwareId, InterruptTriggerMode* trigger, InterruptPolarity* polarity);
 		static InterruptArchitectureStatus GenerateSelfDirectedSgi(UINT32 interruptId);
 		static VOID EnableInterrupts();
 		static VOID AcknowledgeInterrupt(UINT32 interruptId = 0, UINT32 acknowledgeToken = 0);
@@ -227,6 +248,14 @@ namespace Kernel::System::Interrupts
 			const Arm64GicInterruptSourceState& state);
 		static BOOLEAN GetGicSgiCompletionEvidenceForTesting(UINT32 interruptId,
 			Arm64GicSgiCompletionEvidence* evidence);
+#endif
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+		static InterruptArchitectureStatus VerifyX64IoApicRoutingForTesting(UINT32* failureStage,
+			UINT32* expectedValue, UINT32* observedValue);
+		static InterruptArchitectureStatus CaptureX64IoApicInterruptSourceStateForTesting(
+			UINT32 hardwareId, X64IoApicInterruptSourceState* state);
+		static InterruptArchitectureStatus RestoreX64IoApicInterruptSourceStateForTesting(
+			const X64IoApicInterruptSourceState& state);
 #endif
 		// x64-only, single-CPU boot-time timer; stop it outside interrupt handlers.
 		static InterruptArchitectureStatus StartPeriodicLocalTimer(UINT32 frequencyHz);

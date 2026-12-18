@@ -5,6 +5,9 @@ namespace
 	using Kernel::System::Boot::AcpiGicV3Region;
 	using Kernel::System::Boot::AcpiGicRegion;
 	using Kernel::System::Boot::AcpiGicVersion;
+	using Kernel::System::Boot::AcpiIoApicConfiguration;
+	using Kernel::System::Boot::AcpiIoApicDescriptor;
+	using Kernel::System::Boot::AcpiInterruptSourceOverride;
 	using Kernel::System::Boot::AcpiMadtStatus;
 	using Kernel::System::Boot::BootInformation;
 	using Kernel::System::Boot::MemoryRegion;
@@ -26,6 +29,12 @@ namespace
 			(static_cast<UINT32>(bytes[1]) << 8) |
 			(static_cast<UINT32>(bytes[2]) << 16) |
 			(static_cast<UINT32>(bytes[3]) << 24);
+	}
+
+	UINT16 ReadLittleEndian16(const UINT8* bytes)
+	{
+		return static_cast<UINT16>(bytes[0]) |
+			(static_cast<UINT16>(bytes[1]) << 8);
 	}
 
 	UINT64 ReadLittleEndian64(const UINT8* bytes)
@@ -270,5 +279,76 @@ Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiGicV3Region(
 		return AcpiMadtStatus::NotFound;
 	*region = { candidate.DistributorBase, candidate.DistributorSize,
 		candidate.RedistributorBase, candidate.RedistributorSize };
+	return AcpiMadtStatus::Success;
+}
+
+Kernel::System::Boot::AcpiMadtStatus Kernel::System::Boot::FindAcpiIoApicConfiguration(
+	const BootInformation* bootInformation,
+	Kernel::System::Boot::AcpiIoApicConfiguration* configuration)
+{
+	if (configuration == nullptr)
+		return AcpiMadtStatus::InvalidParameters;
+
+	UINT64 madtAddress = 0;
+	const AcpiMadtStatus madtStatus = FindAcpiMadt(bootInformation, &madtAddress);
+	if (madtStatus != AcpiMadtStatus::Success)
+		return madtStatus;
+
+	const auto* madt = reinterpret_cast<const UINT8*>(static_cast<UINTN>(madtAddress));
+	const UINT32 madtLength = ReadLittleEndian32(madt + 4);
+	AcpiIoApicConfiguration candidate{};
+	for (UINTN offset = MadtHeaderSize; offset < madtLength;)
+	{
+		if (madtLength - offset < 2)
+			return AcpiMadtStatus::InvalidTable;
+		const UINT8 type = madt[offset];
+		const UINT8 length = madt[offset + 1];
+		if (length < 2 || length > madtLength - offset)
+			return AcpiMadtStatus::InvalidTable;
+
+		if (type == 1)
+		{
+			if (length < 12 || candidate.IoApicCount == MaximumAcpiIoApicCount)
+				return AcpiMadtStatus::InvalidTable;
+			AcpiIoApicDescriptor ioApic{};
+			ioApic.Id = madt[offset + 2];
+			ioApic.MmioAddress = ReadLittleEndian32(madt + offset + 4);
+			ioApic.GlobalSystemInterruptBase = ReadLittleEndian32(madt + offset + 8);
+			if (ioApic.MmioAddress == 0 || (ioApic.MmioAddress & 0xFFFu) != 0)
+				return AcpiMadtStatus::InvalidTable;
+			for (UINTN index = 0; index < candidate.IoApicCount; ++index)
+				if (candidate.IoApics[index].Id == ioApic.Id ||
+					candidate.IoApics[index].MmioAddress == ioApic.MmioAddress ||
+					candidate.IoApics[index].GlobalSystemInterruptBase ==
+						ioApic.GlobalSystemInterruptBase)
+					return AcpiMadtStatus::InvalidTable;
+			candidate.IoApics[candidate.IoApicCount++] = ioApic;
+		}
+		else if (type == 2)
+		{
+			if (length < 10 || candidate.OverrideCount == MaximumAcpiInterruptSourceOverrideCount)
+				return AcpiMadtStatus::InvalidTable;
+			AcpiInterruptSourceOverride overrideEntry{};
+			overrideEntry.Bus = madt[offset + 2];
+			overrideEntry.Source = madt[offset + 3];
+			overrideEntry.GlobalSystemInterrupt = ReadLittleEndian32(madt + offset + 4);
+			overrideEntry.Flags = ReadLittleEndian16(madt + offset + 8);
+			const UINT16 polarity = overrideEntry.Flags & 0x3;
+			const UINT16 trigger = (overrideEntry.Flags >> 2) & 0x3;
+			if ((overrideEntry.Flags & 0xFFF0) != 0 || polarity == 2 || trigger == 2)
+				return AcpiMadtStatus::InvalidTable;
+			for (UINTN index = 0; index < candidate.OverrideCount; ++index)
+				if (candidate.Overrides[index].Bus == overrideEntry.Bus &&
+					candidate.Overrides[index].Source == overrideEntry.Source)
+					return AcpiMadtStatus::InvalidTable;
+			candidate.Overrides[candidate.OverrideCount++] = overrideEntry;
+		}
+
+		offset += length;
+	}
+
+	if (candidate.IoApicCount == 0)
+		return AcpiMadtStatus::NotFound;
+	*configuration = candidate;
 	return AcpiMadtStatus::Success;
 }

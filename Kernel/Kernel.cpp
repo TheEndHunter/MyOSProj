@@ -566,6 +566,18 @@ namespace kernel
 #endif
 		if (virtualMemoryStatus == Kernel::Memory::VirtualMemoryStatus::Success)
 		{
+	#if defined(KERNEL_ARCH_X64)
+			const auto ioApicRoutingStatus =
+				Kernel::System::Interrupts::InterruptArchitecture::InitializeX64IoApicRouting(
+					bootInformation);
+			if (ioApicRoutingStatus !=
+				Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+			{
+				console.Write(u8"[KINFO] x64 IOAPIC routing unavailable (status ");
+				WriteDecimal(console, static_cast<UINTN>(ioApicRoutingStatus));
+				console.Write(u8").\r\n");
+			}
+	#endif
 			const auto kernelClockStatus = Kernel::Startup::InitializeKernelClock(bootInformation);
 #if defined(KERNEL_ARCH_X64)
 			const auto timerStatus = Kernel::Startup::StartPeriodicLocalTimer(100);

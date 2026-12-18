@@ -19,7 +19,9 @@ namespace Kernel::System::Interrupts
 		ReservedVector,
 		InvalidExecutionContext,
 		SourceAlreadyRegistered,
-		NoVectorAvailable
+		NoVectorAvailable,
+		SourceMaskFailed,
+		SourceInFlight
 	};
 
 	using InterruptHandler = void (*)(UINTN vector, VOID_PTR interruptFrame, VOID_PTR context);
@@ -39,6 +41,9 @@ namespace Kernel::System::Interrupts
 		static InterruptStatus Dispatch(UINTN vector, VOID_PTR interruptFrame);
 		static BOOLEAN FindVectorForHardwareSource(UINT32 hardwareId, UINTN* vector);
 		static BOOLEAN GetSourceDescriptor(UINTN vector, InterruptSourceDescriptor* source);
+		static InterruptStatus AcquireSourceForDispatch(UINTN vector,
+			InterruptSourceDescriptor* source);
+		static InterruptStatus ReleaseSourceForDispatch(UINTN vector);
 		static VOID RecordUnhandledHardwareInterrupt();
 		static UINT64 GetUnhandledHardwareInterruptCount();
 	};

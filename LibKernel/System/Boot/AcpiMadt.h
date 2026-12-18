@@ -21,6 +21,32 @@ namespace Kernel::System::Boot
 		UINT64 RedistributorSize;
 	};
 
+	inline constexpr UINTN MaximumAcpiIoApicCount = 16;
+	inline constexpr UINTN MaximumAcpiInterruptSourceOverrideCount = 32;
+
+	struct AcpiIoApicDescriptor
+	{
+		UINT8 Id = 0;
+		UINT32 MmioAddress = 0;
+		UINT32 GlobalSystemInterruptBase = 0;
+	};
+
+	struct AcpiInterruptSourceOverride
+	{
+		UINT8 Bus = 0;
+		UINT8 Source = 0;
+		UINT32 GlobalSystemInterrupt = 0;
+		UINT16 Flags = 0;
+	};
+
+	struct AcpiIoApicConfiguration
+	{
+		AcpiIoApicDescriptor IoApics[MaximumAcpiIoApicCount]{};
+		UINTN IoApicCount = 0;
+		AcpiInterruptSourceOverride Overrides[MaximumAcpiInterruptSourceOverrideCount]{};
+		UINTN OverrideCount = 0;
+	};
+
 	enum class AcpiGicVersion : UINT8
 	{
 		Unknown = 0,
@@ -44,4 +70,6 @@ namespace Kernel::System::Boot
 	AcpiMadtStatus FindAcpiGicV3Region(const BootInformation* bootInformation,
 		AcpiGicV3Region* region);
 	AcpiMadtStatus FindAcpiGicRegion(const BootInformation* bootInformation, AcpiGicRegion* region);
+	AcpiMadtStatus FindAcpiIoApicConfiguration(const BootInformation* bootInformation,
+		AcpiIoApicConfiguration* configuration);
 }

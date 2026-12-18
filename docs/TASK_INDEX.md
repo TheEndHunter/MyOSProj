@@ -107,7 +107,7 @@ Pinned baseline `91232f6cdc160c54bfc637d217c10fdc7fe4d409`. 187 assigned tasks; 
 | 10 | [SER13 — Bounded kernel command dispatcher](Tasks/SER13-bounded-kernel-command-dispatcher.md) | SER11, SER12 | Not started |
 | 10 | [I12 — ARM64 GIC LPI and ITS delivery](Tasks/I12-arm64-gic-lpi-and-its-delivery.md) | I02, I09, I10 | Not started |
 | 10 | [I13 — ARM64 GIC virtual interrupt delivery](Tasks/I13-arm64-gic-virtual-interrupt-delivery.md) | I05, I09, I10 | Not started |
-| 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Not started; prerequisite gates pass, implementation eligibility pending review, activation disabled |
+| 10 | [SER07 — Core external interrupt routing](Tasks/SER07-core-external-interrupt-routing.md) | I02, I05, I10 | Verification required; x64/ARM64 implementation and partial runtime evidence recorded, activation disabled |
 | 11 | [D13 — Dependency graph and interface broker](Tasks/D13-dependency-graph-and-interface-broker.md) | D12 | Verify |
 | 11 | [D14 — Device registry and resource assignment](Tasks/D14-device-registry-and-resource-assignment.md) | D09, D12, F01 | Verify |
 | 11 | [H03 — Map, borrow and revoke shared memory](Tasks/H03-map-borrow-and-revoke-shared-memory.md) | H02, M05, O05 | Verify |

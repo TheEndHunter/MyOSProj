@@ -1,10 +1,11 @@
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
+#include <System/Boot/AcpiMadt.h>
 #include <System/Processes/ThreadManager.h>
+#include <System/Synchronization/IrqSpinLock.h>
 #include <System/Synchronization/Preemption.h>
 
 #if defined(KERNEL_ARCH_ARM64)
-#include <System/Boot/AcpiMadt.h>
 #include <System/Boot/DeviceTree.h>
 #include <System/IO/KernelSerial.h>
 #include <System/Memory/VirtualMemoryManager.h>
@@ -113,6 +114,50 @@ namespace
 #if defined(KERNEL_ARCH_X64)
 	constexpr UINTN LocalTimerVector =
 		Kernel::System::Interrupts::LocalTimerInterruptVector;
+	constexpr UINTN IoApicMaximumRedirectionEntries = 120;
+	constexpr UINTN IoApicConfiguredBitmapWords =
+		(IoApicMaximumRedirectionEntries + 63) / 64;
+	constexpr UINT32 IoApicVersionRegister = 1;
+	constexpr UINT32 IoApicRedirectionTableBase = 0x10;
+	constexpr UINT32 IoApicRedirectionMask = 1u << 16;
+	constexpr UINT32 IoApicRedirectionDeliveryModeMask = 7u << 8;
+	constexpr UINT32 IoApicRedirectionDestinationModeMask = 1u << 11;
+	constexpr UINT32 IoApicRedirectionPolarityLow = 1u << 13;
+	constexpr UINT32 IoApicRedirectionLevelTriggered = 1u << 15;
+	constexpr UINT32 IoApicRedirectionWritableLowMask =
+		0xFFu | IoApicRedirectionDeliveryModeMask | IoApicRedirectionDestinationModeMask |
+		IoApicRedirectionPolarityLow | IoApicRedirectionLevelTriggered | IoApicRedirectionMask;
+	struct IoApicController
+	{
+		Kernel::Memory::KernelVirtualRange Mapping{};
+		volatile UINT32* Registers = nullptr;
+		UINT64 GsiBase = 0;
+		UINT64 GsiLimitExclusive = 0;
+		UINT32 RedirectionCount = 0;
+		UINT8 Id = 0;
+		BOOLEAN Mapped = FALSE;
+		UINT64 Configured[IoApicConfiguredBitmapWords]{};
+	};
+#if defined(_DEBUG)
+	struct IoApicTestRegisterModel
+	{
+		UINT32 Registers[256]{};
+		UINT8 CorruptReadRegister = 0xFF;
+		UINT32 CorruptReadSkip = 0;
+		UINT32 CorruptReadCount = 0;
+	};
+	IoApicController* IoApicTestController = nullptr;
+	IoApicTestRegisterModel* IoApicTestRegisters = nullptr;
+	void IoApicTestInterruptHandler(UINTN, VOID_PTR, VOID_PTR)
+	{}
+#endif
+	IoApicController IoApics[Kernel::System::Boot::MaximumAcpiIoApicCount]{};
+	Kernel::System::Boot::AcpiIoApicConfiguration IoApicFirmwareConfiguration{};
+	UINTN IoApicCount = 0;
+	Kernel::System::Interrupts::InterruptArchitectureStatus IoApicRoutingStatus =
+		Kernel::System::Interrupts::InterruptArchitectureStatus::UnsupportedArchitecture;
+	BOOLEAN IoApicRoutingInitializationAttempted = FALSE;
+	Kernel::System::Synchronization::SpinLock IoApicRegisterLock;
 	volatile UINT64 LocalTimerTicks = 0;
 	BOOLEAN LocalTimerRunning = FALSE;
 	Kernel::System::Interrupts::LocalTimerCallback TimerCallback = nullptr;
@@ -141,6 +186,244 @@ namespace
 			WriteModelSpecificRegister(0x800 + offset / 16, value);
 		else
 			LocalApic[offset / sizeof(UINT32)] = value;
+	}
+
+	UINT32 ReadIoApicRegister(IoApicController& controller, UINT8 registerIndex)
+	{
+#if defined(_DEBUG)
+		if (&controller == IoApicTestController && IoApicTestRegisters != nullptr)
+		{
+			const UINT32 value = IoApicTestRegisters->Registers[registerIndex];
+			if (registerIndex == IoApicTestRegisters->CorruptReadRegister &&
+				IoApicTestRegisters->CorruptReadSkip != 0)
+				--IoApicTestRegisters->CorruptReadSkip;
+			else if (registerIndex == IoApicTestRegisters->CorruptReadRegister &&
+				IoApicTestRegisters->CorruptReadCount != 0)
+			{
+				--IoApicTestRegisters->CorruptReadCount;
+				return value ^ 1u;
+			}
+			return value;
+		}
+#endif
+		controller.Registers[0] = registerIndex;
+		return controller.Registers[4];
+	}
+
+	void WriteIoApicRegister(IoApicController& controller, UINT8 registerIndex, UINT32 value)
+	{
+#if defined(_DEBUG)
+		if (&controller == IoApicTestController && IoApicTestRegisters != nullptr)
+		{
+			IoApicTestRegisters->Registers[registerIndex] = value;
+			return;
+		}
+#endif
+		controller.Registers[0] = registerIndex;
+		controller.Registers[4] = value;
+	}
+
+	BOOLEAN FindIoApicForGsi(UINT32 hardwareId, IoApicController** controller, UINT32* pin)
+	{
+		if (controller == nullptr || pin == nullptr)
+			return FALSE;
+#if defined(_DEBUG)
+		if (IoApicTestController != nullptr)
+		{
+			if (hardwareId < IoApicTestController->GsiBase ||
+				hardwareId >= IoApicTestController->GsiLimitExclusive)
+				return FALSE;
+			*controller = IoApicTestController;
+			*pin = hardwareId - static_cast<UINT32>(IoApicTestController->GsiBase);
+			return TRUE;
+		}
+#endif
+		IoApicController* match = nullptr;
+		for (UINTN index = 0; index < IoApicCount; ++index)
+		{
+			IoApicController& candidate = IoApics[index];
+			if (hardwareId < candidate.GsiBase || hardwareId >= candidate.GsiLimitExclusive)
+				continue;
+			if (match != nullptr)
+				return FALSE;
+			match = &candidate;
+		}
+		if (match == nullptr)
+			return FALSE;
+		*controller = match;
+		*pin = hardwareId - static_cast<UINT32>(match->GsiBase);
+		return TRUE;
+	}
+
+	BOOLEAN IsIoApicPinConfigured(const IoApicController& controller, UINT32 pin)
+	{
+		return pin < controller.RedirectionCount &&
+			(controller.Configured[pin / 64] & (1ull << (pin % 64))) != 0;
+	}
+
+	void MarkIoApicPinConfigured(IoApicController& controller, UINT32 pin)
+	{
+		controller.Configured[pin / 64] |= 1ull << (pin % 64);
+	}
+
+	BOOLEAN IsRegisteredIoApicSource(UINT32 hardwareId, UINT8 vector,
+		Kernel::System::Interrupts::InterruptSourceDescriptor* registeredSource)
+	{
+		using namespace Kernel::System::Interrupts;
+		UINTN registeredVector = 0;
+		InterruptSourceDescriptor source{};
+		if (!InterruptDispatcher::FindVectorForHardwareSource(hardwareId, &registeredVector) ||
+			registeredVector != vector ||
+			!InterruptDispatcher::GetSourceDescriptor(registeredVector, &source) ||
+			source.Delivery != InterruptDeliveryType::IoApicGsi ||
+			source.Controller != InterruptArchitecture::GetControllerType() ||
+			!source.Maskable)
+			return FALSE;
+		if (registeredSource != nullptr)
+			*registeredSource = source;
+		return TRUE;
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus ReleaseIoApicMappings(UINTN count)
+	{
+		using namespace Kernel::Memory;
+		BOOLEAN cleanupFailed = FALSE;
+		while (count != 0)
+		{
+			IoApicController& controller = IoApics[--count];
+			if (controller.Mapping.IsValid())
+			{
+				if (controller.Mapped &&
+					VirtualMemoryManager::UnmapKernelPage(controller.Mapping, 0) !=
+						VirtualMemoryStatus::Success)
+					cleanupFailed = TRUE;
+				if (VirtualMemoryManager::ReleaseKernelVirtualRange(controller.Mapping) !=
+					VirtualMemoryStatus::Success)
+					cleanupFailed = TRUE;
+			}
+			controller.Registers = nullptr;
+			controller.Mapped = FALSE;
+			controller.GsiBase = 0;
+			controller.GsiLimitExclusive = 0;
+			controller.RedirectionCount = 0;
+			controller.Id = 0;
+			for (UINTN word = 0; word < IoApicConfiguredBitmapWords; ++word)
+				controller.Configured[word] = 0;
+		}
+		IoApicCount = 0;
+		return cleanupFailed
+			? Kernel::System::Interrupts::InterruptArchitectureStatus::LoadFailed
+			: Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	}
+
+	Kernel::System::Interrupts::InterruptArchitectureStatus InitializeIoApics(
+		const Kernel::System::Boot::BootInformation* bootInformation)
+	{
+		using namespace Kernel::Memory;
+		using namespace Kernel::System::Boot;
+		using Kernel::System::Interrupts::InterruptArchitectureStatus;
+		if (bootInformation == nullptr)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		IoApicCount = 0;
+
+		AcpiIoApicConfiguration firmwareConfiguration{};
+		const AcpiMadtStatus discoveryStatus =
+			FindAcpiIoApicConfiguration(bootInformation, &firmwareConfiguration);
+		if (discoveryStatus == AcpiMadtStatus::NotFound ||
+			discoveryStatus == AcpiMadtStatus::AcpiUnavailable)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (discoveryStatus != AcpiMadtStatus::Success || firmwareConfiguration.IoApicCount == 0)
+			return InterruptArchitectureStatus::LoadFailed;
+
+		for (UINTN index = 0; index < firmwareConfiguration.IoApicCount; ++index)
+		{
+			IoApicController& controller = IoApics[index];
+			const AcpiIoApicDescriptor& descriptor = firmwareConfiguration.IoApics[index];
+			if (VirtualMemoryManager::ReserveKernelVirtualRange(1, controller.Mapping) !=
+				VirtualMemoryStatus::Success)
+			{
+				IoApicRoutingStatus = InterruptArchitectureStatus::LoadFailed;
+				return ReleaseIoApicMappings(index + 1) == InterruptArchitectureStatus::Success
+					? IoApicRoutingStatus : InterruptArchitectureStatus::LoadFailed;
+			}
+			if (VirtualMemoryManager::MapKernelPage(controller.Mapping, 0,
+				descriptor.MmioAddress, PagePermissions::Writable,
+				KernelPageMemoryType::Device) != VirtualMemoryStatus::Success)
+			{
+				IoApicRoutingStatus = InterruptArchitectureStatus::LoadFailed;
+				return ReleaseIoApicMappings(index + 1) == InterruptArchitectureStatus::Success
+					? IoApicRoutingStatus : InterruptArchitectureStatus::LoadFailed;
+			}
+			controller.Mapped = TRUE;
+
+			controller.Registers = reinterpret_cast<volatile UINT32*>(static_cast<UINTN>(
+				controller.Mapping.GetUsableBaseAddress()));
+			controller.Id = descriptor.Id;
+			controller.GsiBase = descriptor.GlobalSystemInterruptBase;
+			const UINT32 version = ReadIoApicRegister(controller, IoApicVersionRegister);
+			const UINT32 ioApicId = (ReadIoApicRegister(controller, 0) >> 24) & 0x0F;
+			controller.RedirectionCount = ((version >> 16) & 0xFFu) + 1;
+			if ((version & 0xFFu) < 0x10 || (ioApicId != (descriptor.Id & 0x0F)) ||
+				controller.RedirectionCount == 0 ||
+				controller.RedirectionCount > IoApicMaximumRedirectionEntries ||
+				controller.GsiBase > (static_cast<UINT64>(0xFFFFFFFFu) + 1) -
+					controller.RedirectionCount)
+			{
+				IoApicRoutingStatus = InterruptArchitectureStatus::LoadFailed;
+				return ReleaseIoApicMappings(index + 1) == InterruptArchitectureStatus::Success
+					? IoApicRoutingStatus : InterruptArchitectureStatus::LoadFailed;
+			}
+			controller.GsiLimitExclusive = controller.GsiBase + controller.RedirectionCount;
+			for (UINTN previous = 0; previous < index; ++previous)
+				if (controller.GsiBase < IoApics[previous].GsiLimitExclusive &&
+					IoApics[previous].GsiBase < controller.GsiLimitExclusive)
+				{
+					IoApicRoutingStatus = InterruptArchitectureStatus::LoadFailed;
+					return ReleaseIoApicMappings(index + 1) == InterruptArchitectureStatus::Success
+						? IoApicRoutingStatus : InterruptArchitectureStatus::LoadFailed;
+				}
+		}
+
+		IoApicCount = firmwareConfiguration.IoApicCount;
+		for (UINTN index = 0; index < firmwareConfiguration.OverrideCount; ++index)
+		{
+			const AcpiInterruptSourceOverride& overrideEntry = firmwareConfiguration.Overrides[index];
+			if (overrideEntry.Bus == 0 && overrideEntry.Source < 16)
+			{
+				IoApicController* controller = nullptr;
+				UINT32 pin = 0;
+				if (!FindIoApicForGsi(overrideEntry.GlobalSystemInterrupt, &controller, &pin))
+				{
+					IoApicRoutingStatus = InterruptArchitectureStatus::LoadFailed;
+					return ReleaseIoApicMappings(firmwareConfiguration.IoApicCount) ==
+						InterruptArchitectureStatus::Success
+						? IoApicRoutingStatus : InterruptArchitectureStatus::LoadFailed;
+				}
+			}
+		}
+		IoApicFirmwareConfiguration = firmwareConfiguration;
+		IoApicCount = firmwareConfiguration.IoApicCount;
+		return InterruptArchitectureStatus::Success;
+	}
+
+	UINT32 ReadIoApicRedirectionLow(IoApicController& controller, UINT32 pin)
+	{
+		const UINT32 registerIndex = IoApicRedirectionTableBase + pin * 2;
+		return ReadIoApicRegister(controller, static_cast<UINT8>(registerIndex));
+	}
+
+	UINT32 ReadIoApicRedirectionHigh(IoApicController& controller, UINT32 pin)
+	{
+		const UINT32 registerIndex = IoApicRedirectionTableBase + pin * 2 + 1;
+		return ReadIoApicRegister(controller, static_cast<UINT8>(registerIndex));
+	}
+
+	void WriteIoApicRedirection(IoApicController& controller, UINT32 pin,
+		UINT32 low, UINT32 high)
+	{
+		const UINT32 registerIndex = IoApicRedirectionTableBase + pin * 2;
+		WriteIoApicRegister(controller, static_cast<UINT8>(registerIndex + 1), high);
+		WriteIoApicRegister(controller, static_cast<UINT8>(registerIndex), low);
 	}
 
 	void SetGate(UINTN vector, UINTN address, UINT16 selector, UINT8 istIndex = 0,
@@ -184,6 +467,8 @@ namespace
 	constexpr UINT64 GicRedistributorControlOffset = 0x0;
 	constexpr UINT64 GicDistributorControlOffset = 0x0;
 	constexpr UINT64 GicDistributorTypeOffset = 0x4;
+	constexpr UINT64 GicV2DistributorTargetsOffset = 0x800;
+	constexpr UINT64 GicDistributorRouteOffset = 0x6100;
 	constexpr UINT64 GicDistributorDisableSpiOffset = 0x180;
 	constexpr UINT64 GicDistributorPeripheralId2Offset = 0xFFE8;
 	constexpr UINT64 GicDistributorExtendedSpiGroupOffset = 0x1000;
@@ -242,6 +527,10 @@ namespace
 	UINT64 GicRedistributorFrameBaseAddress = 0;
 	UINT64 GicRedistributorFrameMappedSize = 0;
 	UINT32 GicInterruptCount = 0;
+	UINT64 GicBspAffinityRoute = 0;
+	BOOLEAN GicBspAffinityValid = FALSE;
+	UINT8 GicV2BspTargetMask = 0;
+	BOOLEAN GicV2SingleInterfaceTargetFallback = FALSE;
 	Kernel::System::Interrupts::Arm64GicCapabilities GicCapabilities{};
 	UINT8 GicSupportedIntidBitmap[GicSupportedIntidBitmapSize]{};
 	UINT8 GicConfiguredIntidBitmap[GicSupportedIntidBitmapSize]{};
@@ -284,6 +573,13 @@ namespace
 		Kernel::System::KernelSerial::Write(message, length);
 	}
 
+	void WriteArm64GicInitializationHexByte(UINT8 value)
+	{
+		static constexpr CHAR8 digits[] = u8"0123456789ABCDEF";
+		const CHAR8 output[] = { digits[value >> 4], digits[value & 0x0F] };
+		Kernel::System::KernelSerial::Write(output, sizeof(output));
+	}
+
 	BOOLEAN IsIdentityMapped(UINT64 address)
 	{
 		UINT64 physicalAddress = 0;
@@ -310,6 +606,7 @@ namespace
 		volatile UINT32* Disable;
 		volatile UINT32* Configuration;
 		volatile UINT8* Priority;
+		volatile UINT64* Route;
 		UINT32 BitMask;
 		UINT32 ConfigurationEdgeMask;
 	};
@@ -388,6 +685,16 @@ namespace
 		if (!IsIdentityMappedRange(baseAddress, regionSize, offset, sizeof(UINT8)))
 			return nullptr;
 		return reinterpret_cast<volatile UINT8*>(static_cast<UINTN>(baseAddress + offset));
+	}
+
+	volatile UINT64* GetGicMmio64(UINT64 offset)
+	{
+		if ((offset & (sizeof(UINT64) - 1)) != 0 ||
+			!IsIdentityMappedRange(GicDistributorBaseAddress, GicDistributorRegionSize,
+				offset, sizeof(UINT64)))
+			return nullptr;
+		return reinterpret_cast<volatile UINT64*>(
+			static_cast<UINTN>(GicDistributorBaseAddress + offset));
 	}
 
 	BOOLEAN TryGetGicSourceRegisters(UINT32 interruptId, GicSourceRegisters* registers)
@@ -470,6 +777,11 @@ namespace
 		registers->Disable = GetGicMmio32(redistributor, disableRegisterOffset);
 		registers->Configuration = GetGicMmio32(redistributor, configurationRegisterOffset);
 		registers->Priority = GetGicMmio8(redistributor, priorityOffset);
+		registers->Route = !redistributor && interruptId >= GicStandardSpiFirst &&
+			interruptId < GicStandardSpiLimitExclusive
+			? GetGicMmio64(GicDistributorRouteOffset +
+				static_cast<UINT64>(interruptId - GicStandardSpiFirst) * sizeof(UINT64))
+			: nullptr;
 		registers->BitMask = 1U << (relativeId % 32);
 		registers->ConfigurationEdgeMask = 1U << configurationShift;
 		return registers->Group != nullptr && registers->Enable != nullptr &&
@@ -647,8 +959,16 @@ namespace Kernel::System::Interrupts
 		const Kernel::System::Boot::BootInformation* bootInformation)
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
+#if !defined(KERNEL_ARCH_X64)
 		(void)bootInformation;
+#endif
 		if (Initialized) return InterruptArchitectureStatus::AlreadyInitialized;
+	#if defined(KERNEL_ARCH_X64)
+		IoApicCount = 0;
+		IoApicFirmwareConfiguration = {};
+		IoApicRoutingStatus = InterruptArchitectureStatus::UnsupportedArchitecture;
+		IoApicRoutingInitializationAttempted = FALSE;
+	#endif
 
 		const UINT16 codeSegment = ReadCurrentCodeSegment();
 #if defined(KERNEL_ARCH_X64)
@@ -719,7 +1039,6 @@ namespace Kernel::System::Interrupts
 		WriteApicRegister(0x370, 1U << 16);
 		WriteApicRegister(0xF0, (1U << 8) | 0xFF);
 		WriteApicRegister(0xB0, 0);
-
 		const IdtRegister idtr = { static_cast<UINT16>(sizeof(Idt) - 1), reinterpret_cast<UINTN>(Idt) };
 		LoadInterruptDescriptorTable(&idtr);
 		Initialized = TRUE;
@@ -736,6 +1055,10 @@ namespace Kernel::System::Interrupts
 		GicRedistributorFrameBaseAddress = 0;
 		GicRedistributorFrameMappedSize = 0;
 		GicInterruptCount = 0;
+		GicBspAffinityRoute = 0;
+		GicBspAffinityValid = FALSE;
+		GicV2BspTargetMask = 0;
+		GicV2SingleInterfaceTargetFallback = FALSE;
 		GicCapabilities = {};
 		for (UINTN index = 0; index < GicSupportedIntidBitmapSize; ++index)
 		{
@@ -883,6 +1206,66 @@ namespace Kernel::System::Interrupts
 			GicCapabilities.SecurityExtensionsEnabled = (distributorType & (1u << 10)) != 0;
 			GicCapabilities.StandardSpiLimitExclusive = GicInterruptCount <
 				GicStandardSpiLimitExclusive ? GicInterruptCount : GicStandardSpiLimitExclusive;
+			GicV2SingleInterfaceTargetFallback = FALSE;
+			UINT8 bspTargetMask = 0;
+			UINT8 firstTargetMask = 0;
+			UINT8 conflictingTargetMask = 0;
+			UINT32 conflictingTargetId = 0;
+			BOOLEAN targetMaskAmbiguous = FALSE;
+			for (UINT32 targetId = 0; targetId < 32; ++targetId)
+			{
+				volatile UINT8* target = GetGicMmio8(FALSE,
+					GicV2DistributorTargetsOffset + targetId);
+				if (target == nullptr)
+				{
+					targetMaskAmbiguous = TRUE;
+					break;
+				}
+				const UINT8 targetMask = *target;
+				if (targetId == 0)
+					firstTargetMask = targetMask;
+				if (targetMask == 0)
+					continue;
+				if ((targetMask & (targetMask - 1)) != 0 ||
+					(bspTargetMask != 0 && bspTargetMask != targetMask))
+				{
+					conflictingTargetMask = targetMask;
+					conflictingTargetId = targetId;
+					targetMaskAmbiguous = TRUE;
+					break;
+				}
+				bspTargetMask = targetMask;
+			}
+			if (bspTargetMask == 0 && !targetMaskAmbiguous &&
+				((distributorType >> 5) & 0x7u) == 0)
+			{
+				// A single-interface GICv2 routes SPIs to its sole CPU when ITARGETSR is RAZ/WI.
+				bspTargetMask = 1;
+				GicV2SingleInterfaceTargetFallback = TRUE;
+				WriteArm64GicInitializationDiagnostic(
+					u8"[ARM64 GIC] GICD_ITARGETSR reads RAZ; GICD_TYPER confirms one CPU interface\r\n");
+			}
+			if (bspTargetMask == 0 || targetMaskAmbiguous)
+			{
+				WriteArm64GicInitializationDiagnostic(
+					u8"[ARM64 GIC] GICv2 BSP target mask unavailable: first=0x");
+				WriteArm64GicInitializationHexByte(firstTargetMask);
+				WriteArm64GicInitializationDiagnostic(u8" selected=0x");
+				WriteArm64GicInitializationHexByte(bspTargetMask);
+				if (targetMaskAmbiguous)
+				{
+					WriteArm64GicInitializationDiagnostic(u8" conflict-id=0x");
+					WriteArm64GicInitializationHexByte(static_cast<UINT8>(conflictingTargetId));
+					WriteArm64GicInitializationDiagnostic(u8" conflict-mask=0x");
+					WriteArm64GicInitializationHexByte(conflictingTargetMask);
+				}
+				WriteArm64GicInitializationDiagnostic(u8"\r\n");
+				GicDistributor = nullptr;
+				GicCpuInterface = nullptr;
+				RestoreCpuInterrupts(flags);
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			}
+			GicV2BspTargetMask = bspTargetMask;
 			GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] = 0;
 			for (UINT32 block = 0; block < distributorLineBlocks; ++block)
 				GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + block] = 0xFFFFFFFF;
@@ -948,6 +1331,8 @@ namespace Kernel::System::Interrupts
 			(GicDistributor[GicDistributorControlOffset / sizeof(UINT32)] &
 				GicDistributorDisableSecurity) == 0;
 			const UINT64 mpidr = Arm64ReadMpidr();
+			GicBspAffinityRoute = mpidr & 0x000000FF00FFFFFFULL;
+			GicBspAffinityValid = TRUE;
 			const UINT32 processorAffinity = static_cast<UINT32>(
 				(((mpidr >> 8) & 0xFF000000ULL) | (mpidr & 0x00FFFFFFULL)));
 			UINT64 redistributorOffset = 0;
@@ -1170,6 +1555,314 @@ namespace Kernel::System::Interrupts
 #endif
 	}
 
+#if defined(KERNEL_ARCH_X64)
+	InterruptArchitectureStatus InterruptArchitecture::InitializeX64IoApicRouting(
+		const Kernel::System::Boot::BootInformation* bootInformation)
+	{
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingInitializationAttempted)
+			return IoApicRoutingStatus;
+		IoApicRoutingInitializationAttempted = TRUE;
+		IoApicRoutingStatus = InitializeIoApics(bootInformation);
+		return IoApicRoutingStatus;
+	}
+
+#if defined(_DEBUG)
+	InterruptArchitectureStatus InterruptArchitecture::CaptureX64IoApicInterruptSourceStateForTesting(
+		UINT32 hardwareId, X64IoApicInterruptSourceState* state)
+	{
+		if (state == nullptr || !Initialized || IoApicRoutingStatus !=
+			InterruptArchitectureStatus::Success ||
+			!Kernel::System::Synchronization::Preemption::CanBlock())
+			return InterruptArchitectureStatus::InvalidParameters;
+		UINTN registeredVector = 0;
+		if (InterruptDispatcher::FindVectorForHardwareSource(hardwareId, &registeredVector))
+			return InterruptArchitectureStatus::InvalidParameters;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(hardwareId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IsIoApicPinConfigured(*controller, pin))
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 low = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 high = ReadIoApicRedirectionHigh(*controller, pin);
+		constexpr UINT32 deliveryStatusAndRemoteIrrMask = (1u << 12) | (1u << 14);
+		const UINT32 vector = low & 0xFFu;
+		const UINT32 registerIndex = vector / 32;
+		const UINT32 vectorMask = 1u << (vector % 32);
+		const UINT32 pending = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x820 + registerIndex))
+			: ReadApicRegister(0x200 + registerIndex * 0x10);
+		const UINT32 active = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x810 + registerIndex))
+			: ReadApicRegister(0x100 + registerIndex * 0x10);
+		if ((low & IoApicRedirectionMask) == 0 ||
+			(low & deliveryStatusAndRemoteIrrMask) != 0 || ((pending | active) & vectorMask) != 0)
+			return InterruptArchitectureStatus::InvalidParameters;
+		state->HardwareId = hardwareId;
+		state->RedirectionLow = low;
+		state->RedirectionHigh = high;
+		return InterruptArchitectureStatus::Success;
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::RestoreX64IoApicInterruptSourceStateForTesting(
+		const X64IoApicInterruptSourceState& state)
+	{
+		if (!Initialized || IoApicRoutingStatus != InterruptArchitectureStatus::Success ||
+			!Kernel::System::Synchronization::Preemption::CanBlock())
+			return InterruptArchitectureStatus::InvalidParameters;
+		UINTN registeredVector = 0;
+		if (InterruptDispatcher::FindVectorForHardwareSource(state.HardwareId, &registeredVector))
+			return InterruptArchitectureStatus::InvalidParameters;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(state.HardwareId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT32 currentLow = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 currentHigh = ReadIoApicRedirectionHigh(*controller, pin);
+		constexpr UINT32 deliveryStatusAndRemoteIrrMask = (1u << 12) | (1u << 14);
+		const auto vectorIsInFlight = [&](UINT32 vector) -> BOOLEAN
+		{
+			const UINT32 registerIndex = vector / 32;
+			const UINT32 vectorMask = 1u << (vector % 32);
+			const UINT32 pending = X2Apic
+				? static_cast<UINT32>(ReadModelSpecificRegister(0x820 + registerIndex))
+				: ReadApicRegister(0x200 + registerIndex * 0x10);
+			const UINT32 active = X2Apic
+				? static_cast<UINT32>(ReadModelSpecificRegister(0x810 + registerIndex))
+				: ReadApicRegister(0x100 + registerIndex * 0x10);
+			return ((pending | active) & vectorMask) != 0;
+		};
+		if ((currentLow & IoApicRedirectionMask) == 0 ||
+			(currentLow & deliveryStatusAndRemoteIrrMask) != 0 ||
+			vectorIsInFlight(currentLow & 0xFFu) ||
+			vectorIsInFlight(state.RedirectionLow & 0xFFu))
+			return InterruptArchitectureStatus::InvalidParameters;
+		WriteIoApicRedirection(*controller, pin, state.RedirectionLow, state.RedirectionHigh);
+		const UINT32 restoredLow = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 restoredHigh = ReadIoApicRedirectionHigh(*controller, pin);
+		if ((restoredLow & IoApicRedirectionWritableLowMask) !=
+			(state.RedirectionLow & IoApicRedirectionWritableLowMask) ||
+			(restoredHigh & 0xFF000000u) != (state.RedirectionHigh & 0xFF000000u))
+		{
+			const UINT32 safeLow = currentLow | IoApicRedirectionMask;
+			WriteIoApicRedirection(*controller, pin, safeLow, currentHigh);
+			return InterruptArchitectureStatus::RollbackFailed;
+		}
+		controller->Configured[pin / 64] &= ~(1ull << (pin % 64));
+		return InterruptArchitectureStatus::Success;
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::VerifyX64IoApicRoutingForTesting(
+		UINT32* failureStage, UINT32* expectedValue, UINT32* observedValue)
+	{
+		if (failureStage == nullptr || expectedValue == nullptr || observedValue == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*failureStage = 0;
+		*expectedValue = 0;
+		*observedValue = 0;
+		if (!Initialized || IoApicTestController != nullptr || IoApicTestRegisters != nullptr)
+		{
+			*failureStage = 1;
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		}
+		if (!Kernel::System::Synchronization::Preemption::CanBlock())
+			return InterruptArchitectureStatus::InvalidParameters;
+
+		constexpr UINT32 TestGsiBase = 0xE000;
+		constexpr UINT32 TestPinCount = 4;
+		constexpr UINT32 ConfiguredPin = 1;
+		constexpr UINT32 RollbackPin = 2;
+		constexpr UINT64 TestOwner = 0x5345523037494F41ull;
+		const InterruptArchitectureStatus originalRoutingStatus = IoApicRoutingStatus;
+		IoApicController testController{};
+		IoApicTestRegisterModel testRegisters{};
+		testController.GsiBase = TestGsiBase;
+		testController.GsiLimitExclusive = TestGsiBase + TestPinCount;
+		testController.RedirectionCount = TestPinCount;
+		IoApicTestController = &testController;
+		IoApicTestRegisters = &testRegisters;
+		IoApicRoutingStatus = InterruptArchitectureStatus::Success;
+
+		const UINT8 configuredLowRegister = static_cast<UINT8>(
+			IoApicRedirectionTableBase + ConfiguredPin * 2);
+		const UINT8 configuredHighRegister = static_cast<UINT8>(configuredLowRegister + 1);
+		const UINT8 rollbackLowRegister = static_cast<UINT8>(
+			IoApicRedirectionTableBase + RollbackPin * 2);
+		const UINT8 rollbackHighRegister = static_cast<UINT8>(rollbackLowRegister + 1);
+		const UINT32 originalConfiguredLow = 0x5Au;
+		const UINT32 originalConfiguredHigh = 0xA5000000u;
+		const UINT32 originalRollbackLow = IoApicRedirectionMask | 0x35u;
+		const UINT32 originalRollbackHigh = 0x5A000000u;
+		testRegisters.Registers[configuredLowRegister] = originalConfiguredLow;
+		testRegisters.Registers[configuredHighRegister] = originalConfiguredHigh;
+		testRegisters.Registers[rollbackLowRegister] = originalRollbackLow;
+		testRegisters.Registers[rollbackHighRegister] = originalRollbackHigh;
+
+		InterruptSourceDescriptor source{};
+		source.Controller = X2Apic ? InterruptControllerType::X2Apic : InterruptControllerType::XApic;
+		source.HardwareId = TestGsiBase + ConfiguredPin;
+		source.Trigger = InterruptTriggerMode::Level;
+		source.Polarity = InterruptPolarity::ActiveLow;
+		source.Maskable = TRUE;
+		source.AffinityMask = 1;
+		source.DeviceOwner = TestOwner;
+		source.Delivery = InterruptDeliveryType::IoApicGsi;
+		UINT32 completionHardwareId = source.HardwareId;
+		source.PrepareCompletion = [](UINT32 hardwareId, VOID_PTR context) -> BOOLEAN
+		{
+			return context != nullptr && *static_cast<const UINT32*>(context) == hardwareId;
+		};
+		source.CompletionContext = &completionHardwareId;
+
+		BOOLEAN handlerRegistered = FALSE;
+		BOOLEAN rollbackHandlerRegistered = FALSE;
+		UINT32 currentStage = 2;
+		BOOLEAN checksPassed = IsInterruptSourceSupported(TestGsiBase + TestPinCount) ==
+			InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (!checksPassed)
+			*failureStage = currentStage;
+		const auto registrationStatus = InterruptDispatcher::RegisterSourceHandler(
+			&source, &IoApicTestInterruptHandler, nullptr);
+		handlerRegistered = registrationStatus == InterruptStatus::Success;
+		checksPassed = checksPassed && handlerRegistered;
+		if (!checksPassed && *failureStage == 0)
+			*failureStage = currentStage;
+		if (handlerRegistered)
+		{
+			currentStage = 3;
+			InterruptSourceDescriptor duplicate = source;
+			const auto duplicateStatus = InterruptDispatcher::RegisterSourceHandler(
+				&duplicate, &IoApicTestInterruptHandler, nullptr);
+			InterruptSourceDescriptor unsupportedDestination = source;
+			unsupportedDestination.HardwareId = TestGsiBase + TestPinCount - 1;
+			unsupportedDestination.AffinityMask = 2;
+			const auto destinationStatus = InterruptDispatcher::RegisterSourceHandler(
+				&unsupportedDestination, &IoApicTestInterruptHandler, nullptr);
+			const auto configureStatus = ConfigureInterruptSource(source);
+			const UINT32 configuredLowValue = testRegisters.Registers[configuredLowRegister];
+			const UINT32 configuredHighValue = testRegisters.Registers[configuredHighRegister];
+			const BOOLEAN duplicateRejected = duplicateStatus == InterruptStatus::SourceAlreadyRegistered;
+			const BOOLEAN destinationRejected = destinationStatus == InterruptStatus::UnsupportedArchitecture;
+			const UINT32 expectedLow = source.Vector | IoApicRedirectionMask |
+				IoApicRedirectionPolarityLow | IoApicRedirectionLevelTriggered;
+			const UINT32 expectedHigh = (LocalApicId & 0xFFu) << 24;
+			BOOLEAN configured = FALSE;
+			const auto configuredStatus = IsInterruptSourceConfigured(source.HardwareId, &configured);
+			BOOLEAN enabledBeforeUnmask = TRUE;
+			const auto initialQueryStatus = QueryInterruptSource(source.HardwareId, &enabledBeforeUnmask);
+			const auto unmaskStatus = UnmaskInterruptSource(source.HardwareId);
+			BOOLEAN enabledAfterUnmask = FALSE;
+			const auto unmaskedQueryStatus = QueryInterruptSource(source.HardwareId, &enabledAfterUnmask);
+			const auto maskStatus = MaskInterruptSource(source.HardwareId);
+			BOOLEAN enabledAfterMask = TRUE;
+			const auto maskedQueryStatus = QueryInterruptSource(source.HardwareId, &enabledAfterMask);
+			const BOOLEAN registerReadbackPassed = configureStatus == InterruptArchitectureStatus::Success &&
+				configuredLowValue == expectedLow && configuredHighValue == expectedHigh;
+			if (configureStatus != InterruptArchitectureStatus::Success && *failureStage == 0)
+				*failureStage = 411;
+			else if (configuredLowValue != expectedLow && *failureStage == 0)
+			{
+				*failureStage = 412;
+				*expectedValue = expectedLow;
+				*observedValue = configuredLowValue;
+			}
+			else if (configuredHighValue != expectedHigh && *failureStage == 0)
+			{
+				*failureStage = 413;
+				*expectedValue = expectedHigh;
+				*observedValue = configuredHighValue;
+			}
+			const BOOLEAN routeStatePassed = configuredStatus == InterruptArchitectureStatus::Success &&
+				configured && initialQueryStatus == InterruptArchitectureStatus::Success &&
+				!enabledBeforeUnmask;
+			const BOOLEAN routeMaskingPassed = unmaskStatus == InterruptArchitectureStatus::Success &&
+				unmaskedQueryStatus == InterruptArchitectureStatus::Success && enabledAfterUnmask &&
+				maskStatus == InterruptArchitectureStatus::Success &&
+				maskedQueryStatus == InterruptArchitectureStatus::Success && !enabledAfterMask &&
+				testRegisters.Registers[configuredLowRegister] == expectedLow;
+			if (!duplicateRejected && *failureStage == 0)
+				*failureStage = 31;
+			else if (!destinationRejected && *failureStage == 0)
+				*failureStage = 32;
+			else if (!registerReadbackPassed && *failureStage == 0)
+				*failureStage = 41;
+			else if (!routeStatePassed && *failureStage == 0)
+				*failureStage = 42;
+			else if (!routeMaskingPassed && *failureStage == 0)
+				*failureStage = 43;
+		checksPassed = checksPassed && duplicateRejected && destinationRejected &&
+			registerReadbackPassed && routeStatePassed && routeMaskingPassed;
+			if (!checksPassed && *failureStage == 0)
+				*failureStage = 4;
+		}
+
+		InterruptSourceDescriptor rollbackSource{};
+		rollbackSource.Controller = source.Controller;
+		rollbackSource.HardwareId = TestGsiBase + RollbackPin;
+		rollbackSource.Trigger = InterruptTriggerMode::Edge;
+		rollbackSource.Polarity = InterruptPolarity::ActiveHigh;
+		rollbackSource.Maskable = TRUE;
+		rollbackSource.AffinityMask = 1;
+		rollbackSource.DeviceOwner = TestOwner + 1;
+		rollbackSource.Delivery = InterruptDeliveryType::IoApicGsi;
+		const auto rollbackRegistrationStatus = InterruptDispatcher::RegisterSourceHandler(
+			&rollbackSource, &IoApicTestInterruptHandler, nullptr);
+		rollbackHandlerRegistered = rollbackRegistrationStatus == InterruptStatus::Success;
+		currentStage = 5;
+		checksPassed = checksPassed && rollbackHandlerRegistered;
+		if (!checksPassed && *failureStage == 0)
+			*failureStage = currentStage;
+		if (rollbackHandlerRegistered)
+		{
+			testRegisters.CorruptReadRegister = rollbackLowRegister;
+			testRegisters.CorruptReadSkip = 2;
+			testRegisters.CorruptReadCount = 1;
+			const auto configureStatus = ConfigureInterruptSource(rollbackSource);
+			currentStage = 6;
+			BOOLEAN configured = TRUE;
+			checksPassed = checksPassed && configureStatus == InterruptArchitectureStatus::LoadFailed &&
+				testRegisters.Registers[rollbackLowRegister] == originalRollbackLow &&
+				testRegisters.Registers[rollbackHighRegister] == originalRollbackHigh &&
+				IsInterruptSourceConfigured(rollbackSource.HardwareId, &configured) ==
+					InterruptArchitectureStatus::Success && !configured;
+			if (!checksPassed && *failureStage == 0)
+				*failureStage = currentStage;
+		}
+		testRegisters.CorruptReadCount = 0;
+
+		InterruptStatus rollbackUnregisterStatus = InterruptStatus::Success;
+		currentStage = 7;
+		if (rollbackHandlerRegistered)
+			rollbackUnregisterStatus = InterruptDispatcher::UnregisterHandler(rollbackSource.Vector);
+		if (rollbackUnregisterStatus != InterruptStatus::Success)
+			currentStage = 8;
+		InterruptStatus unregisterStatus = InterruptStatus::Success;
+		if (handlerRegistered)
+			unregisterStatus = InterruptDispatcher::UnregisterHandler(source.Vector);
+		if (unregisterStatus != InterruptStatus::Success)
+			currentStage = 9;
+		checksPassed = checksPassed && rollbackUnregisterStatus == InterruptStatus::Success &&
+			unregisterStatus == InterruptStatus::Success;
+
+		IoApicTestController = nullptr;
+		IoApicTestRegisters = nullptr;
+		IoApicRoutingStatus = originalRoutingStatus;
+		if (!checksPassed && *failureStage == 0)
+			*failureStage = currentStage;
+		return checksPassed ? InterruptArchitectureStatus::Success
+			: InterruptArchitectureStatus::LoadFailed;
+	}
+#endif
+#endif
+
 	InterruptArchitectureStatus InterruptArchitecture::UnmaskInterruptSource(UINT32 interruptId)
 	{
 #if defined(KERNEL_ARCH_ARM64)
@@ -1180,8 +1873,7 @@ namespace Kernel::System::Interrupts
 		{
 			if (interruptId >= GicInterruptCount)
 				return InterruptArchitectureStatus::InvalidParameters;
-			const UINT32 registerIndex = interruptId / 32;
-			GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + registerIndex] =
+			GicDistributor[(GicV2DistributorEnableOffset / sizeof(UINT32)) + interruptId / 32] =
 				1U << (interruptId % 32);
 		}
 		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
@@ -1191,7 +1883,7 @@ namespace Kernel::System::Interrupts
 				if (GicRedistributor == nullptr)
 					return InterruptArchitectureStatus::UnsupportedArchitecture;
 				GicRedistributor[GicRedistributorSgiEnableOffset / sizeof(UINT32)] =
-					1U << (interruptId % 32);
+					1U << interruptId;
 			}
 			else
 			{
@@ -1206,7 +1898,52 @@ namespace Kernel::System::Interrupts
 		else
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		VmmArm64DataMemoryBarrier();
-		return InterruptArchitectureStatus::Success;
+		BOOLEAN enabled = FALSE;
+		const auto queryStatus = QueryInterruptSource(interruptId, &enabled);
+		if (queryStatus == InterruptArchitectureStatus::Success && enabled)
+			return InterruptArchitectureStatus::Success;
+		const auto maskStatus = MaskInterruptSource(interruptId);
+		if (maskStatus != InterruptArchitectureStatus::Success)
+			return InterruptArchitectureStatus::RollbackFailed;
+		BOOLEAN stillEnabled = TRUE;
+		const auto rollbackQueryStatus = QueryInterruptSource(interruptId, &stillEnabled);
+		return rollbackQueryStatus == InterruptArchitectureStatus::Success && !stillEnabled
+			? InterruptArchitectureStatus::LoadFailed
+			: InterruptArchitectureStatus::RollbackFailed;
+#elif defined(KERNEL_ARCH_X64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingStatus != InterruptArchitectureStatus::Success)
+			return IoApicRoutingStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(interruptId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		UINTN vector = 0;
+		if (!InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) ||
+			vector > 0xFF ||
+			!IsRegisteredIoApicSource(interruptId, static_cast<UINT8>(vector), nullptr))
+			return InterruptArchitectureStatus::InvalidParameters;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (!IsIoApicPinConfigured(*controller, pin))
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 originalLow = ReadIoApicRedirectionLow(*controller, pin);
+		if ((originalLow & IoApicRedirectionMask) == 0)
+			return InterruptArchitectureStatus::Success;
+		WriteIoApicRegister(*controller,
+			static_cast<UINT8>(IoApicRedirectionTableBase + pin * 2),
+			originalLow & ~IoApicRedirectionMask);
+		const UINT32 readback = ReadIoApicRedirectionLow(*controller, pin);
+		if ((readback & IoApicRedirectionMask) == 0)
+			return InterruptArchitectureStatus::Success;
+		WriteIoApicRegister(*controller,
+			static_cast<UINT8>(IoApicRedirectionTableBase + pin * 2),
+			originalLow | IoApicRedirectionMask);
+		return (ReadIoApicRedirectionLow(*controller, pin) & IoApicRedirectionMask) != 0
+			? InterruptArchitectureStatus::LoadFailed
+			: InterruptArchitectureStatus::RollbackFailed;
 #else
 		(void)interruptId;
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
@@ -1223,6 +1960,9 @@ namespace Kernel::System::Interrupts
 			(source.Trigger != InterruptTriggerMode::Edge &&
 				source.Trigger != InterruptTriggerMode::Level))
 			return InterruptArchitectureStatus::InvalidParameters;
+		if (source.HardwareId >= GicStandardSpiFirst &&
+			(source.Delivery != InterruptDeliveryType::GicSpi || source.AffinityMask != 1))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		if (source.HardwareId < 16)
 		{
 			if (source.Delivery != InterruptDeliveryType::GicSgi ||
@@ -1276,7 +2016,9 @@ namespace Kernel::System::Interrupts
 				*group = originalGroup;
 				*priority = originalPriority;
 				VmmArm64DataMemoryBarrier();
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
+				const BOOLEAN restored = *group == originalGroup && *priority == originalPriority;
+				return restored ? InterruptArchitectureStatus::LoadFailed
+					: InterruptArchitectureStatus::RollbackFailed;
 			}
 			return InterruptArchitectureStatus::Success;
 		}
@@ -1306,6 +2048,11 @@ namespace Kernel::System::Interrupts
 			const UINT32 originalConfiguration = configuration;
 			const UINT32 originalGroup = group;
 			const UINT8 originalPriority = *priority;
+			volatile UINT8* target = GetGicMmio8(FALSE,
+				GicV2DistributorTargetsOffset + source.HardwareId);
+			if (target == nullptr || GicV2BspTargetMask == 0)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			const UINT8 originalTarget = *target;
 			const UINT32 configurationValue = source.Trigger == InterruptTriggerMode::Edge
 				? originalConfiguration | bitMask : originalConfiguration & ~bitMask;
 			const UINT32 sourceMask = 1U << (source.HardwareId % 32);
@@ -1314,19 +2061,29 @@ namespace Kernel::System::Interrupts
 			configuration = configurationValue;
 			group = group1 ? originalGroup | sourceMask : originalGroup & ~sourceMask;
 			*priority = GicKernelPhysicalSourcePriority;
+			if (!GicV2SingleInterfaceTargetFallback)
+				*target = GicV2BspTargetMask;
 			VmmArm64DataMemoryBarrier();
 			const BOOLEAN configured =
 				((group & sourceMask) != 0) == group1 &&
 				((*priority) == GicKernelPhysicalSourcePriority) &&
+				(GicV2SingleInterfaceTargetFallback || *target == GicV2BspTargetMask) &&
 				((configuration & bitMask) != 0) == (source.Trigger == InterruptTriggerMode::Edge);
 			if (!configured)
 			{
 				configuration = originalConfiguration;
 				group = originalGroup;
 				*priority = originalPriority;
+				if (!GicV2SingleInterfaceTargetFallback)
+					*target = originalTarget;
 				VmmArm64DataMemoryBarrier();
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
+				const BOOLEAN restored = configuration == originalConfiguration &&
+					group == originalGroup && *priority == originalPriority &&
+					(GicV2SingleInterfaceTargetFallback || *target == originalTarget);
+				return restored ? InterruptArchitectureStatus::LoadFailed
+					: InterruptArchitectureStatus::RollbackFailed;
 			}
+			MarkGicSourceConfigured(source.HardwareId);
 			return InterruptArchitectureStatus::Success;
 		}
 		if (Arm64ControllerType != InterruptControllerType::ArmGicV3)
@@ -1344,78 +2101,137 @@ namespace Kernel::System::Interrupts
 		const UINT8 priorityMask = static_cast<UINT8>(0xFFu <<
 			(8 - GicCapabilities.PhysicalPriorityBits));
 		const UINT8 originalPriority = *registers.Priority;
+		const BOOLEAN routeStandardSpi = source.HardwareId < GicStandardSpiLimitExclusive;
+		if (routeStandardSpi && (registers.Route == nullptr || !GicBspAffinityValid))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT64 originalRoute = routeStandardSpi ? *registers.Route : 0;
 		const UINT32 configuration = source.Trigger == InterruptTriggerMode::Edge
 			? originalConfiguration | registers.ConfigurationEdgeMask
 			: originalConfiguration & ~registers.ConfigurationEdgeMask;
 		*registers.Group = originalGroup | registers.BitMask;
 		*registers.Configuration = configuration;
 		*registers.Priority = GicKernelPhysicalSourcePriority;
+		if (routeStandardSpi)
+			*registers.Route = GicBspAffinityRoute;
 		VmmArm64DataMemoryBarrier();
 		const BOOLEAN configured = (*registers.Group & registers.BitMask) != 0 &&
 			((*registers.Configuration & registers.ConfigurationEdgeMask) != 0) ==
 				(source.Trigger == InterruptTriggerMode::Edge) &&
 			(*registers.Priority & priorityMask) ==
-				(GicKernelPhysicalSourcePriority & priorityMask);
+				(GicKernelPhysicalSourcePriority & priorityMask) &&
+			(!routeStandardSpi || *registers.Route == GicBspAffinityRoute);
 		if (!configured)
 		{
 			*registers.Group = originalGroup;
 			*registers.Configuration = originalConfiguration;
 			*registers.Priority = originalPriority;
+			if (routeStandardSpi)
+				*registers.Route = originalRoute;
 			VmmArm64DataMemoryBarrier();
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
+			const BOOLEAN restored = *registers.Group == originalGroup &&
+				*registers.Configuration == originalConfiguration &&
+				*registers.Priority == originalPriority &&
+				(!routeStandardSpi || *registers.Route == originalRoute);
+			return restored ? InterruptArchitectureStatus::LoadFailed
+				: InterruptArchitectureStatus::RollbackFailed;
 		}
 		MarkGicSourceConfigured(source.HardwareId);
+		return InterruptArchitectureStatus::Success;
+#elif defined(KERNEL_ARCH_X64)
+		if (!Initialized || IoApicRoutingStatus != InterruptArchitectureStatus::Success ||
+			source.Controller != (X2Apic ? InterruptControllerType::X2Apic :
+				InterruptControllerType::XApic) || source.Delivery != InterruptDeliveryType::IoApicGsi ||
+			!source.Maskable || source.AffinityMask != 1 || source.Vector < 32 || source.Vector >= 48 ||
+			(source.Trigger != InterruptTriggerMode::Edge &&
+				source.Trigger != InterruptTriggerMode::Level) ||
+			(source.Polarity != InterruptPolarity::ActiveHigh &&
+				source.Polarity != InterruptPolarity::ActiveLow))
+			return InterruptArchitectureStatus::InvalidParameters;
+		if (LocalApicId > 0xFF)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		InterruptSourceDescriptor registeredSource{};
+		if (!IsRegisteredIoApicSource(source.HardwareId, source.Vector, &registeredSource) ||
+			registeredSource.Trigger != source.Trigger || registeredSource.Polarity != source.Polarity ||
+			registeredSource.AffinityMask != source.AffinityMask ||
+			registeredSource.DeviceOwner != source.DeviceOwner)
+			return InterruptArchitectureStatus::InvalidParameters;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(source.HardwareId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT32 originalLow = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 originalHigh = ReadIoApicRedirectionHigh(*controller, pin);
+		const UINT32 originalVector = originalLow & 0xFFu;
+		const UINT32 configuredLow = (originalLow & ~IoApicRedirectionWritableLowMask) |
+			source.Vector | IoApicRedirectionMask |
+			(source.Polarity == InterruptPolarity::ActiveLow ? IoApicRedirectionPolarityLow : 0) |
+			(source.Trigger == InterruptTriggerMode::Level ? IoApicRedirectionLevelTriggered : 0);
+		const UINT32 configuredHigh = (originalHigh & 0x00FFFFFFu) | (LocalApicId << 24);
+		constexpr UINT32 IoApicDeliveryStatusAndRemoteIrrMask = (1u << 12) | (1u << 14);
+		const auto isVectorInFlight = [&](UINT32 vector) -> BOOLEAN
+		{
+			const UINT32 registerIndex = vector / 32;
+			const UINT32 bit = 1u << (vector % 32);
+			const UINT32 pending = X2Apic
+				? static_cast<UINT32>(ReadModelSpecificRegister(0x820 + registerIndex))
+				: ReadApicRegister(0x200 + registerIndex * 0x10);
+			const UINT32 active = X2Apic
+				? static_cast<UINT32>(ReadModelSpecificRegister(0x810 + registerIndex))
+				: ReadApicRegister(0x100 + registerIndex * 0x10);
+			return ((pending | active) & bit) != 0;
+		};
+		if ((originalLow & IoApicDeliveryStatusAndRemoteIrrMask) != 0 ||
+			isVectorInFlight(originalVector) || isVectorInFlight(source.Vector))
+			return InterruptArchitectureStatus::InvalidParameters;
+
+		if (IsIoApicPinConfigured(*controller, pin))
+			return (originalLow & IoApicRedirectionWritableLowMask) ==
+				(configuredLow & IoApicRedirectionWritableLowMask) &&
+				(originalHigh & 0xFF000000u) == (configuredHigh & 0xFF000000u)
+				? InterruptArchitectureStatus::Success
+				: InterruptArchitectureStatus::InvalidParameters;
+
+		const auto restoreOriginalRoute = [&]() -> BOOLEAN
+		{
+			WriteIoApicRedirection(*controller, pin, originalLow, originalHigh);
+			const UINT32 restoredLow = ReadIoApicRedirectionLow(*controller, pin);
+			const UINT32 restoredHigh = ReadIoApicRedirectionHigh(*controller, pin);
+			return (restoredLow & IoApicRedirectionWritableLowMask) ==
+				(originalLow & IoApicRedirectionWritableLowMask) &&
+				(restoredHigh & 0xFF000000u) == (originalHigh & 0xFF000000u);
+		};
+
+		const UINT8 redirectionLowRegister = static_cast<UINT8>(IoApicRedirectionTableBase + pin * 2);
+		WriteIoApicRegister(*controller, redirectionLowRegister,
+			originalLow | IoApicRedirectionMask);
+		const UINT32 maskedLow = ReadIoApicRedirectionLow(*controller, pin);
+		if ((maskedLow & IoApicRedirectionMask) == 0)
+			return restoreOriginalRoute() ? InterruptArchitectureStatus::LoadFailed
+				: InterruptArchitectureStatus::RollbackFailed;
+		if ((maskedLow & IoApicDeliveryStatusAndRemoteIrrMask) != 0 ||
+			isVectorInFlight(originalVector) || isVectorInFlight(source.Vector))
+			return restoreOriginalRoute() ? InterruptArchitectureStatus::InvalidParameters
+				: InterruptArchitectureStatus::RollbackFailed;
+
+		WriteIoApicRedirection(*controller, pin, configuredLow, configuredHigh);
+		const UINT32 readbackLow = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 readbackHigh = ReadIoApicRedirectionHigh(*controller, pin);
+		const BOOLEAN configured =
+			(readbackLow & IoApicRedirectionWritableLowMask) ==
+				(configuredLow & IoApicRedirectionWritableLowMask) &&
+			(readbackHigh & 0xFF000000u) == (configuredHigh & 0xFF000000u);
+		if (!configured)
+			return restoreOriginalRoute() ? InterruptArchitectureStatus::LoadFailed
+				: InterruptArchitectureStatus::RollbackFailed;
+		MarkIoApicPinConfigured(*controller, pin);
 		return InterruptArchitectureStatus::Success;
 #else
 		(void)source;
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif
-	}
-
-	InterruptArchitectureStatus InterruptArchitecture::QueryInterruptSource(UINT32 interruptId,
-		BOOLEAN* enabled)
-	{
-		if (enabled == nullptr)
-			return InterruptArchitectureStatus::InvalidParameters;
-#if defined(KERNEL_ARCH_ARM64)
-		if (!Initialized)
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
-		if (!IsValidGicPhysicalInterruptId(interruptId))
-			return InterruptArchitectureStatus::InvalidParameters;
-		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
-		{
-			if (interruptId >= GicInterruptCount ||
-				interruptId >= GicCapabilities.StandardSpiLimitExclusive)
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
-			volatile UINT32* enable = GetGicMmio32(FALSE,
-				GicV2DistributorEnableOffset + (interruptId / 32) * sizeof(UINT32));
-			if (enable == nullptr)
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
-			*enabled = (*enable & (1U << (interruptId % 32))) != 0;
-			return InterruptArchitectureStatus::Success;
-		}
-		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
-		{
-			if (interruptId < 32)
-			{
-				if (GicRedistributor == nullptr)
-					return InterruptArchitectureStatus::UnsupportedArchitecture;
-				volatile UINT32* enable = GetGicMmio32(TRUE, GicRedistributorSgiEnableOffset);
-				if (enable == nullptr)
-					return InterruptArchitectureStatus::UnsupportedArchitecture;
-				*enabled = (*enable & (1U << interruptId)) != 0;
-				return InterruptArchitectureStatus::Success;
-			}
-			if (!IsGicSourceMarkedSupported(interruptId))
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
-			GicSourceRegisters registers{};
-			if (!TryGetGicSourceRegisters(interruptId, &registers))
-				return InterruptArchitectureStatus::UnsupportedArchitecture;
-			*enabled = (*registers.Enable & registers.BitMask) != 0;
-			return InterruptArchitectureStatus::Success;
-		}
-#endif
-		return InterruptArchitectureStatus::UnsupportedArchitecture;
 	}
 
 	BOOLEAN InterruptArchitecture::IsInterruptInService(UINT32 vector)
@@ -1445,8 +2261,7 @@ namespace Kernel::System::Interrupts
 		{
 			if (interruptId >= GicInterruptCount)
 				return InterruptArchitectureStatus::InvalidParameters;
-			const UINT32 registerIndex = interruptId / 32;
-			GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + registerIndex] =
+			GicDistributor[(GicV2DistributorDisableOffset / sizeof(UINT32)) + interruptId / 32] =
 				1U << (interruptId % 32);
 		}
 		else if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
@@ -1456,7 +2271,7 @@ namespace Kernel::System::Interrupts
 				if (GicRedistributor == nullptr)
 					return InterruptArchitectureStatus::UnsupportedArchitecture;
 				GicRedistributor[GicRedistributorSgiDisableOffset / sizeof(UINT32)] =
-					1U << (interruptId % 32);
+					1U << interruptId;
 			}
 			else
 			{
@@ -1471,10 +2286,41 @@ namespace Kernel::System::Interrupts
 		else
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		VmmArm64DataMemoryBarrier();
+		BOOLEAN stillEnabled = TRUE;
+		const auto queryStatus = QueryInterruptSource(interruptId, &stillEnabled);
+		if (queryStatus != InterruptArchitectureStatus::Success)
+			return queryStatus;
+		if (stillEnabled)
+			return interruptId < 16 ? InterruptArchitectureStatus::UnsupportedArchitecture
+				: InterruptArchitectureStatus::RollbackFailed;
 		return InterruptArchitectureStatus::Success;
-#elif defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
-		(void)interruptId;
-		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#elif defined(KERNEL_ARCH_X64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingStatus != InterruptArchitectureStatus::Success)
+			return IoApicRoutingStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(interruptId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		UINTN vector = 0;
+		if (!InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) ||
+			vector > 0xFF || !IsRegisteredIoApicSource(interruptId,
+				static_cast<UINT8>(vector), nullptr))
+			return InterruptArchitectureStatus::InvalidParameters;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (!IsIoApicPinConfigured(*controller, pin))
+			return InterruptArchitectureStatus::InvalidParameters;
+		const UINT32 originalLow = ReadIoApicRedirectionLow(*controller, pin);
+		const UINT32 originalHigh = ReadIoApicRedirectionHigh(*controller, pin);
+		if ((originalLow & IoApicRedirectionMask) != 0)
+			return InterruptArchitectureStatus::Success;
+		WriteIoApicRedirection(*controller, pin, originalLow | IoApicRedirectionMask, originalHigh);
+		return (ReadIoApicRedirectionLow(*controller, pin) & IoApicRedirectionMask) != 0
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitectureStatus::RollbackFailed;
 #else
 		(void)interruptId;
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
@@ -1516,8 +2362,145 @@ namespace Kernel::System::Interrupts
 				? InterruptArchitectureStatus::Success
 				: InterruptArchitectureStatus::UnsupportedArchitecture;
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#elif defined(KERNEL_ARCH_X64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingStatus != InterruptArchitectureStatus::Success)
+			return IoApicRoutingStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		return FindIoApicForGsi(interruptId, &controller, &pin)
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitectureStatus::UnsupportedArchitecture;
 #else
 		(void)interruptId;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::IsInterruptSourceConfigured(
+		UINT32 interruptId, BOOLEAN* configured)
+	{
+		if (configured == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*configured = FALSE;
+#if defined(KERNEL_ARCH_ARM64)
+		const auto supportStatus = IsInterruptSourceSupported(interruptId);
+		if (supportStatus != InterruptArchitectureStatus::Success)
+			return supportStatus;
+		*configured = IsGicSourceMarkedConfigured(interruptId);
+		return InterruptArchitectureStatus::Success;
+#elif defined(KERNEL_ARCH_X64)
+		const auto supportStatus = IsInterruptSourceSupported(interruptId);
+		if (supportStatus != InterruptArchitectureStatus::Success)
+			return supportStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(interruptId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		*configured = IsIoApicPinConfigured(*controller, pin);
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)interruptId;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::IsInterruptSourceInFlight(
+		UINT32 interruptId, UINT8 vector, BOOLEAN* inFlight)
+	{
+		if (inFlight == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*inFlight = FALSE;
+		if (vector < 32 || vector >= 48)
+			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_ARM64)
+		if (interruptId < GicStandardSpiFirst || interruptId >= GicStandardSpiLimitExclusive)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const auto supportStatus = IsInterruptSourceSupported(interruptId);
+		if (supportStatus != InterruptArchitectureStatus::Success)
+			return supportStatus;
+		const UINT32 bit = 1U << (interruptId % 32);
+		volatile UINT32* active = GetGicMmio32(FALSE,
+			GicV2DistributorActiveSetOffset + (interruptId / 32) * sizeof(UINT32));
+		volatile UINT32* pending = GetGicMmio32(FALSE,
+			GicV2DistributorPendingSetOffset + (interruptId / 32) * sizeof(UINT32));
+		if (active == nullptr || pending == nullptr)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		*inFlight = ((*active | *pending) & bit) != 0;
+		VmmArm64DataMemoryBarrier();
+		return InterruptArchitectureStatus::Success;
+#elif defined(KERNEL_ARCH_X64)
+		if (!X2Apic && LocalApic == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		const auto supportStatus = IsInterruptSourceSupported(interruptId);
+		if (supportStatus != InterruptArchitectureStatus::Success)
+			return supportStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(interruptId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		const UINT32 registerIndex = vector / 32;
+		const UINT32 bit = 1U << (vector % 32);
+		const UINT32 pending = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x820 + registerIndex))
+			: ReadApicRegister(0x200 + registerIndex * 0x10);
+		const UINT32 active = X2Apic
+			? static_cast<UINT32>(ReadModelSpecificRegister(0x810 + registerIndex))
+			: ReadApicRegister(0x100 + registerIndex * 0x10);
+		const UINT32 redirectionLow = ReadIoApicRedirectionLow(*controller, pin);
+		*inFlight = (pending & bit) != 0 || (active & bit) != 0 ||
+			(redirectionLow & ((1U << 12) | (1U << 14))) != 0;
+		return InterruptArchitectureStatus::Success;
+#else
+		(void)interruptId;
+		(void)vector;
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+#endif
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::ResolveLegacyInterruptSource(
+		UINT8 legacyIrq, UINT32* hardwareId, InterruptTriggerMode* trigger,
+		InterruptPolarity* polarity)
+	{
+		if (hardwareId == nullptr || trigger == nullptr || polarity == nullptr || legacyIrq >= 16)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*hardwareId = legacyIrq;
+		*trigger = InterruptTriggerMode::Edge;
+		*polarity = InterruptPolarity::ActiveHigh;
+#if defined(KERNEL_ARCH_X64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingStatus != InterruptArchitectureStatus::Success)
+			return IoApicRoutingStatus;
+		for (UINTN index = 0; index < IoApicFirmwareConfiguration.OverrideCount; ++index)
+		{
+			const auto& entry = IoApicFirmwareConfiguration.Overrides[index];
+			if (entry.Bus != 0 || entry.Source != legacyIrq)
+				continue;
+			const UINT16 polarityFlags = entry.Flags & 0x3;
+			const UINT16 triggerFlags = (entry.Flags >> 2) & 0x3;
+			if (polarityFlags == 2 || triggerFlags == 2)
+				return InterruptArchitectureStatus::InvalidParameters;
+			*hardwareId = entry.GlobalSystemInterrupt;
+			if (polarityFlags == 3)
+				*polarity = InterruptPolarity::ActiveLow;
+			if (triggerFlags == 3)
+				*trigger = InterruptTriggerMode::Level;
+			break;
+		}
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		return FindIoApicForGsi(*hardwareId, &controller, &pin)
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitectureStatus::UnsupportedArchitecture;
+#else
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 #endif
 	}
@@ -1529,7 +2512,6 @@ namespace Kernel::System::Interrupts
 			(Arm64ControllerType != InterruptControllerType::ArmGicV2 &&
 				Arm64ControllerType != InterruptControllerType::ArmGicV3))
 			return InterruptArchitectureStatus::InvalidParameters;
-
 		UINTN vector = 0;
 		InterruptSourceDescriptor source{};
 		if (!InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) ||
@@ -1545,17 +2527,13 @@ namespace Kernel::System::Interrupts
 			VmmArm64DataMemoryBarrier();
 			return InterruptArchitectureStatus::Success;
 		}
-
 		if (GicRedistributor == nullptr || !GicCapabilities.SystemRegisterInterfaceEnabled)
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		const UINT64 mpidr = Arm64ReadMpidr();
 		const UINT64 aff0 = mpidr & 0xFF;
-		const UINT64 sgi1r =
-			(((mpidr >> 32) & 0xFF) << 48) |
-			((aff0 >> 4) << 44) |
-			(((mpidr >> 16) & 0xFF) << 32) |
-			(static_cast<UINT64>(interruptId) << 24) |
-			(((mpidr >> 8) & 0xFF) << 16) |
+		const UINT64 sgi1r = (((mpidr >> 32) & 0xFF) << 48) |
+			((aff0 >> 4) << 44) | (((mpidr >> 16) & 0xFF) << 32) |
+			(static_cast<UINT64>(interruptId) << 24) | (((mpidr >> 8) & 0xFF) << 16) |
 			(1ULL << (aff0 & 0xF));
 		Arm64WriteIccSgi1rEl1(sgi1r);
 		return InterruptArchitectureStatus::Success;
@@ -1570,11 +2548,13 @@ namespace Kernel::System::Interrupts
 		UINT32 hardwareId, Arm64GicInterruptSourceState* state)
 	{
 		if (state == nullptr || !Initialized || GicDistributor == nullptr ||
-			(hardwareId >= 16 && (hardwareId < GicStandardSpiFirst || hardwareId >= GicStandardSpiLimitExclusive)) ||
+			(hardwareId >= 16 && (hardwareId < GicStandardSpiFirst ||
+				hardwareId >= GicStandardSpiLimitExclusive)) ||
 			!IsValidGicPhysicalInterruptId(hardwareId))
 			return InterruptArchitectureStatus::InvalidParameters;
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV2 &&
-			(hardwareId >= GicInterruptCount || hardwareId >= GicCapabilities.StandardSpiLimitExclusive))
+			(hardwareId >= GicInterruptCount ||
+				hardwareId >= GicCapabilities.StandardSpiLimitExclusive))
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV3 &&
 			hardwareId >= GicStandardSpiFirst && !IsGicSourceMarkedSupported(hardwareId))
@@ -1582,8 +2562,6 @@ namespace Kernel::System::Interrupts
 
 		const BOOLEAN redistributor = hardwareId < 16 &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV3;
-		if (redistributor && GicRedistributor == nullptr)
-			return InterruptArchitectureStatus::UnsupportedArchitecture;
 		const UINT64 groupOffset = redistributor ? GicRedistributorSgiGroupOffset
 			: GicV2DistributorGroupOffset;
 		const UINT64 enableOffset = redistributor ? GicRedistributorSgiEnableOffset
@@ -1602,10 +2580,9 @@ namespace Kernel::System::Interrupts
 		volatile UINT32* active = GetGicMmio32(redistributor,
 			activeOffset + registerIndex * sizeof(UINT32));
 		volatile UINT8* priority = GetGicMmio8(redistributor, priorityOffset + hardwareId);
-		volatile UINT32* configuration = nullptr;
-		if (hardwareId >= GicStandardSpiFirst)
-			configuration = GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
-				(hardwareId / 16) * sizeof(UINT32));
+		volatile UINT32* configuration = hardwareId >= GicStandardSpiFirst
+			? GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
+				(hardwareId / 16) * sizeof(UINT32)) : nullptr;
 		if (group == nullptr || enable == nullptr || pending == nullptr || active == nullptr ||
 			priority == nullptr || (hardwareId >= GicStandardSpiFirst && configuration == nullptr))
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
@@ -1632,9 +2609,12 @@ namespace Kernel::System::Interrupts
 			return captureStatus;
 		if (current.Active)
 			return InterruptArchitectureStatus::InvalidParameters;
-		const auto maskStatus = MaskInterruptSource(state.HardwareId);
-		if (maskStatus != InterruptArchitectureStatus::Success)
-			return maskStatus;
+		if (!state.Enabled)
+		{
+			const auto maskStatus = MaskInterruptSource(state.HardwareId);
+			if (maskStatus != InterruptArchitectureStatus::Success)
+				return maskStatus;
+		}
 
 		const BOOLEAN redistributor = state.HardwareId < 16 &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV3;
@@ -1648,16 +2628,17 @@ namespace Kernel::System::Interrupts
 		const UINT32 registerIndex = state.HardwareId / 32;
 		volatile UINT32* group = GetGicMmio32(redistributor,
 			groupOffset + registerIndex * sizeof(UINT32));
-		volatile UINT8* priority = GetGicMmio8(redistributor, priorityOffset + state.HardwareId);
+		volatile UINT8* priority = GetGicMmio8(redistributor,
+			priorityOffset + state.HardwareId);
 		volatile UINT32* pendingSet = GetGicMmio32(redistributor,
 			pendingSetOffset + registerIndex * sizeof(UINT32));
 		volatile UINT32* pendingClear = GetGicMmio32(redistributor,
 			pendingClearOffset + registerIndex * sizeof(UINT32));
-		volatile UINT32* configuration = nullptr;
-		if (state.HardwareId >= GicStandardSpiFirst)
-			configuration = GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
-				(state.HardwareId / 16) * sizeof(UINT32));
-		if (group == nullptr || priority == nullptr || pendingSet == nullptr || pendingClear == nullptr ||
+		volatile UINT32* configuration = state.HardwareId >= GicStandardSpiFirst
+			? GetGicMmio32(FALSE, GicDistributorConfigurationOffset +
+				(state.HardwareId / 16) * sizeof(UINT32)) : nullptr;
+		if (group == nullptr || priority == nullptr || pendingSet == nullptr ||
+			pendingClear == nullptr ||
 			(state.HardwareId >= GicStandardSpiFirst && configuration == nullptr))
 			return InterruptArchitectureStatus::UnsupportedArchitecture;
 
@@ -1708,9 +2689,7 @@ namespace Kernel::System::Interrupts
 #endif
 
 	InterruptArchitectureStatus InterruptArchitecture::GetPciMsiMessage(
-		UINT8 vector,
-		UINT64* messageAddress,
-		UINT32* messageData)
+		UINT8 vector, UINT64* messageAddress, UINT32* messageData)
 	{
 		if (messageAddress == nullptr || messageData == nullptr || vector < 32 || vector > 47)
 			return InterruptArchitectureStatus::InvalidParameters;
@@ -1745,7 +2724,6 @@ namespace Kernel::System::Interrupts
 			RestoreCpuInterrupts(interruptFlags);
 			return InterruptArchitectureStatus::TimerCalibrationFailed;
 		}
-
 		const UINT32 remainingCount = ReadApicRegister(0x390);
 		const UINT64 elapsedCounts = 0xFFFFFFFFULL - remainingCount;
 		WriteApicRegister(0x380, 0);
@@ -1754,7 +2732,6 @@ namespace Kernel::System::Interrupts
 			RestoreCpuInterrupts(interruptFlags);
 			return InterruptArchitectureStatus::TimerCalibrationFailed;
 		}
-
 		const UINT64 countsPerSecond = (elapsedCounts * 1193182ULL) / 11932ULL;
 		const UINT64 initialCount = countsPerSecond / frequencyHz;
 		if (initialCount == 0 || initialCount > 0xFFFFFFFFULL)
@@ -1762,7 +2739,6 @@ namespace Kernel::System::Interrupts
 			RestoreCpuInterrupts(interruptFlags);
 			return InterruptArchitectureStatus::InvalidTimerFrequency;
 		}
-
 		LocalTimerTicks = 0;
 		WriteApicRegister(0x320, (1U << 16) | (1U << 17) | static_cast<UINT32>(LocalTimerVector));
 		WriteApicRegister(0x380, static_cast<UINT32>(initialCount));
@@ -1778,12 +2754,10 @@ namespace Kernel::System::Interrupts
 			return InterruptArchitectureStatus::TimerAlreadyRunning;
 		if (frequencyHz == 0 || frequencyHz > 1000)
 			return InterruptArchitectureStatus::InvalidTimerFrequency;
-
 		const UINT64 counterFrequency = CpuReadArm64CounterFrequency();
 		const UINT64 intervalCounts = counterFrequency / frequencyHz;
 		if (counterFrequency == 0 || intervalCounts == 0 || intervalCounts > 0x7FFFFFFFULL)
 			return InterruptArchitectureStatus::TimerCalibrationFailed;
-
 		const UINT32 interruptFlags = SaveAndDisableCpuInterrupts();
 		LocalTimerTicks = 0;
 		LocalTimerIntervalCounts = intervalCounts;
@@ -1846,23 +2820,14 @@ namespace Kernel::System::Interrupts
 	{
 		if (callback == nullptr)
 			return InterruptArchitectureStatus::InvalidParameters;
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
+		if (!LocalTimerRunning)
+			return InterruptArchitectureStatus::TimerNotRunning;
 #if defined(KERNEL_ARCH_X64)
-		if (!LocalTimerRunning)
-			return InterruptArchitectureStatus::TimerNotRunning;
 		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
-		if (TimerCallback != nullptr)
-		{
-			RestoreCpuInterrupts(interruptFlags);
-			return InterruptArchitectureStatus::TimerCallbackAlreadyRegistered;
-		}
-		LocalTimerCallbackContext = context;
-		TimerCallback = callback;
-		RestoreCpuInterrupts(interruptFlags);
-		return InterruptArchitectureStatus::Success;
-#elif defined(KERNEL_ARCH_ARM64)
-		if (!LocalTimerRunning)
-			return InterruptArchitectureStatus::TimerNotRunning;
+#else
 		const UINT32 interruptFlags = SaveAndDisableCpuInterrupts();
+#endif
 		if (TimerCallback != nullptr)
 		{
 			RestoreCpuInterrupts(interruptFlags);
@@ -1880,19 +2845,12 @@ namespace Kernel::System::Interrupts
 
 	InterruptArchitectureStatus InterruptArchitecture::UnregisterLocalTimerCallback()
 	{
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 #if defined(KERNEL_ARCH_X64)
 		const UINT64 interruptFlags = SaveAndDisableCpuInterrupts();
-		if (TimerCallback == nullptr)
-		{
-			RestoreCpuInterrupts(interruptFlags);
-			return InterruptArchitectureStatus::TimerCallbackNotRegistered;
-		}
-		TimerCallback = nullptr;
-		LocalTimerCallbackContext = nullptr;
-		RestoreCpuInterrupts(interruptFlags);
-		return InterruptArchitectureStatus::Success;
-#elif defined(KERNEL_ARCH_ARM64)
+#else
 		const UINT32 interruptFlags = SaveAndDisableCpuInterrupts();
+#endif
 		if (TimerCallback == nullptr)
 		{
 			RestoreCpuInterrupts(interruptFlags);
@@ -1911,12 +2869,7 @@ namespace Kernel::System::Interrupts
 	{
 		if (ticks == nullptr)
 			return InterruptArchitectureStatus::InvalidParameters;
-#if defined(KERNEL_ARCH_X64)
-		if (!LocalTimerRunning)
-			return InterruptArchitectureStatus::TimerNotRunning;
-		*ticks = LocalTimerTicks;
-		return InterruptArchitectureStatus::Success;
-#elif defined(KERNEL_ARCH_ARM64)
+#if defined(KERNEL_ARCH_X64) || defined(KERNEL_ARCH_ARM64)
 		if (!LocalTimerRunning)
 			return InterruptArchitectureStatus::TimerNotRunning;
 		*ticks = LocalTimerTicks;
@@ -1929,9 +2882,11 @@ namespace Kernel::System::Interrupts
 	VOID InterruptArchitecture::EnableInterrupts()
 	{
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
-		if (Initialized) EnableCpuInterrupts();
+		if (Initialized)
+			EnableCpuInterrupts();
 #elif defined(KERNEL_ARCH_ARM64)
-		if (Initialized) Arm64EnableCpuInterrupts();
+		if (Initialized)
+			Arm64EnableCpuInterrupts();
 #endif
 	}
 
@@ -1950,32 +2905,34 @@ namespace Kernel::System::Interrupts
 #if defined(KERNEL_ARCH_X86) || defined(KERNEL_ARCH_X64)
 		(void)interruptId;
 		(void)acknowledgeToken;
-		if (X2Apic) WriteModelSpecificRegister(0x80B, 0);
-		else if (LocalApic != nullptr) LocalApic[0xB0 / sizeof(UINT32)] = 0;
+		if (X2Apic)
+			WriteModelSpecificRegister(0x80B, 0);
+		else if (LocalApic != nullptr)
+			LocalApic[0xB0 / sizeof(UINT32)] = 0;
 #elif defined(KERNEL_ARCH_ARM64)
 		if (Initialized && IsValidGicPhysicalInterruptId(interruptId) &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV2 && GicCpuInterface != nullptr)
 		{
 			GicCpuInterface[GicV2CpuInterfaceEndOfInterruptOffset / sizeof(UINT32)] = acknowledgeToken;
-		#if defined(_DEBUG)
+#if defined(_DEBUG)
 			if (interruptId < 16)
 			{
 				GicSgiCompletedTokens[interruptId] = acknowledgeToken;
 				GicSgiCompletionCounts[interruptId] = GicSgiCompletionCounts[interruptId] + 1;
 			}
-		#endif
+#endif
 		}
 		else if (Initialized && IsValidGicPhysicalInterruptId(interruptId) &&
 			Arm64ControllerType == InterruptControllerType::ArmGicV3)
 		{
 			Arm64WriteIccEoir1El1(acknowledgeToken);
-		#if defined(_DEBUG)
+#if defined(_DEBUG)
 			if (interruptId < 16)
 			{
 				GicSgiCompletedTokens[interruptId] = acknowledgeToken;
 				GicSgiCompletionCounts[interruptId] = GicSgiCompletionCounts[interruptId] + 1;
 			}
-		#endif
+#endif
 		}
 #else
 		(void)interruptId;
@@ -1997,10 +2954,10 @@ namespace Kernel::System::Interrupts
 				GicV2CpuInterfaceAcknowledgeOffset / sizeof(UINT32)];
 			*acknowledgeToken = token;
 			*interruptId = token & 0x3FF;
-		#if defined(_DEBUG)
+#if defined(_DEBUG)
 			if (*interruptId < 16)
 				GicSgiReadTokens[*interruptId] = token;
-		#endif
+#endif
 			return InterruptArchitectureStatus::Success;
 		}
 		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
@@ -2008,12 +2965,73 @@ namespace Kernel::System::Interrupts
 			const UINT32 token = Arm64ReadIccIar1El1();
 			*acknowledgeToken = token;
 			*interruptId = token & 0xFFFFFF;
-		#if defined(_DEBUG)
+#if defined(_DEBUG)
 			if (*interruptId < 16)
 				GicSgiReadTokens[*interruptId] = token;
-		#endif
+#endif
 			return InterruptArchitectureStatus::Success;
 		}
+#endif
+		return InterruptArchitectureStatus::UnsupportedArchitecture;
+	}
+
+	InterruptArchitectureStatus InterruptArchitecture::QueryInterruptSource(UINT32 interruptId,
+		BOOLEAN* enabled)
+	{
+		if (enabled == nullptr)
+			return InterruptArchitectureStatus::InvalidParameters;
+		*enabled = FALSE;
+#if defined(KERNEL_ARCH_ARM64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (!IsValidGicPhysicalInterruptId(interruptId))
+			return InterruptArchitectureStatus::InvalidParameters;
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV2)
+		{
+			if (interruptId >= GicInterruptCount ||
+				interruptId >= GicCapabilities.StandardSpiLimitExclusive)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			volatile UINT32* enable = GetGicMmio32(FALSE,
+				GicV2DistributorEnableOffset + (interruptId / 32) * sizeof(UINT32));
+			if (enable == nullptr)
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			*enabled = (*enable & (1U << (interruptId % 32))) != 0;
+			return InterruptArchitectureStatus::Success;
+		}
+		if (Arm64ControllerType == InterruptControllerType::ArmGicV3)
+		{
+			if (interruptId < 32)
+			{
+				if (GicRedistributor == nullptr)
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				volatile UINT32* enable = GetGicMmio32(TRUE, GicRedistributorSgiEnableOffset);
+				if (enable == nullptr)
+					return InterruptArchitectureStatus::UnsupportedArchitecture;
+				*enabled = (*enable & (1U << interruptId)) != 0;
+				return InterruptArchitectureStatus::Success;
+			}
+			if (!IsGicSourceMarkedSupported(interruptId))
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			GicSourceRegisters registers{};
+			if (!TryGetGicSourceRegisters(interruptId, &registers))
+				return InterruptArchitectureStatus::UnsupportedArchitecture;
+			*enabled = (*registers.Enable & registers.BitMask) != 0;
+			return InterruptArchitectureStatus::Success;
+		}
+#elif defined(KERNEL_ARCH_X64)
+		if (!Initialized)
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		if (IoApicRoutingStatus != InterruptArchitectureStatus::Success)
+			return IoApicRoutingStatus;
+		IoApicController* controller = nullptr;
+		UINT32 pin = 0;
+		if (!FindIoApicForGsi(interruptId, &controller, &pin))
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		Kernel::System::Synchronization::ScopedIrqSpinLock lock(IoApicRegisterLock);
+		if (!lock.Acquired())
+			return InterruptArchitectureStatus::UnsupportedArchitecture;
+		*enabled = (ReadIoApicRedirectionLow(*controller, pin) & IoApicRedirectionMask) == 0;
+		return InterruptArchitectureStatus::Success;
 #endif
 		return InterruptArchitectureStatus::UnsupportedArchitecture;
 	}

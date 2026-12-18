@@ -123,6 +123,46 @@ namespace
 		&QueryInterruptSourceOperation,
 		nullptr
 	};
+
+	class SourceDispatchLease
+	{
+		UINTN Vector = 0;
+		BOOLEAN IsHeld = FALSE;
+
+	public:
+		SourceDispatchLease() = default;
+		SourceDispatchLease(const SourceDispatchLease&) = delete;
+		SourceDispatchLease& operator=(const SourceDispatchLease&) = delete;
+
+		Kernel::System::Interrupts::InterruptStatus Acquire(UINTN vector,
+			Kernel::System::Interrupts::InterruptSourceDescriptor* source)
+		{
+			if (IsHeld)
+				return Kernel::System::Interrupts::InterruptStatus::InvalidParameters;
+			const auto status = Kernel::System::Interrupts::InterruptDispatcher::
+				AcquireSourceForDispatch(vector, source);
+			if (status == Kernel::System::Interrupts::InterruptStatus::Success)
+			{
+				Vector = vector;
+				IsHeld = TRUE;
+			}
+			return status;
+		}
+
+		~SourceDispatchLease()
+		{
+			if (IsHeld && Kernel::System::Interrupts::InterruptDispatcher::
+				ReleaseSourceForDispatch(Vector) !=
+					Kernel::System::Interrupts::InterruptStatus::Success)
+			{
+#if defined(KERNEL_ARCH_ARM64)
+				CpuHaltForever();
+#elif defined(KERNEL_ARCH_X64)
+				Kernel::System::Interrupts::PanicUnhandledInterrupt(Vector);
+#endif
+			}
+		}
+	};
 }
 
 namespace Kernel::System::Interrupts
@@ -189,8 +229,77 @@ namespace Kernel::System::Interrupts
 		if (source == nullptr || handler == nullptr ||
 			source->AffinityMask == 0 || !source->Maskable ||
 			source->Controller != InterruptArchitecture::GetControllerType() ||
+			(source->Trigger != InterruptTriggerMode::Edge &&
+				source->Trigger != InterruptTriggerMode::Level) ||
+			(source->Polarity != InterruptPolarity::ActiveHigh &&
+				source->Polarity != InterruptPolarity::ActiveLow) ||
 			(source->Trigger == InterruptTriggerMode::Level && source->PrepareCompletion == nullptr))
 			return InterruptStatus::InvalidParameters;
+		if (source->Delivery == InterruptDeliveryType::IoApicGsi)
+		{
+#if defined(KERNEL_ARCH_X64)
+			if (source->Controller != InterruptControllerType::XApic &&
+				source->Controller != InterruptControllerType::X2Apic)
+				return InterruptStatus::InvalidParameters;
+			if (source->AffinityMask != 1)
+				return InterruptStatus::UnsupportedArchitecture;
+			const auto supportStatus = InterruptArchitecture::IsInterruptSourceSupported(
+				source->HardwareId);
+			if (supportStatus != InterruptArchitectureStatus::Success)
+				return supportStatus == InterruptArchitectureStatus::InvalidParameters
+					? InterruptStatus::InvalidParameters : InterruptStatus::UnsupportedArchitecture;
+#else
+			return InterruptStatus::UnsupportedArchitecture;
+#endif
+		}
+		else if (source->Delivery == InterruptDeliveryType::GicSpi)
+		{
+#if defined(KERNEL_ARCH_ARM64)
+			if (source->Controller != InterruptControllerType::ArmGicV2 &&
+				source->Controller != InterruptControllerType::ArmGicV3)
+				return InterruptStatus::InvalidParameters;
+			if (source->HardwareId < 32 || source->HardwareId >= 1020 ||
+				source->Polarity != InterruptPolarity::ActiveHigh)
+				return InterruptStatus::InvalidParameters;
+			if (source->AffinityMask != 1)
+				return InterruptStatus::UnsupportedArchitecture;
+			const auto supportStatus = InterruptArchitecture::IsInterruptSourceSupported(
+				source->HardwareId);
+			if (supportStatus != InterruptArchitectureStatus::Success)
+				return supportStatus == InterruptArchitectureStatus::InvalidParameters
+					? InterruptStatus::InvalidParameters : InterruptStatus::UnsupportedArchitecture;
+#else
+			return InterruptStatus::UnsupportedArchitecture;
+#endif
+		}
+		else if (source->Delivery == InterruptDeliveryType::GicSgi)
+		{
+#if defined(KERNEL_ARCH_ARM64)
+			if (source->HardwareId >= 16 || source->Trigger != InterruptTriggerMode::Edge ||
+				source->Polarity != InterruptPolarity::ActiveHigh || source->AffinityMask != 1)
+				return InterruptStatus::InvalidParameters;
+#else
+			return InterruptStatus::UnsupportedArchitecture;
+#endif
+		}
+		else if (source->Delivery == InterruptDeliveryType::GicPpi)
+		{
+#if defined(KERNEL_ARCH_ARM64)
+			if (source->HardwareId < 16 || source->HardwareId >= 32 ||
+				InterruptArchitecture::IsLocalTimerInterrupt(source->HardwareId))
+				return InterruptStatus::InvalidParameters;
+#else
+			return InterruptStatus::UnsupportedArchitecture;
+#endif
+		}
+		else if (source->Delivery == InterruptDeliveryType::Msi)
+		{
+#if defined(KERNEL_ARCH_X64)
+			if ((source->Controller != InterruptControllerType::XApic &&
+				source->Controller != InterruptControllerType::X2Apic) || source->AffinityMask != 1)
+				return InterruptStatus::UnsupportedArchitecture;
+#endif
+		}
 		if (!Preemption::CanAllocate()) return InterruptStatus::InvalidExecutionContext;
 
 		HandlerLockGuard lock(HandlerLock);
@@ -234,6 +343,37 @@ namespace Kernel::System::Interrupts
 		if (!Preemption::CanBlock()) return InterruptStatus::InvalidExecutionContext;
 		if (IsReservedVector(vector))
 			return InterruptStatus::ReservedVector;
+		constexpr UINTN SourceQuiescencePollLimit = 1000000;
+		InterruptSourceDescriptor sourceToQuiesce{};
+		BOOLEAN requiresQuiescence = FALSE;
+		{
+			HandlerLockGuard lock(HandlerLock);
+			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
+			const HandlerEntry& entry = Handlers[vector];
+			if (entry.Removing)
+				return InterruptStatus::HandlerRemovalInProgress;
+			if (entry.Handler == nullptr)
+				return InterruptStatus::HandlerNotRegistered;
+			if (entry.HasSource && (entry.Source.Delivery == InterruptDeliveryType::IoApicGsi ||
+				entry.Source.Delivery == InterruptDeliveryType::GicSpi))
+			{
+				sourceToQuiesce = entry.Source;
+				requiresQuiescence = TRUE;
+			}
+		}
+		BOOLEAN sourceConfigured = FALSE;
+		if (requiresQuiescence)
+		{
+			if (InterruptArchitecture::IsInterruptSourceConfigured(sourceToQuiesce.HardwareId,
+				&sourceConfigured) != InterruptArchitectureStatus::Success)
+				return InterruptStatus::SourceMaskFailed;
+			if (sourceConfigured && InterruptArchitecture::MaskInterruptSource(
+				sourceToQuiesce.HardwareId) != InterruptArchitectureStatus::Success)
+				return InterruptStatus::SourceMaskFailed;
+		}
+
+		BOOLEAN removalStarted = FALSE;
+		for (UINTN poll = 0; poll < SourceQuiescencePollLimit; ++poll)
 		{
 			HandlerLockGuard lock(HandlerLock);
 			if (!lock.Acquired()) return InterruptStatus::UnsupportedArchitecture;
@@ -242,9 +382,24 @@ namespace Kernel::System::Interrupts
 				return InterruptStatus::HandlerRemovalInProgress;
 			if (entry.Handler == nullptr)
 				return InterruptStatus::HandlerNotRegistered;
+			if (entry.ActiveInvocations != 0)
+				continue;
+			if (sourceConfigured)
+			{
+				BOOLEAN inFlight = TRUE;
+				if (InterruptArchitecture::IsInterruptSourceInFlight(sourceToQuiesce.HardwareId,
+					sourceToQuiesce.Vector, &inFlight) != InterruptArchitectureStatus::Success)
+					return InterruptStatus::SourceInFlight;
+				if (inFlight)
+					continue;
+			}
 			entry.Handler = nullptr;
 			entry.Removing = TRUE;
+			removalStarted = TRUE;
+			break;
 		}
+		if (!removalStarted)
+			return InterruptStatus::SourceInFlight;
 
 		for (;;)
 		{
@@ -275,6 +430,36 @@ namespace Kernel::System::Interrupts
 				return TRUE;
 			}
 		return FALSE;
+	}
+
+	InterruptStatus InterruptDispatcher::AcquireSourceForDispatch(UINTN vector,
+		InterruptSourceDescriptor* source)
+	{
+		if (vector >= VectorCount || source == nullptr || !IsInitialized)
+			return InterruptStatus::InvalidParameters;
+		HandlerLockGuard lock(HandlerLock);
+		if (!lock.Acquired())
+			return InterruptStatus::UnsupportedArchitecture;
+		HandlerEntry& entry = Handlers[vector];
+		if (!entry.HasSource || entry.Handler == nullptr || entry.Removing)
+			return InterruptStatus::NoHandler;
+		++entry.ActiveInvocations;
+		*source = entry.Source;
+		return InterruptStatus::Success;
+	}
+
+	InterruptStatus InterruptDispatcher::ReleaseSourceForDispatch(UINTN vector)
+	{
+		if (vector >= VectorCount || !IsInitialized)
+			return InterruptStatus::InvalidParameters;
+		HandlerLockGuard lock(HandlerLock);
+		if (!lock.Acquired())
+			return InterruptStatus::UnsupportedArchitecture;
+		HandlerEntry& entry = Handlers[vector];
+		if (!entry.HasSource || entry.ActiveInvocations == 0)
+			return InterruptStatus::InvalidParameters;
+		--entry.ActiveInvocations;
+		return InterruptStatus::Success;
 	}
 
 	BOOLEAN InterruptDispatcher::GetSourceDescriptor(UINTN vector, InterruptSourceDescriptor* source)
@@ -390,6 +575,7 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 	Kernel::System::Interrupts::InterruptStatus status =
 		Kernel::System::Interrupts::InterruptStatus::InvalidParameters;
 	BOOLEAN scheduleAfterInterrupt = FALSE;
+	SourceDispatchLease sourceLease;
 	{
 		ExecutionContextScope contextScope(context, frame == nullptr ? 0 : frame->Flags);
 		if (!contextScope.Active())
@@ -408,51 +594,50 @@ extern "C" Kernel::System::Interrupts::InterruptStatus CDECL KernelInterruptDisp
 			return Kernel::System::Interrupts::InterruptStatus::Success;
 		}
 		Kernel::System::Interrupts::InterruptSourceDescriptor source{};
-		BOOLEAN sourceKnown = FALSE;
-		BOOLEAN sourceCleared = TRUE;
-		BOOLEAN handlerSucceeded = TRUE;
 		if (vector == Kernel::System::Interrupts::LocalTimerInterruptVector)
 		{
-			source.Controller = Kernel::System::Interrupts::InterruptArchitecture::GetControllerType();
-			source.HardwareId = static_cast<UINT32>(vector);
-			source.Vector = static_cast<UINT8>(vector);
-			source.Maskable = TRUE;
-			sourceKnown = TRUE;
 			scheduleAfterInterrupt = Kernel::System::Interrupts::InterruptArchitecture::
 				DispatchLocalTimerInterrupt();
-			status = Kernel::System::Interrupts::InterruptStatus::Success;
+			Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
+			if (!scheduleAfterInterrupt)
+				Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 		}
 		else
 		{
-			sourceKnown = Kernel::System::Interrupts::InterruptDispatcher::GetSourceDescriptor(vector, &source);
-			if (!sourceKnown)
-			{
-				Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
-				status = Kernel::System::Interrupts::InterruptStatus::NoHandler;
-				handlerSucceeded = FALSE;
-			}
-			else
+			const auto leaseStatus = sourceLease.Acquire(vector, &source);
+			if (leaseStatus == Kernel::System::Interrupts::InterruptStatus::Success)
 			{
 				status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
-				handlerSucceeded = status == Kernel::System::Interrupts::InterruptStatus::Success;
+				const BOOLEAN handlerSucceeded = status ==
+					Kernel::System::Interrupts::InterruptStatus::Success;
+				BOOLEAN sourceCleared = TRUE;
 				if (handlerSucceeded && source.Trigger ==
 					Kernel::System::Interrupts::InterruptTriggerMode::Level)
+					sourceCleared = source.PrepareCompletion(source.HardwareId,
+						source.CompletionContext);
+				if (!handlerSucceeded || !sourceCleared)
+					Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+				const auto completionPlan = Kernel::System::Interrupts::BuildInterruptCompletionPlan(
+					&source, TRUE, handlerSucceeded, sourceCleared, FALSE);
+				const auto completionStatus = Kernel::System::Interrupts::ApplyInterruptCompletionPlan(
+					completionPlan, source.HardwareId, 0, NativeControllerOperations);
+				if (completionStatus !=
+					Kernel::System::Interrupts::InterruptArchitectureStatus::Success)
+					Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
+			}
+			else if (leaseStatus == Kernel::System::Interrupts::InterruptStatus::NoHandler)
+			{
+				status = Kernel::System::Interrupts::InterruptDispatcher::Dispatch(vector, interruptFrame);
+				Kernel::System::Interrupts::InterruptArchitecture::AcknowledgeInterrupt();
+				if (status != Kernel::System::Interrupts::InterruptStatus::Success)
 				{
-					sourceCleared = source.PrepareCompletion(source.HardwareId, source.CompletionContext);
-					if (!sourceCleared)
-						Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+					Kernel::System::Interrupts::InterruptDispatcher::RecordUnhandledHardwareInterrupt();
+					Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 				}
 			}
+			else
+				Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 		}
-		const auto completionPlan = Kernel::System::Interrupts::BuildInterruptCompletionPlan(
-			sourceKnown ? &source : nullptr, sourceKnown, handlerSucceeded, sourceCleared, FALSE);
-		const auto completionStatus = Kernel::System::Interrupts::ApplyInterruptCompletionPlan(
-			completionPlan, sourceKnown ? source.HardwareId : static_cast<UINT32>(vector), 0,
-			NativeControllerOperations);
-		if (completionStatus != Kernel::System::Interrupts::InterruptArchitectureStatus::Success ||
-			(status != Kernel::System::Interrupts::InterruptStatus::Success &&
-				status != Kernel::System::Interrupts::InterruptStatus::NoHandler))
-			Kernel::System::Interrupts::PanicUnhandledInterrupt(vector);
 	}
 	if (scheduleAfterInterrupt)
 		Kernel::System::Processes::ThreadManager::ScheduleFromInterrupt(interruptFrame);
@@ -553,6 +738,7 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 			BOOLEAN sourceKnown = FALSE;
 			BOOLEAN sourceCleared = TRUE;
 			BOOLEAN handlerSucceeded = TRUE;
+			SourceDispatchLease sourceLease;
 			if (InterruptArchitecture::IsLocalTimerInterrupt(interruptId))
 			{
 				source.Controller = InterruptArchitecture::GetControllerType();
@@ -566,15 +752,23 @@ extern "C" void CDECL KernelArm64ExceptionDispatch(
 			else
 			{
 				UINTN vector = 0;
-				if (InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector) &&
-					InterruptDispatcher::GetSourceDescriptor(vector, &source))
+				if (InterruptDispatcher::FindVectorForHardwareSource(interruptId, &vector))
 				{
-					sourceKnown = TRUE;
-					status = InterruptDispatcher::Dispatch(vector, frame);
-					handlerSucceeded = status == InterruptStatus::Success;
-					if (handlerSucceeded && source.Trigger == InterruptTriggerMode::Level)
-						sourceCleared = source.PrepareCompletion(source.HardwareId,
-							source.CompletionContext);
+					const auto leaseStatus = sourceLease.Acquire(vector, &source);
+					if (leaseStatus == InterruptStatus::UnsupportedArchitecture ||
+						leaseStatus == InterruptStatus::InvalidParameters)
+						PanicUnhandledArm64Interrupt(interruptId);
+					if (leaseStatus == InterruptStatus::Success)
+					{
+						sourceKnown = TRUE;
+						status = InterruptDispatcher::Dispatch(vector, frame);
+						handlerSucceeded = status == InterruptStatus::Success;
+						if (handlerSucceeded && source.Trigger == InterruptTriggerMode::Level)
+							sourceCleared = source.PrepareCompletion(source.HardwareId,
+								source.CompletionContext);
+					}
+					else
+						status = InterruptStatus::NoHandler;
 				}
 				else
 				{

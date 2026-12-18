@@ -7,6 +7,10 @@
 #include <System/Interrupts/InterruptArchitecture.h>
 #include <System/Interrupts/InterruptDispatcher.h>
 #include <System/Processes/SyscallDispatcher.h>
+#include <System/Time/KernelClock.h>
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+#include <intrin.h>
+#endif
 
 namespace Kernel::System::Diagnostics
 {
@@ -14,6 +18,275 @@ namespace
 {
 	void ExceptionDispatchDiagnosticHandler(UINTN, VOID_PTR, VOID_PTR)
 	{}
+
+#if defined(_DEBUG) && defined(KERNEL_ARCH_X64)
+	constexpr UINT16 RtcIndexPort = 0x70;
+	constexpr UINT16 RtcDataPort = 0x71;
+	constexpr UINT8 RtcRegisterA = 0x0A;
+	constexpr UINT8 RtcRegisterB = 0x0B;
+	constexpr UINT8 RtcRegisterC = 0x0C;
+	constexpr UINT8 RtcPeriodicInterruptEnable = 1u << 6;
+	constexpr UINT8 RtcPeriodicFlag = 1u << 6;
+
+	struct RtcInterruptDiagnosticState
+	{
+		volatile UINT32 InvocationCount = 0;
+		volatile UINT32 ObservedVector = 0xFFFFFFFF;
+		volatile UINT32 StatusC = 0;
+		UINT32 ExpectedHardwareId = 0;
+		UINT32 RegisteredVector = 0xFFFFFFFF;
+		UINT8 PreviousRegisterB = 0;
+	};
+
+	BOOLEAN ReadRtcRegister(UINT8 registerIndex, UINT8* value)
+	{
+		using namespace Kernel::System::Architecture;
+		if (value == nullptr)
+			return FALSE;
+		CpuInterruptState interruptState{};
+		if (CpuArchitecture::SaveAndDisableInterrupts(&interruptState) !=
+			CpuArchitectureStatus::Success)
+			return FALSE;
+		const UINT8 previousIndex = __inbyte(RtcIndexPort);
+		__outbyte(RtcIndexPort, static_cast<UINT8>((previousIndex & 0x80) | registerIndex));
+		*value = __inbyte(RtcDataPort);
+		__outbyte(RtcIndexPort, previousIndex);
+		return CpuArchitecture::RestoreInterrupts(interruptState) == CpuArchitectureStatus::Success;
+	}
+
+	BOOLEAN WriteRtcRegister(UINT8 registerIndex, UINT8 value)
+	{
+		using namespace Kernel::System::Architecture;
+		CpuInterruptState interruptState{};
+		if (CpuArchitecture::SaveAndDisableInterrupts(&interruptState) !=
+			CpuArchitectureStatus::Success)
+			return FALSE;
+		const UINT8 previousIndex = __inbyte(RtcIndexPort);
+		__outbyte(RtcIndexPort, static_cast<UINT8>((previousIndex & 0x80) | registerIndex));
+		__outbyte(RtcDataPort, value);
+		__outbyte(RtcIndexPort, previousIndex);
+		return CpuArchitecture::RestoreInterrupts(interruptState) == CpuArchitectureStatus::Success;
+	}
+
+	void RtcPeriodicInterruptHandler(UINTN vector, VOID_PTR, VOID_PTR context)
+	{
+		auto* state = static_cast<RtcInterruptDiagnosticState*>(context);
+		if (state == nullptr)
+			return;
+		UINT8 statusC = 0;
+		if (ReadRtcRegister(RtcRegisterC, &statusC))
+			state->StatusC = statusC;
+		state->ObservedVector = static_cast<UINT32>(vector);
+		if ((statusC & RtcPeriodicFlag) != 0)
+			state->InvocationCount = state->InvocationCount + 1;
+		(void)WriteRtcRegister(RtcRegisterB,
+			static_cast<UINT8>(state->PreviousRegisterB & ~RtcPeriodicInterruptEnable));
+	}
+
+	BOOLEAN PrepareRtcInterruptCompletion(UINT32 hardwareId, VOID_PTR context)
+	{
+		const auto* state = static_cast<const RtcInterruptDiagnosticState*>(context);
+		return state != nullptr && hardwareId == state->ExpectedHardwareId &&
+			(state->StatusC & RtcPeriodicFlag) != 0;
+	}
+
+	BOOLEAN RunX64RtcIoApicDeliveryDiagnostic(Console& console)
+	{
+		using namespace Kernel::System::Architecture;
+		using namespace Kernel::System::Interrupts;
+		constexpr UINT8 RtcLegacyIrq = 8;
+		constexpr UINT64 DiagnosticDeviceOwner = 0x5345523037525443ull;
+		constexpr UINT8 TestRate = 0x0F;
+		static RtcInterruptDiagnosticState state{};
+		state.InvocationCount = 0;
+		state.ObservedVector = 0xFFFFFFFF;
+		state.StatusC = 0;
+		state.ExpectedHardwareId = 0;
+		state.RegisteredVector = 0xFFFFFFFF;
+		state.PreviousRegisterB = 0;
+
+		UINT32 failureStage = 0;
+		UINT32 hardwareId = 0;
+		InterruptTriggerMode trigger = InterruptTriggerMode::Edge;
+		InterruptPolarity polarity = InterruptPolarity::ActiveHigh;
+		X64IoApicInterruptSourceState previousRoute{};
+		UINT8 previousRtcIndex = __inbyte(RtcIndexPort);
+		UINT8 previousRegisterA = 0;
+		UINT8 previousRegisterB = 0;
+		BOOLEAN routeCaptured = FALSE;
+		BOOLEAN rtcStateCaptured = FALSE;
+		BOOLEAN registered = FALSE;
+		BOOLEAN routeConfigured = FALSE;
+		BOOLEAN routeUnmasked = FALSE;
+		BOOLEAN rtcConfigurationChanged = FALSE;
+		BOOLEAN delivered = FALSE;
+		BOOLEAN cleanupPassed = TRUE;
+		InterruptStatus registrationStatus = InterruptStatus::InvalidParameters;
+		InterruptStatus unregisterStatus = InterruptStatus::Success;
+		InterruptArchitectureStatus configureStatus = InterruptArchitectureStatus::InvalidParameters;
+		InterruptArchitectureStatus unmaskStatus = InterruptArchitectureStatus::InvalidParameters;
+		InterruptArchitectureStatus maskStatus = InterruptArchitectureStatus::Success;
+		InterruptArchitectureStatus routeRestoreStatus = InterruptArchitectureStatus::Success;
+
+		if (InterruptArchitecture::ResolveLegacyInterruptSource(RtcLegacyIrq, &hardwareId,
+			&trigger, &polarity) != InterruptArchitectureStatus::Success)
+			failureStage = 1;
+		else
+		{
+			const auto captureStatus = InterruptArchitecture::
+				CaptureX64IoApicInterruptSourceStateForTesting(hardwareId, &previousRoute);
+			routeCaptured = captureStatus == InterruptArchitectureStatus::Success;
+			if (!routeCaptured)
+				failureStage = 2;
+		}
+
+		if (failureStage == 0)
+		{
+			const BOOLEAN readA = ReadRtcRegister(RtcRegisterA, &previousRegisterA);
+			const BOOLEAN readB = ReadRtcRegister(RtcRegisterB, &previousRegisterB);
+			rtcStateCaptured = readA && readB && previousRegisterA != 0xFF &&
+				previousRegisterB != 0xFF;
+			if (!rtcStateCaptured || (previousRegisterB & 0x70) != 0)
+				failureStage = 3;
+		}
+
+		if (failureStage == 0)
+		{
+			state.ExpectedHardwareId = hardwareId;
+			state.PreviousRegisterB = previousRegisterB;
+			InterruptSourceDescriptor source{};
+			source.Controller = InterruptArchitecture::GetControllerType();
+			source.HardwareId = hardwareId;
+			source.Trigger = trigger;
+			source.Polarity = polarity;
+			source.Maskable = TRUE;
+			source.AffinityMask = 1;
+			source.DeviceOwner = DiagnosticDeviceOwner;
+			source.Delivery = InterruptDeliveryType::IoApicGsi;
+			if (trigger == InterruptTriggerMode::Level)
+			{
+				source.PrepareCompletion = &PrepareRtcInterruptCompletion;
+				source.CompletionContext = &state;
+			}
+			registrationStatus = InterruptDispatcher::RegisterSourceHandler(
+				&source, &RtcPeriodicInterruptHandler, &state);
+			registered = registrationStatus == InterruptStatus::Success;
+			if (!registered)
+				failureStage = 4;
+			else
+			{
+				state.RegisteredVector = source.Vector;
+				configureStatus = InterruptArchitecture::ConfigureInterruptSource(source);
+				routeConfigured = configureStatus == InterruptArchitectureStatus::Success;
+				if (!routeConfigured)
+					failureStage = 5;
+			}
+			if (routeConfigured)
+			{
+				unmaskStatus = InterruptArchitecture::UnmaskInterruptSource(hardwareId);
+				routeUnmasked = unmaskStatus == InterruptArchitectureStatus::Success;
+				if (!routeUnmasked)
+					failureStage = 6;
+			}
+		}
+
+		if (failureStage == 0)
+		{
+			UINT8 ignoredStatusC = 0;
+			const BOOLEAN drained = ReadRtcRegister(RtcRegisterC, &ignoredStatusC);
+			rtcConfigurationChanged = TRUE;
+			const BOOLEAN rateSet = WriteRtcRegister(RtcRegisterA,
+				static_cast<UINT8>((previousRegisterA & 0xF0) | TestRate));
+			const BOOLEAN periodicEnabled = WriteRtcRegister(RtcRegisterB,
+				static_cast<UINT8>(previousRegisterB | RtcPeriodicInterruptEnable));
+			if (!drained || !rateSet || !periodicEnabled)
+				failureStage = 7;
+		}
+
+		if (failureStage == 0)
+		{
+			Kernel::System::Time::MonotonicClockReading startReading{};
+			if (Kernel::System::Time::KernelClock::ReadMonotonicClock(&startReading) !=
+				Kernel::System::Time::MonotonicClockStatus::Success ||
+				startReading.FrequencyHz == 0 ||
+				startReading.FrequencyHz > ~static_cast<UINT64>(0) / 3 ||
+				startReading.Ticks > ~static_cast<UINT64>(0) - startReading.FrequencyHz * 3)
+				failureStage = 8;
+			else
+			{
+				const UINT64 deadline = startReading.Ticks + startReading.FrequencyHz * 3;
+				UINT64 currentTicks = startReading.Ticks;
+				while (state.InvocationCount == 0 && currentTicks < deadline &&
+					Kernel::System::Time::KernelClock::ReadMonotonicTicks(&currentTicks) ==
+						Kernel::System::Time::MonotonicClockStatus::Success)
+				{}
+				delivered = state.InvocationCount == 1 &&
+					state.ObservedVector == state.RegisteredVector &&
+					(state.StatusC & RtcPeriodicFlag) != 0;
+				if (!delivered)
+					failureStage = 9;
+			}
+		}
+
+		if (rtcStateCaptured && (previousRegisterB & 0x70) == 0 && rtcConfigurationChanged)
+		{
+			cleanupPassed = WriteRtcRegister(RtcRegisterB,
+				static_cast<UINT8>(previousRegisterB & ~RtcPeriodicInterruptEnable)) && cleanupPassed;
+			UINT8 ignoredStatusC = 0;
+			cleanupPassed = ReadRtcRegister(RtcRegisterC, &ignoredStatusC) && cleanupPassed;
+		}
+		if (routeConfigured || routeUnmasked)
+		{
+			maskStatus = InterruptArchitecture::MaskInterruptSource(hardwareId);
+			cleanupPassed = maskStatus == InterruptArchitectureStatus::Success && cleanupPassed;
+		}
+		if (registered)
+		{
+			unregisterStatus = state.RegisteredVector < InterruptDispatcher::VectorCount
+				? InterruptDispatcher::UnregisterHandler(state.RegisteredVector)
+				: InterruptStatus::InvalidParameters;
+			cleanupPassed = unregisterStatus == InterruptStatus::Success && cleanupPassed;
+		}
+		if (routeCaptured && unregisterStatus == InterruptStatus::Success)
+		{
+			routeRestoreStatus = InterruptArchitecture::
+				RestoreX64IoApicInterruptSourceStateForTesting(previousRoute);
+			cleanupPassed = routeRestoreStatus == InterruptArchitectureStatus::Success && cleanupPassed;
+		}
+		if (rtcStateCaptured && rtcConfigurationChanged)
+		{
+			cleanupPassed = WriteRtcRegister(RtcRegisterA, previousRegisterA) && cleanupPassed;
+			cleanupPassed = WriteRtcRegister(RtcRegisterB, previousRegisterB) && cleanupPassed;
+		}
+		CpuInterruptState rtcIndexInterruptState{};
+		if (CpuArchitecture::SaveAndDisableInterrupts(&rtcIndexInterruptState) ==
+			CpuArchitectureStatus::Success)
+		{
+			__outbyte(RtcIndexPort, previousRtcIndex);
+			cleanupPassed = CpuArchitecture::RestoreInterrupts(rtcIndexInterruptState) ==
+				CpuArchitectureStatus::Success && cleanupPassed;
+		}
+		else
+			cleanupPassed = FALSE;
+		const BOOLEAN passed = failureStage == 0 && delivered && cleanupPassed;
+		if (!passed)
+		{
+			KTest::WriteDiagnosticText(console,
+				u8"x64 RTC IRQ8 stage/register/configure/unmask/mask/unregister/restore:");
+			KTest::WriteDiagnosticHex64(console, failureStage);
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(registrationStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(configureStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(unmaskStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(maskStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(unregisterStatus));
+			KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(routeRestoreStatus));
+			KTest::WriteDiagnosticHex64(console, state.InvocationCount);
+			KTest::WriteDiagnosticHex64(console, state.StatusC);
+			KTest::WriteDiagnosticHex64(console, cleanupPassed);
+		}
+		return passed;
+	}
+#endif
 
 	struct FakeInterruptControllerState
 	{
@@ -130,10 +403,11 @@ namespace
 			controller == InterruptControllerType::ArmGicV5;
 		const InterruptDeliveryType diagnosticDelivery = isGicController
 			? InterruptDeliveryType::GicSpi : InterruptDeliveryType::Msi;
+		const UINT32 diagnosticHardwareBase = isGicController ? 48u : 0xA5700000u;
 
 		InterruptSourceDescriptor edgeSource{};
 		edgeSource.Controller = controller;
-		edgeSource.HardwareId = 0xA5700001;
+		edgeSource.HardwareId = diagnosticHardwareBase + 1;
 		edgeSource.Trigger = InterruptTriggerMode::Edge;
 		edgeSource.Polarity = InterruptPolarity::ActiveHigh;
 		edgeSource.Maskable = TRUE;
@@ -173,7 +447,7 @@ namespace
 				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::SourceAlreadyRegistered;
 
 		InterruptSourceDescriptor invalidLevelSource = edgeSource;
-		invalidLevelSource.HardwareId = 0xA5700002;
+		invalidLevelSource.HardwareId = diagnosticHardwareBase + 2;
 		invalidLevelSource.Trigger = InterruptTriggerMode::Level;
 		sourceRegistryPassed = sourceRegistryPassed &&
 			InterruptDispatcher::RegisterSourceHandler(&invalidLevelSource,
@@ -188,7 +462,7 @@ namespace
 		{
 			auto& source = allocatedSources[index];
 			source.Controller = controller;
-			source.HardwareId = 0xA5710000 + static_cast<UINT32>(index);
+			source.HardwareId = diagnosticHardwareBase + 0x10 + static_cast<UINT32>(index);
 			source.Maskable = TRUE;
 			source.AffinityMask = 1;
 			source.DeviceOwner = 0xA580 + index;
@@ -208,7 +482,7 @@ namespace
 			++allocatedCount;
 		}
 		InterruptSourceDescriptor exhaustedSource = edgeSource;
-		exhaustedSource.HardwareId = 0xA5720001;
+		exhaustedSource.HardwareId = diagnosticHardwareBase + 0x21;
 		sourceRegistryPassed = sourceRegistryPassed && allocatedCount != 0 &&
 			InterruptDispatcher::RegisterSourceHandler(&exhaustedSource,
 				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::NoVectorAvailable;
@@ -216,7 +490,7 @@ namespace
 			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(allocatedSources[index].Vector) ==
 				InterruptStatus::Success && sourceRegistryPassed;
 		InterruptSourceDescriptor reusedSource = edgeSource;
-		reusedSource.HardwareId = 0xA5720002;
+		reusedSource.HardwareId = diagnosticHardwareBase + 0x22;
 		const auto reuseStatus = InterruptDispatcher::RegisterSourceHandler(&reusedSource,
 			&ExceptionDispatchDiagnosticHandler, nullptr);
 		sourceRegistryPassed = sourceRegistryPassed && reuseStatus == InterruptStatus::Success &&
@@ -224,6 +498,11 @@ namespace
 		if (reuseStatus == InterruptStatus::Success)
 			sourceRegistryPassed = InterruptDispatcher::UnregisterHandler(reusedSource.Vector) ==
 				InterruptStatus::Success && sourceRegistryPassed;
+		InterruptSourceDescriptor unsupportedDestination = edgeSource;
+		unsupportedDestination.AffinityMask = 2;
+		sourceRegistryPassed = sourceRegistryPassed &&
+			InterruptDispatcher::RegisterSourceHandler(&unsupportedDestination,
+				&ExceptionDispatchDiagnosticHandler, nullptr) == InterruptStatus::UnsupportedArchitecture;
 
 		InterruptSourceDescriptor edgePolicySource{};
 		edgePolicySource.HardwareId = 0xA5700001;
@@ -403,7 +682,9 @@ namespace
 			return FALSE;
 		}
 
-		const auto initialMaskStatus = InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
+		const auto initialMaskStatus = previousState.Enabled
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
 		if (initialMaskStatus != InterruptArchitectureStatus::Success)
 		{
 			failureStage = 3;
@@ -490,7 +771,9 @@ namespace
 		if (delivered && !completionPassed && failureStage == 0)
 			failureStage = 10;
 
-		const auto maskStatus = InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
+		const auto maskStatus = previousState.Enabled
+			? InterruptArchitectureStatus::Success
+			: InterruptArchitecture::MaskInterruptSource(DiagnosticSgi);
 		InterruptStatus unregisterStatus = InterruptStatus::Success;
 		if (registered)
 			unregisterStatus = InterruptDispatcher::UnregisterHandler(source.Vector);
@@ -573,6 +856,30 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	const BOOLEAN sourcePolicyPassed = RunInterruptSourceDiagnostics();
 	KTest::WriteResult(console, u8"source-aware interrupt allocation and completion policy",
 		sourcePolicyPassed ? u8"PASS" : u8"FAIL");
+	BOOLEAN x64IoApicRoutingPassed = TRUE;
+#if defined(KERNEL_ARCH_X64)
+	UINT32 ioApicFailureStage = 0;
+	UINT32 ioApicExpectedValue = 0;
+	UINT32 ioApicObservedValue = 0;
+	const auto ioApicTestStatus = Kernel::System::Interrupts::InterruptArchitecture::
+		VerifyX64IoApicRoutingForTesting(&ioApicFailureStage,
+			&ioApicExpectedValue, &ioApicObservedValue);
+	x64IoApicRoutingPassed = ioApicTestStatus ==
+		Kernel::System::Interrupts::InterruptArchitectureStatus::Success;
+	if (!x64IoApicRoutingPassed)
+	{
+		KTest::WriteDiagnosticText(console, u8"x64 IOAPIC test stage/status:");
+		KTest::WriteDiagnosticHex64(console, ioApicFailureStage);
+		KTest::WriteDiagnosticHex64(console, ioApicExpectedValue);
+		KTest::WriteDiagnosticHex64(console, ioApicObservedValue);
+		KTest::WriteDiagnosticHex64(console, static_cast<UINT64>(ioApicTestStatus));
+	}
+	KTest::WriteResult(console, u8"x64 IOAPIC routing configuration, readback rollback, and mask/query",
+		x64IoApicRoutingPassed ? u8"PASS" : u8"FAIL");
+	const BOOLEAN x64RtcDeliveryPassed = RunX64RtcIoApicDeliveryDiagnostic(console);
+	KTest::WriteResult(console, u8"x64 RTC IRQ8 live IOAPIC delivery and RTC/route cleanup",
+		x64RtcDeliveryPassed ? u8"PASS" : u8"FAIL");
+#endif
 	BOOLEAN selfSgiPassed = TRUE;
 #if defined(KERNEL_ARCH_ARM64)
 	selfSgiPassed = RunArm64SelfSgiDeliveryDiagnostic(console);
@@ -641,7 +948,8 @@ BOOLEAN RunExceptionDispatchDiagnostics(Console& console)
 	KTest::WriteResult(console, u8"controlled breakpoint resumes only at the allowlisted instruction",
 		breakpointPassed ? u8"PASS" : u8"FAIL");
 
-	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed && selfSgiPassed &&
+	const BOOLEAN passed = classifierPassed && registryPassed && sourcePolicyPassed &&
+		x64IoApicRoutingPassed && selfSgiPassed &&
 		gicIdBoundariesPassed && gicCapabilitiesPassed && breakpointPassed;
 	KTest::WriteResult(console, u8"exception/interrupt dispatch separation",
 		passed ? u8"PASS" : u8"FAIL");

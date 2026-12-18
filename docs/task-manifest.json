@@ -6780,22 +6780,25 @@
         {"prerequisiteId": "I05", "type": "completeTask", "purpose": "implementation", "requiredStatus": "VERIFIED", "architectures": ["ARM64"]},
         {"prerequisiteId": "I10", "type": "capabilityEvidence", "purpose": "implementation", "capabilityId": "gic.arm64.standard_physical_interrupt_delivery", "architecture": "ARM64", "requiredEvidence": ["interface", "implementation", "build", "emulatorRuntime", "security"]}
       ],
-      "implementationEligibility": {"state": "PENDING_REVIEW", "reviewRequired": true, "gate": "prerequisiteGates", "activationAuthorized": false},
-      "activationPolicy": {"eligibility": "INELIGIBLE", "state": "DISABLED", "requiredArchitectures": ["x64", "ARM64"], "requiredEvidence": ["interface", "implementation", "build", "synthetic", "emulatorRuntime", "security"], "physicalHardware": "REQUIRED_WHEN_ACCEPTANCE_CASE_NEEDS_IT", "reason": "SER07 has not been implemented or verified on either architecture; passing implementation prerequisites do not activate routing."},
+      "implementationEligibility": {"state": "ELIGIBLE", "reviewRequired": false, "gate": "prerequisiteGates", "activationAuthorized": false},
+      "activationPolicy": {"eligibility": "INELIGIBLE", "state": "DISABLED", "requiredArchitectures": ["x64", "ARM64"], "requiredEvidence": ["interface", "implementation", "build", "synthetic", "emulatorRuntime", "security"], "physicalHardware": "REQUIRED_WHEN_ACCEPTANCE_CASE_NEEDS_IT", "reason": "SER07 remains VERIFICATION_REQUIRED: live x64 IOAPIC delivery, ARM64 synthetic GIC evidence, applicable failure-path/security acceptance, and current-source x64 validation remain incomplete."},
       "wave": 10,
-      "status": "NOT_STARTED",
+      "status": "VERIFICATION_REQUIRED",
       "kind": "new",
       "source_documents": ["Tasks/SER07-core-external-interrupt-routing.md", "Tasks/I08-resource-owned-irq-registration-and-pci-routing.md", "Tasks/I10-gicv31-gicv4-physical-interrupt-capability-support.md", "LibKernel/System/Interrupts/InterruptArchitecture.h"],
       "parityRequired": true,
       "architectureScope": "hardware_conditional",
       "requiredArchitectures": ["x64", "ARM64"],
       "architectureStatus": {
-        "x64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED", "verificationEvidence": {"interface": "NOT_ASSESSED", "implementation": "NOT_ASSESSED", "build": "NOT_ASSESSED", "synthetic": "NOT_ASSESSED", "emulatorRuntime": "NOT_ASSESSED", "physicalHardware": "NOT_ASSESSED", "security": "NOT_ASSESSED", "completeTask": "NOT_ASSESSED"}, "activation": {"eligibility": "INELIGIBLE", "state": "DISABLED"}},
-        "ARM64": {"implementation": "NOT_STARTED", "build": "NOT_ASSESSED", "runtime": "NOT_ASSESSED", "verificationEvidence": {"interface": "NOT_ASSESSED", "implementation": "NOT_ASSESSED", "build": "NOT_ASSESSED", "synthetic": "NOT_ASSESSED", "emulatorRuntime": "NOT_ASSESSED", "physicalHardware": "NOT_ASSESSED", "security": "NOT_ASSESSED", "completeTask": "NOT_ASSESSED"}, "activation": {"eligibility": "INELIGIBLE", "state": "DISABLED"}}
+        "x64": {"implementation": "IMPLEMENTED", "build": "PARTIAL", "runtime": "PARTIAL", "verificationEvidence": {"interface": "PASS", "implementation": "PASS", "build": "IMPLEMENTED_UNVALIDATED", "synthetic": "PASS", "emulatorRuntime": "PARTIAL", "physicalHardware": "NOT_ASSESSED", "security": "PARTIAL", "completeTask": "PARTIAL"}, "activation": {"eligibility": "INELIGIBLE", "state": "DISABLED"}, "evidenceNote": "Prior max/qemu64 captures validate the synthetic IOAPIC route diagnostic (179/2/0 and 175/6/0), not live external delivery. The added RTC IRQ8 probe and route snapshot/restore remain IMPLEMENTED_UNVALIDATED; its attempted max run used a stale image. Current-source x64 builds and live delivery remain outstanding. See the SER07 task record."},
+        "ARM64": {"implementation": "IMPLEMENTED", "build": "PARTIAL", "runtime": "PASS", "verificationEvidence": {"interface": "PASS", "implementation": "PASS", "build": "PARTIAL", "synthetic": "PARTIAL", "emulatorRuntime": "PASS", "physicalHardware": "NOT_ASSESSED", "security": "PARTIAL", "completeTask": "PARTIAL"}, "activation": {"eligibility": "INELIGIBLE", "state": "DISABLED"}, "evidenceNote": "GICv2/v3/v4 QemuRunner baselines and controlled live PL011 SPI captures pass (latest 145/1/0, 145/1/0, 146/1/0). Captures predate the x64-only RTC probe; ARM64 Debug rebuilt afterward, but Release and fresh runtime were not rerun. GIC synthetic-model and remaining failure-path/security evidence are incomplete. See the SER07 task record."}
       },
       "parityRelatedTasks": ["I02", "I05", "I08", "I10", "SER08", "SER09"],
       "parityScopeNote": "Minimum architecture-specific external-source routing foundation only, using the validated GICv2/GICv3-family physical capabilities from I10. I08 remains responsible for resource-owner handles, capabilities, PCI routing and safe teardown; optional GIC virtualization and ITS support are not prerequisites.",
-      "parityGaps": []
+      "parityGaps": [
+        {"architecture": "x64", "feature": "Live external IOAPIC delivery", "status": "UNVALIDATED", "followUpTask": "SER07", "acceptanceCriteria": "Rebuild x64 Debug/Release from current source, then run the RTC IRQ8 diagnostic through the required QemuRunner max and qemu64 profiles and verify delivery plus cleanup markers.", "reason": "The available x64 max attempt used a stale pre-probe image, and current-source x64 MSBuild validation was unavailable; neither result is a current-source pass."},
+        {"architecture": "ARM64", "feature": "Synthetic GIC register-model evidence and remaining failure-path/security acceptance", "status": "BLOCKED", "followUpTask": "SER07", "acceptanceCriteria": "Obtain explicit approval and a canonical assignment for the synthetic model; then validate applicable GIC behavior and complete outstanding registration, UART-control, timeout, unexpected-vector, repeated-delivery, ownership, and cleanup cases.", "reason": "The synthetic GIC model is not an approved implementation package; live PL011 evidence does not establish synthetic or untested failure-path/security acceptance."}
+      ]
     },
     {
       "id": "I12",
